@@ -58,7 +58,13 @@ export interface TimingScan {
   processedAt: string | null
   validatedAt: string | null
   notes: string | null
+  /** Handwritten flag read off the sheet by the operator: no-show / did not finish / disqualified. */
+  resultStatus: ScanResultStatus | null
+  /** 2-digit DSQ code written on the sheet (only with resultStatus 'DSQ'), as typed, e.g. "07". */
+  dsqCode: string | null
 }
+
+export type ScanResultStatus = 'DNS' | 'DNF' | 'DSQ'
 
 /** Data needed to insert a new scan */
 export type NewScan = Pick<TimingScan, 'eventNumber' | 'swimEventId' | 'heatNumber' | 'lane' | 'barcodeRaw' | 'imageBlob' | 'scannedAt'>
@@ -87,7 +93,9 @@ CREATE TABLE IF NOT EXISTS timing_scan (
   ocr_confidence  REAL,
   processed_at    TEXT,
   validated_at    TEXT,
-  notes           TEXT
+  notes           TEXT,
+  result_status   TEXT,
+  dsq_code        TEXT
 );
 
 CREATE INDEX IF NOT EXISTS ix_timing_scan_status
@@ -122,6 +130,12 @@ export function getScanDb(): Database.Database {
   // Databases created before ocr_raw existed: add the column in place (keeps existing scans).
   if (!(scanDb.prepare('PRAGMA table_info(timing_scan)').all() as Array<{ name: string }>).some((c) => c.name === 'ocr_raw')) {
     scanDb.exec('ALTER TABLE timing_scan ADD COLUMN ocr_raw TEXT')
+  }
+  // Same for the DNS/DNF/DSQ flag columns.
+  for (const col of ['result_status', 'dsq_code']) {
+    if (!(scanDb.prepare('PRAGMA table_info(timing_scan)').all() as Array<{ name: string }>).some((c) => c.name === col)) {
+      scanDb.exec(`ALTER TABLE timing_scan ADD COLUMN ${col} TEXT`)
+    }
   }
   return scanDb
 }
@@ -256,14 +270,22 @@ export function updateScanIdentity(scanId: number, identity: {
 }
 
 /** Validate a scan (operator confirmed both times) */
-export function validateScan(scanId: number, validatedTime1: string, timeMs1: number, validatedTime2: string, timeMs2: number): void {
+export function validateScan(
+  scanId: number, validatedTime1: string, timeMs1: number | null, validatedTime2: string, timeMs2: number | null,
+  flag?: { status: ScanResultStatus; dsqCode?: string | null },
+): void {
   const db = getScanDb()
   db.prepare(`
     UPDATE timing_scan
     SET validated_time1 = ?, time_ms1 = ?, validated_time2 = ?, time_ms2 = ?,
+        result_status = ?, dsq_code = ?,
         status = 'validated', validated_at = ?
     WHERE scan_id = ?
-  `).run(validatedTime1, timeMs1, validatedTime2, timeMs2, new Date().toISOString(), scanId)
+  `).run(
+    validatedTime1, timeMs1, validatedTime2, timeMs2,
+    flag?.status ?? null, flag?.status === 'DSQ' ? (flag.dsqCode ?? null) : null,
+    new Date().toISOString(), scanId,
+  )
 }
 
 /** Delete a scan (e.g. rescan replaces it) */
@@ -323,6 +345,8 @@ interface RawScanRow {
   processed_at: string | null
   validated_at: string | null
   notes: string | null
+  result_status: string | null
+  dsq_code: string | null
 }
 
 function mapRow(row: RawScanRow): TimingScan {
@@ -347,5 +371,7 @@ function mapRow(row: RawScanRow): TimingScan {
     processedAt: row.processed_at,
     validatedAt: row.validated_at,
     notes: row.notes,
+    resultStatus: (row.result_status as ScanResultStatus | null) ?? null,
+    dsqCode: row.dsq_code ?? null,
   }
 }

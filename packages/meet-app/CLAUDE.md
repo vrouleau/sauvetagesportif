@@ -86,6 +86,7 @@ src/main/
   timingBarcode.ts      — Barcode encode/decode (E{n}-H{n}-L{n} format)
   timingSheets.ts       — Timing sheet PDF generator (HTML + Code128 SVG)
   timingScanDb.ts       — Local SQLite for scanned images + processing state
+  scanResultFlag.ts     — Applies the DNS/DNF/DSQ (+ 2-digit DSQ code) ticked on a timing sheet to swimresult/relay (resultstatus 1/2/3, dsqitemid from code)
   scanArchive.ts        — Pure save/load of scans to a `.scans` file (File menu)
   ocrEngine.ts          — OCR engine interface
   ocrGemini.ts          — Gemini vision OCR (walks the attempt list)
@@ -124,7 +125,7 @@ src/renderer/src/
 | `timing:save-scan` | Store scanned image + barcode metadata |
 | `timing:get-scans-for-processing` | List scans by status filter |
 | `timing:run-ocr` | Run OCR engine on a scan (Gemini) |
-| `timing:validate-scan` | Accept times → write to swimresult |
+| `timing:validate-scan` | Accept times → write to swimresult; optional flag `{status: DNS/DNF/DSQ, dsqCode}` writes the status instead (times optional) |
 | `timing:generate-sheets` | Generate timing sheet HTML for a list of event ids (Reports tab) |
 | `timing:generate-blank-sheets` | Blank (hand-identified, no barcode) timing sheet HTML |
 | `timing:find-blank-targets` | Entries seeded at a blank sheet's event/heat/lane |

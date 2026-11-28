@@ -56,7 +56,12 @@ interface ScanRecord {
   ocrEngine: string | null
   ocrConfidence: number | null
   notes: string | null
+  resultStatus?: ResultFlag | null
+  dsqCode?: string | null
 }
+
+/** DNS / DNF / DSQ ticked on the sheet, keyed in by the operator */
+type ResultFlag = 'DNS' | 'DNF' | 'DSQ'
 
 interface BlankTarget {
   swimEventId: number
@@ -99,8 +104,9 @@ function timingApi() {
         getScansForProcessing: (filter: ScanStatus | 'all') => Promise<ScanRecord[]>
         runOcr: (scanId: number, engine: string) => Promise<{ ok: boolean; result?: { time1: string; time2: string; overallConfidence: number }; error?: string }>
         validateScan: (
-          scanId: number, time1: string, timeMs1: number, time2: string, timeMs2: number,
+          scanId: number, time1: string, timeMs1: number | null, time2: string, timeMs2: number | null,
           target?: { eventNumber: number; swimEventId: number; heatNumber: number; lane: number },
+          flag?: { status: ResultFlag; dsqCode?: string | null },
         ) => Promise<{ ok: boolean; error?: string }>
         findBlankTargets: (eventNumber: number, heatNumber: number, lane: number) => Promise<BlankTarget[]>
         findBlankAlternatives: (eventNumber: number, heatNumber: number, lane: number) => Promise<BlankAlternative[]>
@@ -117,6 +123,9 @@ export default function TimingProcessPage() {
   const [filter, setFilter] = useState<ScanStatus | 'all'>('unprocessed')
   const [editTime1, setEditTime1] = useState('')
   const [editTime2, setEditTime2] = useState('')
+  // DNS / DNF / DSQ (+ 2-digit code) ticked on the sheet; times become optional when set
+  const [editFlag, setEditFlag] = useState<ResultFlag | null>(null)
+  const [editDsqCode, setEditDsqCode] = useState('')
   const [geminiEnabled, setGeminiEnabled] = useState(() => {
     const saved = localStorage.getItem('timing-gemini-enabled')
     return saved !== null ? saved === 'true' : true
@@ -234,6 +243,8 @@ export default function TimingProcessPage() {
     if (currentScan) {
       setEditTime1(currentScan.recognizedTime1 ?? currentScan.validatedTime1 ?? '')
       setEditTime2(currentScan.recognizedTime2 ?? currentScan.validatedTime2 ?? '')
+      setEditFlag(currentScan.resultStatus ?? null)
+      setEditDsqCode(currentScan.dsqCode ?? '')
     }
   }, [currentIndex, currentScan?.scanId])
 
@@ -291,24 +302,38 @@ export default function TimingProcessPage() {
     if (currentIndex > 0) setCurrentIndex((i) => i - 1)
   }, [currentIndex])
 
+  // Accept needs both chronos, unless a DNS/DNF/DSQ flag is set (then times are optional, but a
+  // DSQ needs its 2-digit code, and times must be both filled or both empty).
+  const canAccept = (() => {
+    if (!currentScan) return false
+    if (isBlank(currentScan) && !blankTarget) return false
+    if (!editFlag) return !!editTime1 && !!editTime2
+    if (editFlag === 'DSQ' && !/^\d{1,2}$/.test(editDsqCode)) return false
+    return !!editTime1 === !!editTime2
+  })()
+
   // Accept / validate
   const handleAccept = useCallback(async () => {
-    if (!currentScan || !editTime1 || !editTime2) return
-    if (isBlank(currentScan) && !blankTarget) return
+    if (!currentScan) return
+    if (!canAccept) return
     const api = timingApi()
     if (!api) return
 
-    const timeMs1 = parseTimeInput(editTime1)
-    const timeMs2 = parseTimeInput(editTime2)
-    if (timeMs1 === null || timeMs2 === null) {
+    // With a DNS/DNF/DSQ flag the chrono times are optional (a DSQ keeps them if written);
+    // either both are filled or both are empty.
+    const hasTimes = !!editTime1 && !!editTime2
+    const timeMs1 = hasTimes ? parseTimeInput(editTime1) : null
+    const timeMs2 = hasTimes ? parseTimeInput(editTime2) : null
+    if (hasTimes && (timeMs1 === null || timeMs2 === null)) {
       alert('Format invalide. Utilisez M:SS.HH (ex: 1:23.45)')
       return
     }
+    const flag = editFlag ? { status: editFlag, dsqCode: editFlag === 'DSQ' ? editDsqCode : null } : undefined
 
     const target = blankTarget
       ? { eventNumber: blankTarget.eventNumber, swimEventId: blankTarget.swimEventId, heatNumber: blankTarget.heatNumber, lane: blankTarget.lane }
       : undefined
-    const res = await api.validateScan(currentScan.scanId, editTime1, timeMs1, editTime2, timeMs2, target)
+    const res = await api.validateScan(currentScan.scanId, hasTimes ? editTime1 : '', timeMs1, hasTimes ? editTime2 : '', timeMs2, target, flag)
     if (!res.ok) {
       alert(res.error ?? 'Erreur')
       return
@@ -318,7 +343,7 @@ export default function TimingProcessPage() {
     setScans((prev) => {
       const updated = prev.map((s) =>
         s.scanId === currentScan.scanId
-          ? { ...s, ...(target ?? {}), status: 'validated' as ScanStatus, validatedTime1: editTime1, validatedTime2: editTime2, timeMs1, timeMs2 }
+          ? { ...s, ...(target ?? {}), status: 'validated' as ScanStatus, validatedTime1: hasTimes ? editTime1 : '', validatedTime2: hasTimes ? editTime2 : '', timeMs1, timeMs2, resultStatus: editFlag, dsqCode: editFlag === 'DSQ' ? editDsqCode : null }
           : s
       )
       // If filtering by "unprocessed", remove validated from the list
@@ -346,7 +371,7 @@ export default function TimingProcessPage() {
         goNext()
       }
     }
-  }, [currentScan, editTime1, editTime2, scans, currentIndex, filter, blankTarget])
+  }, [currentScan, editTime1, editTime2, editFlag, editDsqCode, canAccept, scans, currentIndex, filter, blankTarget])
 
   // Flag — delete the scan
   const handleFlag = useCallback(async () => {
@@ -643,10 +668,45 @@ export default function TimingProcessPage() {
                 />
               </div>
 
+              {/* Flag ticked on the sheet: no-show / did not finish / disqualified (+ 2-digit code) */}
+              <div className="mb-3">
+                <label className="text-xs font-semibold text-gray-500 mb-1 block">Statut (fiche)</label>
+                <div className="flex items-center gap-2">
+                  {(['DNS', 'DNF', 'DSQ'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setEditFlag((cur) => (cur === f ? null : f))}
+                      className={`px-3 py-1 text-xs font-semibold rounded border ${
+                        editFlag === f
+                          ? f === 'DSQ' ? 'bg-red-600 text-white border-red-700' : 'bg-gray-700 text-white border-gray-800'
+                          : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'
+                      }`}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={2}
+                    value={editDsqCode}
+                    disabled={editFlag !== 'DSQ'}
+                    onChange={(e) => setEditDsqCode(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                    placeholder="Code"
+                    title="Code DSQ à 2 chiffres écrit sur la fiche"
+                    className="w-14 text-center font-mono border-2 border-gray-300 rounded px-1 py-1 text-sm disabled:opacity-30 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                {editFlag && editFlag !== 'DSQ' && (
+                  <div className="text-xs text-gray-500 mt-1">Aucun temps requis.</div>
+                )}
+              </div>
+
               {/* Accept */}
               <button
                 onClick={handleAccept}
-                disabled={!editTime1 || !editTime2 || (blank && !blankTarget)}
+                disabled={!canAccept}
                 className="w-full py-2 bg-green-600 text-white text-sm font-medium rounded hover:bg-green-700 disabled:opacity-30"
               >
                 ✓ Accepter (Enter)

@@ -131,9 +131,9 @@ const SHEET_STYLES = `
       .barcode-area { text-align: center; margin-top: 0.1in; }
       /* 48pt (was 60pt): with the athlete line, 60pt pushed the M/S/H digit labels
          out below the strip border. Code128 reads by bar width, height is ample. */
-      .barcode-area svg { height: 48pt; width: 100%; }
+      .barcode-area svg { height: 42pt; width: 100%; }
       .barcode-text { font-family: monospace; font-size: 11pt; color: #000; margin-top: 3pt; text-align: center; font-weight: bold; letter-spacing: 2pt; }
-      .judges-section { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 0.1in; }
+      .judges-section { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 0.08in; }
       .judge-row { display: flex; align-items: flex-end; gap: 0.1in; }
       .judge-label { font-size: 9pt; font-weight: bold; width: 0.55in; text-align: right; color: #333; padding-bottom: 3pt; }
       /* Times: one underline per group (M : SS . HH) — free handwriting, but the
@@ -146,6 +146,13 @@ const SHEET_STYLES = `
       .sig { margin-left: auto; display: flex; align-items: flex-end; gap: 6pt; }
       .sig-label { font-size: 9pt; color: #444; padding-bottom: 3pt; }
       .sig-line { width: 1.6in; height: 0.48in; border-bottom: 1.5px solid #000; }
+      .labels-row { display: flex; align-items: flex-end; justify-content: space-between; }
+      /* No-show / did-not-finish / disqualified: tick a box, or write the 2-digit DSQ code */
+      .status-flags { display: flex; align-items: center; gap: 0.16in; font-size: 9pt; font-weight: bold; color: #111; }
+      .flag { display: flex; align-items: center; gap: 4pt; }
+      .flag-box { width: 0.2in; height: 0.2in; border: 1.5px solid #000; }
+      .code-boxes { display: flex; gap: 3pt; }
+      .code-box { width: 0.24in; height: 0.26in; border: 1.5px solid #000; }
       .digit-labels { display: flex; gap: 4pt; margin-left: 0.65in; margin-top: 1pt; }
       .digit-labels span { text-align: center; font-size: 7pt; color: #999; }
       .digit-labels .sep-space { width: 0.14in; }
@@ -157,7 +164,7 @@ const SHEET_STYLES = `
       /* Blank strip: hand-written identity on underlines */
       /* Blank strip carries a barcode too: tighter spacing so everything still fits the 3.2in strip */
       .blank-barcode { margin-top: 0; }
-      .blank-barcode svg { height: 44pt; }
+      .blank-barcode svg { height: 40pt; }
       .id-row { display: flex; align-items: flex-end; gap: 0.3in; margin-top: 0.05in; }
       .id-field { display: flex; align-items: flex-end; gap: 6pt; }
       .id-label { font-size: 12pt; font-weight: bold; }
@@ -190,12 +197,19 @@ const CHRONO_ROWS_HTML = `
 <div class="judges-section">
   ${chronoRowHtml('Chrono 1')}
   ${chronoRowHtml('Chrono 2')}
-  <div class="digit-labels">
-    <span class="time-m">min</span>
-    <span class="sep-space"></span>
-    <span class="time-ss">sec</span>
-    <span class="sep-space"></span>
-    <span class="time-hh">1/100</span>
+  <div class="labels-row">
+    <div class="digit-labels">
+      <span class="time-m">min</span>
+      <span class="sep-space"></span>
+      <span class="time-ss">sec</span>
+      <span class="sep-space"></span>
+      <span class="time-hh">1/100</span>
+    </div>
+    <div class="status-flags">
+      <span class="flag"><span class="flag-box"></span>DNS</span>
+      <span class="flag"><span class="flag-box"></span>DNF</span>
+      <span class="flag">DSQ<span class="code-boxes"><span class="code-box"></span><span class="code-box"></span></span></span>
+    </div>
   </div>
 </div>
 `
