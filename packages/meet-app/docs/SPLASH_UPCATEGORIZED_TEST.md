@@ -188,3 +188,30 @@ Check that the headers show the names (15-18, 10-) and that every widened swim h
 | Name field missing or ignored | Same plan, but the printed header will read 14-18. Decide whether that is acceptable. |
 | T0: dropped at load, T0b passes | Export-time widening works; the drop only happens if the file isn't already widened. |
 | T0: dropped at load, T0b fails too | Widening doesn't help at all: DOB shift at export (T6). |
+
+## Planned implementation (only if the tests pass — nothing written yet)
+
+**Widening at `.smb` export, recorded in `BSGLOBAL`, undone at `.smb` restore.**
+
+1. **Export (`saveSMB`).** The meet-app database keeps the real ranges, always. At export, compute
+   the widening from the current entries (rule in `src/main/splashAgeWidening.ts`, the same one the
+   test tool uses) and write the widened `agemin`/`agemax` (plus the natural name) only in the
+   exported `AGEGROUP` rows. Computed fresh on every export, so there is nothing to keep up to date
+   when entries, moves or birthdates change.
+2. **Record in `BSGLOBAL`.** The same export writes one meet-app key in `BSGLOBAL` (for example
+   `SAUVETAGE_AGEGROUP_WIDENING`, memo `DATA`) listing each widened group: its id, real
+   `agemin`/`agemax`, widened `agemin`/`agemax`, and whether the name was added by us. A stale
+   key from an earlier export is replaced; no key is written when nothing was widened.
+3. **Restore (`restoreSMB`).** If the key is present, put each listed group back to its real range,
+   and clear the name we added. Only touch a group whose range still equals the widened range we
+   recorded: if someone changed the group in Splash, leave it as it is. Then delete the key, so it
+   is never exported stale.
+4. **Survives the Splash round trip.** `BSGLOBAL` is carried over by Splash: a `.smb` that went
+   through Splash (restored, run on meet day, saved again) still has the key, so restoring that
+   file into meet-app brings back the real age groups too. *Confirm on the first real export:
+   Splash `.smb` → meet-app restore → groups read 15–18 again.*
+5. **Export dialog.** "N age groups adapted for Splash" plus the entries more than a year too old
+   for their group (to fix before meet day). Restore dialog: "N age groups restored".
+
+Not covered, and not in the target flow: a shared PostgreSQL database (Splash reads our rows
+directly, so there is no export step to widen in).
