@@ -314,6 +314,9 @@ export interface RegistrationData {
     club: string
     club_id?: number
     handicapex: string
+    /** meet-app only: the real birthdate when `birthdate` is the shifted one SauvetageTeam
+     *  wrote for an up-categorized athlete (#150). The date is then shown read-only. */
+    real_birthdate?: string | null
   }
   individual_events: RegistrationStyle[]
   relay_events: RegistrationStyle[]

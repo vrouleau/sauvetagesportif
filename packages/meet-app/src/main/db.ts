@@ -430,6 +430,8 @@ export interface AthleteRow {
   birthPlace?: string
   handicapex?: string
   beachNumber?: string
+  /** Set when the stored birthdate is team-app's shifted one for an up-categorized athlete (#150). */
+  realBirthDate?: string
   entries: Array<{ eventId: number; eventName: string; category: string; agegroupId: number | null; entryTime?: string; resultstatus?: number | null }>
 }
 
@@ -831,7 +833,7 @@ export async function getAthletes(): Promise<AthleteRow[]> {
 
   const athletes = db.prepare(`
     SELECT a.athleteid, a.firstname, a.lastname, a.birthdate, a.gender, a.nation, a.license, a.domicile,
-           a.handicapex, a.nameprefix, a.clubid, c.code AS clubcode, c.name AS clubname
+           a.handicapex, a.nameprefix, a.clubid, a.externalid, c.code AS clubcode, c.name AS clubname
     FROM athlete a
     LEFT JOIN club c ON a.clubid = c.clubid
     ORDER BY a.lastname, a.firstname
@@ -839,10 +841,12 @@ export async function getAthletes(): Promise<AthleteRow[]> {
     athleteid: number; firstname: string | null; lastname: string | null
     birthdate: string | number | null; gender: number | null; nation: string | null
     license: string | null; domicile: string | null; handicapex: string | null
-    nameprefix: string | null; clubid: number | null; clubcode: string | null; clubname: string | null
+    nameprefix: string | null; clubid: number | null; externalid: string | number | null
+    clubcode: string | null; clubname: string | null
   }>
 
   if (athletes.length === 0) return []
+  const shiftedBirthdates = readShiftedBirthdates(db)
   const athleteIds = athletes.map(r => r.athleteid)
   const { clause: aph, params: aphParams } = inClause(athleteIds)
 
@@ -895,6 +899,7 @@ export async function getAthletes(): Promise<AthleteRow[]> {
     birthPlace: a.domicile ?? undefined,
     handicapex: a.handicapex ?? undefined,
     beachNumber: a.nameprefix || undefined,
+    realBirthDate: realBirthdateOf(shiftedBirthdates, a.externalid, a.birthdate) ?? undefined,
     entries: entMap.get(a.athleteid) ?? [],
   }))
 }
@@ -1147,6 +1152,37 @@ export async function swapLanes(
     db.prepare(`UPDATE swimresult SET heatid=?, lane=? WHERE swimresultid=?`).run(heatIdA, laneA, resultIdB)
   })
   swap()
+}
+
+// ── Up-categorized athletes with a shifted birth year (#150) ────────────────────
+
+/** bsglobal key (meet-app's own, not Splash's): team-app's `.upcategory` list, as JSON
+ *  {externalid: {birthdate: real, shifted: written}}. Set by importLenex. */
+export const UPCATEGORY_BIRTHDATES_KEY = 'UPCATEGORY_BIRTHDATES'
+
+type ShiftedBirthdates = Map<string, { birthdate: string; shifted: string }>
+
+export function readShiftedBirthdates(db: { prepare(sql: string): any }): ShiftedBirthdates {
+  const row = db.prepare(`SELECT data FROM bsglobal WHERE name = ?`).get(UPCATEGORY_BIRTHDATES_KEY) as { data: string | null } | undefined
+  const out: ShiftedBirthdates = new Map()
+  if (!row?.data) return out
+  try {
+    const parsed = JSON.parse(row.data) as Record<string, { birthdate?: string; shifted?: string }>
+    for (const [id, v] of Object.entries(parsed ?? {})) {
+      if (v?.birthdate && v?.shifted) out.set(String(id), { birthdate: v.birthdate, shifted: v.shifted })
+    }
+  } catch { /* unreadable: nothing is flagged */ }
+  return out
+}
+
+/** The athlete's real birthdate when their stored one is still team-app's shifted date. */
+export function realBirthdateOf(
+  shifted: ShiftedBirthdates, externalid: string | number | null | undefined, birthdate: string | number | null | undefined,
+): string | null {
+  if (externalid == null || externalid === '' || birthdate == null || birthdate === '') return null
+  const entry = shifted.get(String(externalid))
+  if (!entry) return null
+  return parseBirthDate(birthdate).slice(0, 10) === entry.shifted ? entry.birthdate : null
 }
 
 // ── Registration category rule (rulebook Octobre 2026 §1.4, issue #152) ─────────
@@ -3906,6 +3942,7 @@ export function getEntriesByEvent(selectedEventIds: number[]): EntryByEventRow[]
              a.lastname AS lastName,
              a.firstname AS firstName,
              a.birthdate,
+             a.externalid,
              COALESCE(c.name, c.code, '') AS clubName,
              COALESCE(c.code, '') AS clubCode,
              r.entrytime AS entryTime,
@@ -3924,14 +3961,18 @@ export function getEntriesByEvent(selectedEventIds: number[]): EntryByEventRow[]
       LEFT JOIN agegroup ag2 ON r.agegroupid = ag2.agegroupid
       WHERE r.swimeventid IN (${clause})
       ORDER BY LOWER(a.lastname), LOWER(a.firstname)
-    `).all(...params) as Array<Omit<EntryByEventRow, 'phase' | 'isRelay'> & { round: number | null; isRelay: number; swimstyleId: number | null; entryAgeMin: number | null }>
+    `).all(...params) as Array<Omit<EntryByEventRow, 'phase' | 'isRelay'> & { round: number | null; isRelay: number; swimstyleId: number | null; entryAgeMin: number | null; externalid: string | number | null }>
     const meetTypeRow = db.prepare(`SELECT data FROM bsglobal WHERE name = 'MEET_TYPE'`).get() as { data: string } | undefined
     const meetType = (meetTypeRow?.data || 'POOL').toUpperCase() as 'POOL' | 'BEACH'
     const seasonYear = getSeasonYear(db)
-    rows.push(...individualRows.map(({ swimstyleId, entryAgeMin, ...r }) => {
-      // Up-categorized: the athlete's matching age is below the entry group's minimum
+    const shiftedBirthdates = readShiftedBirthdates(db)
+    rows.push(...individualRows.map(({ swimstyleId, entryAgeMin, externalid, ...r }) => {
+      // Up-categorized: the athlete's matching age is below the entry group's minimum, or
+      // their birth year was shifted by team-app for that very reason (#150) — the real
+      // birthdate then decides.
       let upCategorized = false
-      const bd = parseBirthDate(r.birthdate)
+      const realBd = realBirthdateOf(shiftedBirthdates, externalid, r.birthdate)
+      const bd = realBd ?? parseBirthDate(r.birthdate)
       if (bd && entryAgeMin != null && entryAgeMin > 0) {
         const d = new Date(bd)
         if (!isNaN(d.getTime())) upCategorized = resolveMatchingAge(d, meetType, seasonYear) < entryAgeMin

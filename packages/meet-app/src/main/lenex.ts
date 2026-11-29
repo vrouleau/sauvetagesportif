@@ -24,7 +24,7 @@ import { inflateRawSync, deflateRawSync } from 'node:zlib'
 import Database from 'better-sqlite3'
 import { saveGeminiKeys } from './ocrGemini'
 import { generateBeachNumbers } from './beachNumber'
-import { parseOleDate, nextId, formatDaytime, parseMeetValues, readMeetValuesRaw, serializeMeetValues, fillHeatAgeGroups, setBeachCourse } from './db'
+import { parseOleDate, nextId, formatDaytime, parseMeetValues, readMeetValuesRaw, serializeMeetValues, fillHeatAgeGroups, setBeachCourse, UPCATEGORY_BIRTHDATES_KEY } from './db'
 import { getSeasonYear, loadAgeGroupRules } from './ageGroupRules'
 import { findSwimstyleIssues, type SwimstyleIssues } from './swimstyleRanges'
 import { readMeetHeader, readMeetValuesDotfile, meetHeaderXml, meetValuesDotfile } from './lenexMeetFields'
@@ -376,6 +376,21 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
     dotfileMeetValues = {}
   }
   applyMeetLevelFields(db, meet, skipEventStructure, dotfileMeetValues)
+
+  // `.upcategory` dotfile (team-app entries export, #150): up-categorized athletes whose
+  // birth year was shifted so Splash keeps them in the chosen category, keyed by the LXF
+  // athleteid (= our athlete.externalid). Kept as-is in bsglobal so the athlete panel can
+  // flag the shifted date; travels in the .smb with the rest of bsglobal. Absent entry
+  // (not a team-app entries export): leave any earlier list alone.
+  const upCategoryRaw = entries.get('.upcategory')?.toString('utf8')
+  if (upCategoryRaw != null) {
+    try {
+      const parsed = JSON.parse(upCategoryRaw)
+      if (parsed && typeof parsed === 'object') bsglobalStmt.run(UPCATEGORY_BIRTHDATES_KEY, JSON.stringify(parsed))
+    } catch {
+      summary.errors.push('Warning: .upcategory entry present but could not be parsed')
+    }
+  }
 
   // AGEDATE — synced regardless of skipEventStructure: it's a meet-level
   // date, not part of the event/session structure that flag protects, and

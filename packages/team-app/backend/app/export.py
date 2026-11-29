@@ -19,6 +19,7 @@
 """Generate Lenex .lxf from registrations (swimresult rows with entrytime)."""
 from __future__ import annotations
 
+import json
 import os
 import zipfile
 from datetime import date
@@ -346,6 +347,10 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
     season_year = int(age_base_date[:4])
     meet_type = _get_meet_type(db)
 
+    # athleteid -> {"birthdate": real, "shifted": written}: the hidden `.upcategory`
+    # entry, so meet-app can flag the shifted date (and keep it read-only).
+    shifted_birthdates: dict[str, dict[str, str]] = {}
+
     def _entry_birthdate(member, entries) -> str:
         if not member.birthdate:
             return ""
@@ -354,7 +359,9 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
             age = resolve_matching_age(bd, meet_type, season_year)
             years = up_category_year_shift(age, {e.age_code for e in entries})
             if years:
-                bd = shift_birth_year(bd, -years)
+                shifted = shift_birth_year(bd, -years)
+                shifted_birthdates[str(member.membersid)] = {"birthdate": str(bd), "shifted": str(shifted)}
+                return str(shifted)
         return str(bd)
 
     # Get all registrations
@@ -658,6 +665,10 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
         z.writestr(".keys", _json.dumps(keys))
         _write_swimstyles_entry(z, db)
         _write_meetvalues_entry(z, db, meetsid)
+        # Hidden `.upcategory` entry (#150): up-categorized athletes whose birth year
+        # was shifted, by athleteid. Always written (empty = none), so a re-import
+        # into meet-app clears an earlier list. Splash ignores dotfiles.
+        z.writestr(".upcategory", json.dumps(shifted_birthdates, sort_keys=True))
     return buf.getvalue()
 
 

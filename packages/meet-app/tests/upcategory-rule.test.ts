@@ -125,3 +125,52 @@ describe('listOffCategoryEntries', () => {
     } finally { cleanup() }
   })
 })
+
+// ── Shifted birth year from team-app's `.upcategory` LXF entry (#150) ──────────
+
+import { tmpdir as tmpdir2 } from 'node:os'
+import { unlinkSync } from 'node:fs'
+import { importLenex, writeZipEntries } from '../src/main/lenex'
+import { readShiftedBirthdates, realBirthdateOf } from '../src/main/db'
+
+describe('.upcategory entry (team-app entries LXF)', () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<LENEX version="3.0"><MEETS><MEET name="Test Meet" city="Laval" nation="CAN" course="LCM">
+  <AGEDATE value="2026-12-31" type="DATE" />
+  <SESSIONS><SESSION number="1" name="Session 1"><EVENTS>
+    <EVENT eventid="1" number="2" gender="F" round="TIM">
+      <SWIMSTYLE swimstyleid="503" distance="200" relaycount="1" name="200 m Obstacles" />
+      <AGEGROUPS>
+        <AGEGROUP agegroupid="1" agemin="13" agemax="14" />
+        <AGEGROUP agegroupid="2" agemin="15" agemax="18" />
+      </AGEGROUPS>
+    </EVENT>
+  </EVENTS></SESSION></SESSIONS>
+  <CLUBS><CLUB name="Test Club" code="TST" nation="CAN"><ATHLETES>
+    <ATHLETE athleteid="77" firstname="Alice" lastname="Dufort" gender="F" birthdate="2011-01-11">
+      <ENTRIES><ENTRY eventid="1" agegroupid="2" /></ENTRIES>
+    </ATHLETE>
+  </ATHLETES></CLUB></CLUBS>
+</MEET></MEETS></LENEX>`
+
+  it('is stored on import and flags the athlete while the stored date is the shifted one', () => {
+    const { db, cleanup } = createTestDb()
+    const path = join(tmpdir2(), `upcat-${Date.now()}.lxf`)
+    try {
+      writeZipEntries(path, [
+        ['meet.lef', xml],
+        ['.upcategory', JSON.stringify({ '77': { birthdate: '2012-01-11', shifted: '2011-01-11' } })],
+      ])
+      importLenex(path, db)
+      const ath = db.prepare(`SELECT externalid, birthdate FROM athlete WHERE lastname = 'Dufort'`).get() as
+        { externalid: string; birthdate: string }
+      const shifted = readShiftedBirthdates(db)
+      expect(realBirthdateOf(shifted, ath.externalid, ath.birthdate)).toBe('2012-01-11')
+      // Once the stored date no longer is the shifted one, nothing is flagged
+      expect(realBirthdateOf(shifted, ath.externalid, '2012-01-11')).toBeNull()
+    } finally {
+      cleanup()
+      try { unlinkSync(path) } catch {}
+    }
+  })
+})

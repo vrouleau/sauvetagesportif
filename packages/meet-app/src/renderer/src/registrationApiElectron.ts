@@ -52,6 +52,7 @@ interface LocalAthlete {
   clubName: string
   licence?: string
   handicapex?: string
+  realBirthDate?: string
   entries: Array<{ eventId: number; eventName: string; category: string; agegroupId: number | null; entryTime?: string; resultstatus?: number | null }>
 }
 
@@ -229,6 +230,7 @@ export const registrationApiElectron: RegistrationAPI = {
         club: athlete.clubName,
         club_id: athlete.clubId ?? undefined,
         handicapex: athlete.handicapex ?? '',
+        real_birthdate: athlete.realBirthDate ?? null,
       },
       individual_events: individualEvents,
       relay_events: relayEvents,

@@ -126,6 +126,15 @@ def test_export_shifts_only_the_up_categorized_athlete(db):
     assert db.get(Member, 1).birthdate.date() == date(2012, 1, 11)
 
 
+def test_export_lists_shifted_athletes_in_the_upcategory_entry(db):
+    """meet-app reads it to flag the shifted date (read-only, ↑ in the entries report)."""
+    import json
+    _seed_meet(db)
+    with zipfile.ZipFile(io.BytesIO(generate_lxf(db, meetsid=1))) as z:
+        listed = json.loads(z.read(".upcategory"))
+    assert listed == {"1": {"birthdate": "2012-01-11", "shifted": "2011-01-11"}}
+
+
 def test_export_does_not_shift_when_up_categorization_is_off(db):
     _seed_meet(db, allow_up=False)
     assert _exported_birthdates(generate_lxf(db, meetsid=1))["Dufort"] == "2012-01-11"
