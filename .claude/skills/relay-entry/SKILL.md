@@ -18,6 +18,7 @@ Both apps show two entry tabs: "Individual Entries" (`IndividualEntryPage`, only
 
 ## Team composition rules
 - **Age group**: a team's category = the event it was created under (not computed from members). Members must be that exact category or the single adjacent-younger one (swim-up, never the reverse). At least 2 members must match the exact category — 1-3 and 0-4 splits are invalid. Beyond that any split is valid (4-0, 3-1, 2-2); no majority requirement. No per-team age label in the UI.
+- **Up-categorized athletes** (§1.4, #150): a member's relay category is their individual-registration category (`_resolve_athlete_age_codes`), so an athlete entered one category up counts there on relays too — refused on an own-category team, counted as a real member of the upper one (the entries LXF's shifted birth year makes meet-app and Splash see the same). `POST /api/registrations` refuses (409 `relay_category_conflict`) moving up while already on a lower-category team; relay assignment checks the other order.
 - **Mixed events** (gender=X/Mixed): exactly 2M + 2F (4-person relay).
 - **SERC events** (swimstyle 530): NO gender or age restrictions.
 - **HC (exhibition) teams**: no gender or age restrictions, in both apps.

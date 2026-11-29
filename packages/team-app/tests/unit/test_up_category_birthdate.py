@@ -180,3 +180,112 @@ def test_import_does_not_match_a_shifted_birthdate_in_another_club(db):
     _seed_member(db, club_code="OTH")
     import_lxf_as_meet(db, _results_lxf(birthdate="2011-01-11"), force=True)
     assert db.query(Member).filter(Member.lastname == "Dufort").count() == 2
+
+
+# ── Relays (the shifted birthdate is the only one meet-app and Splash see) ───
+
+def _add_relay(db, *, agemin: int, agemax: int, member_ids: list[int]):
+    """A F 4x50 relay event in the given category, one team of `member_ids`."""
+    from app.models_team import Relay, RelayPos
+    db.add(SwimStyle(swimstyleid=528, distance=50, stroke=1, relaycount=4, name="4x50 Obstacles", code="4X50OB"))
+    db.add(SwimEvent(swimeventid=20, meetsid=1, swimsessionid=1, swimstyleid=528, gender=GENDER_F, round=5, eventnumber=20))
+    db.add(AgeGroup(agegroupid=20, meetsid=1, swimeventid=20, agemin=agemin, agemax=agemax, gender=GENDER_F))
+    for i in range(3, 6):  # teammates in the relay's own category
+        db.add(Member(membersid=i, firstname=f"Mate{i}", lastname=f"Mate{i}", gender=GENDER_F,
+                      birthdate=datetime(2026 - agemin, 3, i), clubsid=1))
+    db.add(Relay(relaysid=1, meetsid=1, clubsid=1, teamnumb=1, stylesid=528, eventnumb=20,
+                 gender=GENDER_F, minage=agemin, maxage=agemax))
+    for numb, mid in enumerate(member_ids + [3, 4, 5][: 4 - len(member_ids)], start=1):
+        db.add(RelayPos(relaysid=1, numb=numb, membersid=mid))
+    db.commit()
+
+
+class _Req:
+    """A coach of club 1 (pin 111111), current meet resolved from the open one."""
+    headers = {"X-Club-Pin": "111111"}
+
+
+def _register(db, athlete_id: int, age_code: str):
+    from app.routers import api
+    return api.create_registration(
+        api.RegistrationCreate(athlete_id=athlete_id, event_id=10, age_code=age_code), _Req(), db=db)
+
+
+def _assign(db, athlete_id: int, position: int):
+    from app.routers import api
+    return api.set_relay_team_member(1, position, api.RelayMemberUpdate(athleteId=athlete_id), _Req(), db=db)
+
+
+def _seed_relay_meet(db, *, relay_agemin: int, relay_agemax: int):
+    """_seed_meet without Dufort's 15-18 entry, plus an empty relay team."""
+    _seed_meet(db)
+    db.query(SwimResult).filter(SwimResult.athleteid == 1).delete()
+    db.commit()
+    _add_relay(db, agemin=relay_agemin, agemax=relay_agemax, member_ids=[])
+    from app.models_team import RelayPos
+    db.query(RelayPos).delete()
+    db.commit()
+
+
+def test_moving_up_individually_is_refused_while_on_an_own_category_relay(db):
+    """Dufort (14) is on her club's 13-14 relay, then the coach enters her in 15-18.
+    Up-categorized, she counts as 15-18 on relays too (§1.4, #150) — and the entries
+    LXF would make her 15, too old for that team in meet-app and Splash."""
+    from fastapi import HTTPException
+    _seed_relay_meet(db, relay_agemin=13, relay_agemax=14)
+    _assign(db, 1, 1)
+    with pytest.raises(HTTPException) as e:
+        _register(db, 1, "15-18")
+    assert e.value.status_code == 409
+    assert e.value.detail["code"] == "relay_category_conflict"
+    assert e.value.detail["relayAgeCode"] == "13-14"
+    assert db.query(SwimResult).filter(SwimResult.athleteid == 1).count() == 0
+    _register(db, 1, "13-14")  # her own category is fine
+
+
+def test_an_up_categorized_athlete_is_refused_on_an_own_category_relay(db):
+    """The other order: entered in 15-18 first, she can't join the 13-14 team."""
+    from fastapi import HTTPException
+    _seed_relay_meet(db, relay_agemin=13, relay_agemax=14)
+    _register(db, 1, "15-18")
+    with pytest.raises(HTTPException) as e:
+        _assign(db, 1, 1)
+    assert e.value.status_code == 400
+
+
+def test_an_up_categorized_athlete_counts_as_15_18_on_a_15_18_relay(db):
+    """On a 15-18 team she is a real 15-18 member: with one other 15-18 the team
+    has its 2 members of the category; she alone with 13-14s does not."""
+    from fastapi import HTTPException
+    from app.models_team import Member as M
+    _seed_relay_meet(db, relay_agemin=15, relay_agemax=18)
+    for i in (6, 7, 8):  # real 13-14 teammates (swim-up)
+        db.add(M(membersid=i, firstname=f"Jr{i}", lastname=f"Jr{i}", gender=GENDER_F,
+                 birthdate=datetime(2012, 6, i), clubsid=1))
+        db.add(SwimResult(meetsid=1, athleteid=i, swimeventid=10, age_code="13-14"))
+    db.commit()
+    _register(db, 1, "15-18")
+    _assign(db, 1, 1)   # Dufort: 15-18 (up-categorized)
+    _assign(db, 6, 2)   # 13-14
+    _assign(db, 7, 3)   # 13-14
+    with pytest.raises(HTTPException) as e:
+        _assign(db, 8, 4)  # 1-3: only Dufort in the team's category
+    assert e.value.status_code == 400
+    _assign(db, 2, 4)   # David, a real 16: 2-2, valid
+
+
+def test_hc_relay_team_does_not_block_moving_up(db):
+    """HC (exhibition) teams have no age rule."""
+    from app.models_team import Relay
+    _seed_relay_meet(db, relay_agemin=13, relay_agemax=14)
+    _assign(db, 1, 1)
+    db.get(Relay, 1).resultstatus = 4
+    db.commit()
+    _register(db, 1, "15-18")
+
+def test_shift_still_applies_with_a_relay_in_the_up_category(db):
+    """Same athlete on a 15-18 relay: the shift agrees with the relay (a 14-year-old
+    is a swim-up there anyway), so the individual entries are still shifted."""
+    _seed_meet(db)
+    _add_relay(db, agemin=15, agemax=18, member_ids=[1])
+    assert _exported_birthdates(generate_lxf(db, meetsid=1))["Dufort"] == "2011-01-11"

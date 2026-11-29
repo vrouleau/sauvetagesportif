@@ -262,6 +262,32 @@ def _get_event_native_age_code(db: Session, stylesid: int, eventnumb: int | None
     return next(iter(codes)) if len(codes) == 1 else None
 
 
+def _check_relay_teams_accept_age_code(db: Session, athlete_id: int, age_code: str, meetsid: int) -> None:
+    """409 when the athlete is on a relay team whose own category would not accept
+    them in `age_code` (swim-up only, never down). SERC and HC teams have no age rule."""
+    from ..models_team import Relay, RelayPos
+    teams = (
+        db.query(Relay)
+        .join(RelayPos, RelayPos.relaysid == Relay.relaysid)
+        .filter(Relay.meetsid == meetsid, RelayPos.membersid == athlete_id, Relay.stylesid != 530)
+        .all()
+    )
+    for relay in teams:
+        if relay.resultstatus == 4:
+            continue
+        native_code = _get_event_native_age_code(db, relay.stylesid, relay.eventnumb, relay.gender, meetsid=meetsid)
+        if native_code and not _age_code_allowed_on_team(age_code, native_code):
+            raise HTTPException(409, {
+                "code": "relay_category_conflict",
+                "message": (f"Athlete is on relay team {_team_number_to_letter(relay.teamnumb or 1)} "
+                            f"(event {relay.eventnumb}, {native_code}): remove them from it before "
+                            f"entering {age_code}"),
+                "eventnumb": relay.eventnumb,
+                "team": _team_number_to_letter(relay.teamnumb or 1),
+                "relayAgeCode": native_code,
+            })
+
+
 def _oldest_age_code(codes: list[str]) -> str:
     """The oldest (highest-index in _AGE_CODE_ORDER) code among codes — this is
     the age category a relay team competes under (younger members swim up)."""
@@ -2573,6 +2599,14 @@ def create_registration(data: RegistrationCreate, request: Request, db: Session 
     allowed = allowed_age_codes(_member_matching_age(db, member), up_category_allowed(db, meetsid))
     if allowed is not None and age_code not in allowed:
         raise HTTPException(422, f"age_code '{age_code}' not allowed for this athlete (allowed: {', '.join(allowed)})")
+
+    # An up-categorized athlete counts in the upper category on relays too (#150):
+    # the entries LXF gives them a birth year that makes them that age, which is all
+    # meet-app and Splash see. Moving up individually while already on a team of their
+    # own (lower) category would leave them too old for it, so the coach takes them
+    # off that team first. Assigning to a relay checks the other order.
+    if age_code != "Masters":
+        _check_relay_teams_accept_age_code(db, athlete_id, age_code, meetsid)
 
     result = SwimResult(
         athleteid=athlete_id,
