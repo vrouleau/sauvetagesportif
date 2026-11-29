@@ -245,6 +245,15 @@ function DsqSearchDropdown({ items, value, onChange, disabled, eventType }: {
 
 // ── HeatsPage ─────────────────────────────────────────────────────────────────
 
+// Cascade position survives leaving and re-entering the tab (the page unmounts on tab switch)
+const savedNav: {
+  sessions: Set<number>
+  events: Set<number>
+  heatId: number | null
+  eventId: number | null
+  sessionId: number | null
+} = { sessions: new Set(), events: new Set(), heatId: null, eventId: null, sessionId: null }
+
 export default function HeatsPage({ refreshKey = 0, meetType = 'POOL' }: { refreshKey?: number; meetType?: string }) {
   const { t, lang } = useLang()
   const isBeach = meetType === 'BEACH'
@@ -253,11 +262,18 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL' }: { refre
   const [heatData, setHeatData] = useState<HeatState>({})
   const [loading, setLoading] = useState(true)
 
-  const [expandedSessions, setExpandedSessions] = useState<Set<number>>(new Set())
-  const [expandedEvents, setExpandedEvents] = useState<Set<number>>(new Set())
-  const [selectedHeatId, setSelectedHeatId] = useState<number | null>(null)
-  const [selectedEventId, setSelectedEventId] = useState<number | null>(null)
-  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null)
+  const [expandedSessions, setExpandedSessions] = useState<Set<number>>(() => new Set(savedNav.sessions))
+  const [expandedEvents, setExpandedEvents] = useState<Set<number>>(() => new Set(savedNav.events))
+  const [selectedHeatId, setSelectedHeatId] = useState<number | null>(savedNav.heatId)
+  const [selectedEventId, setSelectedEventId] = useState<number | null>(savedNav.eventId)
+  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(savedNav.sessionId)
+  useEffect(() => {
+    savedNav.sessions = expandedSessions
+    savedNav.events = expandedEvents
+    savedNav.heatId = selectedHeatId
+    savedNav.eventId = selectedEventId
+    savedNav.sessionId = selectedSessionId
+  }, [expandedSessions, expandedEvents, selectedHeatId, selectedEventId, selectedSessionId])
   const [editingLane, setEditingLane] = useState<number | null>(null)
   const [editValue, setEditValue] = useState('')
   const [selectedLane, setSelectedLane] = useState<number | null>(null)
