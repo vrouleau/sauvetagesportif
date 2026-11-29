@@ -35,8 +35,9 @@ from .models_team import gender_to_str as relay_gender_to_str
 from .best_times import get_best_time_date
 from .meet_config import (
     get_active_meetsid, _get_meet_config, _get_meet_course, _get_meet_type, _get_closure_date,
-    COURSE_TO_INT,
+    COURSE_TO_INT, up_category_allowed,
 )
+from .age_group_rules import resolve_matching_age, up_category_year_shift, shift_birth_year
 from .lenex_meet_fields import write_meet_header, parse_typed_meetvalues, dotfile_payload
 
 
@@ -338,6 +339,24 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
     cfg = db.get(BsGlobal, "age_base_date")
     age_base_date = cfg.data if cfg and cfg.data else date(date.today().year, 12, 31).isoformat()
 
+    # Up-categorized athletes (#150): the birth year meet-app and Splash will see
+    # makes them the minimum age of the category the coach chose. The member's
+    # real birthdate is never changed; the results import recognises this one.
+    allow_up = up_category_allowed(db, meetsid)
+    season_year = int(age_base_date[:4])
+    meet_type = _get_meet_type(db)
+
+    def _entry_birthdate(member, entries) -> str:
+        if not member.birthdate:
+            return ""
+        bd = member.birthdate.date() if hasattr(member.birthdate, "date") else member.birthdate
+        if allow_up:
+            age = resolve_matching_age(bd, meet_type, season_year)
+            years = up_category_year_shift(age, {e.age_code for e in entries})
+            if years:
+                bd = shift_birth_year(bd, -years)
+        return str(bd)
+
     # Get all registrations
     regs = db.query(SwimResult).options(
         joinedload(SwimResult.member).joinedload(Member.club),
@@ -451,7 +470,7 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
                 "firstname": ath.firstname,
                 "lastname": ath.lastname,
                 "gender": gender_to_str(ath.gender),
-                "birthdate": str(ath.birthdate.date()) if ath.birthdate else "",
+                "birthdate": _entry_birthdate(ath, ath_data["entries"]),
                 "license": ath.license or "",
             })
             if ath.handicapex:

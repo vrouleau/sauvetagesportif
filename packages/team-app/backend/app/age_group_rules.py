@@ -122,3 +122,45 @@ def resolve_matching_age(birthdate: date, meet_type: str, season_year: int) -> i
     """
     ye = _load_rules()["yearEndDate"]
     return _age_as_of(birthdate, date(season_year, ye["month"], ye["day"]))
+
+
+# ── Up-categorized athletes in the entries LXF (#150) ─────────────────────────
+# Splash keeps a swim only in the age group that fits the athlete's age on
+# AGEDATE, and moves it back to the athlete's own group when there is one. The
+# only per-athlete setting it respects is the birthdate. So the entries LXF
+# gives an up-categorized athlete a birth year that makes them the minimum age
+# of the category the coach chose; meet-app and Splash then see a regular
+# member of that category. team-app keeps the real birthdate, and the results
+# importer recognises the shifted one (is_shifted_birthdate).
+
+_CATEGORY_MIN_AGE = {"11-12": 11, "13-14": 13, "15-18": 15, "Open": 19}
+
+
+def shift_birth_year(birthdate: date, years: int) -> date:
+    """Same month and day, `years` added to the year (Feb 29 → Feb 28 when the
+    new year isn't a leap year)."""
+    try:
+        return birthdate.replace(year=birthdate.year + years)
+    except ValueError:
+        return birthdate.replace(year=birthdate.year + years, day=28)
+
+
+def up_category_year_shift(age: int | None, age_codes: set[str] | list[str]) -> int:
+    """How many years older an athlete must look in the entries LXF: the chosen
+    category's minimum age minus their age, when all their individual
+    registrations are in the one category up they may enter (§1.4). 0 when not
+    up-categorized, birthdate unknown, or registrations in mixed categories
+    (one birthdate can't serve two categories). Masters registrations ignored."""
+    codes = {c for c in age_codes if c and c != "Masters"}
+    if age is None or len(codes) != 1:
+        return 0
+    code = next(iter(codes))
+    if code != up_category_for(age):
+        return 0
+    return max(_CATEGORY_MIN_AGE[code] - age, 0)
+
+
+def is_shifted_birthdate(file_birthdate: date, member_birthdate: date, max_years: int = 10) -> bool:
+    """Is `file_birthdate` the member's birthdate moved 1..max_years years
+    earlier (same month and day), as up_category_year_shift writes it?"""
+    return any(shift_birth_year(member_birthdate, -n) == file_birthdate for n in range(1, max_years + 1))
