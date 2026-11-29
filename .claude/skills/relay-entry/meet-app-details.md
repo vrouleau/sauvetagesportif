@@ -28,4 +28,4 @@ RelayEntryPage (shared-ui)
 `importLenex` processes `RELAY` and `RELAYPOSITION` elements, creating relay teams from imported .lxf files.
 
 ### Team composition
-Age group: a team's category = the event it was created under. Members must be that exact category or the single adjacent-younger one (swim-up); ≥2 members must match exactly (1-3/0-4 invalid). No per-team age label shown in UI. See `docs/RELAY_TEAM_RULES.md` for full rules (any split valid beyond the anchor — 4-0/3-1/2-2 — 2M+2F for mixed).
+Age group: a team's category = the event it was created under. Members must be that exact category or the single adjacent-younger one (swim-up); at least half the team (duo 1, quad 2) must match exactly (#159; meet-app counts by registration age group — up-categorized athletes look real here, team-app enforces the real-category rule). No per-team age label shown in UI. See `docs/RELAY_TEAM_RULES.md` for full rules (any split valid beyond the anchor — 4-0/3-1/2-2 — 2M+2F for mixed).

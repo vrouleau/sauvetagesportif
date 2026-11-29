@@ -34,6 +34,7 @@ const fixture = JSON.parse(readFileSync(fixturePath, 'utf-8')) as {
     candidateCode: string
     nativeCode: string
     remainingAfterThis: number
+    teamSize: number
     expected: boolean
     note: string
   }>
@@ -50,8 +51,8 @@ describe('relayRules (cross-language fixture: relay_age_rules.json)', () => {
 
   describe('wouldMissNativeAnchor', () => {
     for (const c of fixture.wouldMissNativeAnchor) {
-      it(`other=${JSON.stringify(c.otherAssignedCodes)} candidate=${c.candidateCode} native=${c.nativeCode} remaining=${c.remainingAfterThis} → ${c.expected} (${c.note})`, () => {
-        expect(wouldMissNativeAnchor(c.otherAssignedCodes, c.candidateCode, c.nativeCode, c.remainingAfterThis)).toBe(c.expected)
+      it(`other=${JSON.stringify(c.otherAssignedCodes)} candidate=${c.candidateCode} native=${c.nativeCode} remaining=${c.remainingAfterThis} size=${c.teamSize} → ${c.expected} (${c.note})`, () => {
+        expect(wouldMissNativeAnchor(c.otherAssignedCodes, c.candidateCode, c.nativeCode, c.remainingAfterThis, c.teamSize)).toBe(c.expected)
       })
     }
   })

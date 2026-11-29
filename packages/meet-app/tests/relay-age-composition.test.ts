@@ -19,18 +19,19 @@
 /**
  * Tests for the relay team age-group composition rule (docs/RELAY_TEAM_RULES.md):
  * a team is anchored to the event's own age category — members must be from that
- * exact category or the single adjacent-younger one (swim-up), and at least 1
- * member must match the exact category.
+ * exact category or the single adjacent-younger one (swim-up), and at least half
+ * the team (duo 1, quad 2) must match the exact category (#159).
  *
- * These mirror the pure logic in src/main/index.ts's `isAgeCodeAllowedOnTeam`,
- * `wouldMissNativeAnchor`, `getEventNativeAgeCode` and `getRelayAgeCategoryOrder`
+ * `isAgeCodeAllowedOnTeam` / `wouldMissNativeAnchor` are the real shared functions.
+ * `getEventNativeAgeCode` and `getRelayAgeCategoryOrder` mirror src/main/index.ts
  * (not imported directly — index.ts bootstraps the Electron app on load, which
- * isn't safe under vitest — so the algorithm is duplicated here, same pattern
- * used for the frontend's property tests).
+ * isn't safe under vitest).
  */
 
 import { describe, it, expect } from 'vitest'
 import { createTestDb } from './helpers'
+// The real shared rule (also used by src/main/index.ts and RelayEntryPage.tsx).
+import { isAgeCodeAllowedOnTeam, wouldMissNativeAnchor } from '@shared/logic/relayRules'
 
 function buildAgeCode(agemin: number | null, agemax: number | null): string {
   const min = agemin ?? 0
@@ -57,27 +58,6 @@ function getEventNativeAgeCode(db: import('better-sqlite3').Database, swimeventi
   return codes.size === 1 ? Array.from(codes)[0] : null
 }
 
-function isAgeCodeAllowedOnTeam(candidateCode: string, nativeCode: string, order: string[]): boolean {
-  if (candidateCode === nativeCode) return true
-  const ni = order.indexOf(nativeCode)
-  const ci = order.indexOf(candidateCode)
-  if (ni === -1 || ci === -1) return true
-  return ci === ni - 1
-}
-
-const REQUIRED_NATIVE_COUNT = 2
-
-function wouldMissNativeAnchor(
-  otherAssignedCodes: string[],
-  candidateCode: string,
-  nativeCode: string,
-  remainingAfterThis: number
-): boolean {
-  const nativeSoFar = otherAssignedCodes.filter(c => c === nativeCode).length
-    + (candidateCode === nativeCode ? 1 : 0)
-  const maxPossibleNative = nativeSoFar + remainingAfterThis
-  return maxPossibleNative < REQUIRED_NATIVE_COUNT
-}
 
 describe('relay age-group composition — pure anchor logic', () => {
   const order = ['0-10', '11-12', '13-14', '15-18', '19+']
@@ -104,17 +84,26 @@ describe('relay age-group composition — pure anchor logic', () => {
 
   it('blocks as soon as reaching 2 native members becomes mathematically impossible', () => {
     // 0 native so far, 2 slots left after this one → best case 0 + 2 = 2 → not blocked
-    expect(wouldMissNativeAnchor(['13-14', '13-14'], '13-14', '15-18', 2)).toBe(false)
+    expect(wouldMissNativeAnchor(['13-14', '13-14'], '13-14', '15-18', 2, 4)).toBe(false)
     // 0 native so far, only 1 slot left after this one → best case 0 + 1 = 1 < 2 → blocked
-    expect(wouldMissNativeAnchor(['13-14'], '13-14', '15-18', 1)).toBe(true)
+    expect(wouldMissNativeAnchor(['13-14'], '13-14', '15-18', 1, 4)).toBe(true)
     // 1 native already assigned, 1 slot left after this one → best case 1 + 1 = 2 → fine
-    expect(wouldMissNativeAnchor(['15-18'], '13-14', '15-18', 1)).toBe(false)
+    expect(wouldMissNativeAnchor(['15-18'], '13-14', '15-18', 1, 4)).toBe(false)
     // last remaining position, only 1 native so far, candidate is swim-up → 1 < 2 → blocked
-    expect(wouldMissNativeAnchor(['15-18', '13-14'], '13-14', '15-18', 0)).toBe(true)
+    expect(wouldMissNativeAnchor(['15-18', '13-14'], '13-14', '15-18', 0, 4)).toBe(true)
     // last remaining position, only 1 native so far, but candidate IS native → 2 → fine
-    expect(wouldMissNativeAnchor(['15-18', '13-14'], '15-18', '15-18', 0)).toBe(false)
+    expect(wouldMissNativeAnchor(['15-18', '13-14'], '15-18', '15-18', 0, 4)).toBe(false)
     // last remaining position, 2 native already assigned → already satisfied → fine
-    expect(wouldMissNativeAnchor(['15-18', '15-18'], '13-14', '15-18', 0)).toBe(false)
+    expect(wouldMissNativeAnchor(['15-18', '15-18'], '13-14', '15-18', 0, 4)).toBe(false)
+  })
+
+  it('a duo needs only 1 native member (half the team, #159)', () => {
+    expect(wouldMissNativeAnchor(['15-18'], '13-14', '15-18', 0, 2)).toBe(false)
+    expect(wouldMissNativeAnchor(['13-14'], '13-14', '15-18', 0, 2)).toBe(true)
+  })
+
+  it('a quad of 1 native + 3 from below is invalid (#159)', () => {
+    expect(wouldMissNativeAnchor(['15-18', '13-14', '13-14'], '13-14', '15-18', 0, 4)).toBe(true)
   })
 })
 

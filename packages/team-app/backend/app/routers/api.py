@@ -215,20 +215,43 @@ def _age_code_allowed_on_team(candidate_code: str, native_code: str) -> bool:
     return _AGE_CODE_ORDER.index(candidate_code) == _AGE_CODE_ORDER.index(native_code) - 1
 
 
-# A relay team needs at least this many members from the event's own exact
-# ("native") category — the rest may swim up from the adjacent-younger category.
-_REQUIRED_NATIVE_COUNT = 2
+def _required_native_count(team_size: int) -> int:
+    """How many members of a team of team_size must be REAL members of the event's
+    own exact ("native") category: half, rounded up (duo 1, quad 2) — #159. The
+    rest may swim up from the adjacent-younger category."""
+    return -(-team_size // 2)
 
 
 def _would_miss_native_anchor(
-    other_assigned_codes: list[str], candidate_code: str, native_code: str, remaining_after_this: int
+    other_assigned_codes: list[str], candidate_code: str, native_code: str, remaining_after_this: int,
+    team_size: int,
 ) -> bool:
-    """Would assigning candidate_code to this position make it impossible for the
-    team to end up with at least _REQUIRED_NATIVE_COUNT native-category members,
-    given how many positions remain to fill after this one?"""
+    """Would assigning candidate_code to this position make it impossible for a
+    team of team_size to end up with at least _required_native_count(team_size)
+    native-category members, given how many positions remain to fill after this
+    one? Pass members' REAL categories (_real_relay_age_code), not the
+    up-categorized one."""
     native_so_far = other_assigned_codes.count(native_code) + (1 if candidate_code == native_code else 0)
     max_possible_native = native_so_far + remaining_after_this
-    return max_possible_native < _REQUIRED_NATIVE_COUNT
+    return max_possible_native < _required_native_count(team_size)
+
+
+def _real_relay_age_code(registration_code: str | None, natural_code: str | None) -> str | None:
+    """A member's real category for the relay rule (#159): the natural one from
+    their birthdate (age on Dec 31, §1.1) when their registration puts them in an
+    older category (up-categorized, §1.4) — otherwise the registration code.
+    Masters is an adult's choice, not an up-categorization, so it's kept."""
+    if (registration_code in _AGE_CODE_ORDER and natural_code in _AGE_CODE_ORDER
+            and registration_code != "Masters"
+            and _AGE_CODE_ORDER.index(natural_code) < _AGE_CODE_ORDER.index(registration_code)):
+        return natural_code
+    return registration_code
+
+
+def _member_natural_age_code(db: Session, member) -> str | None:
+    """The member's own category from their birthdate, or None without one."""
+    age = _member_matching_age(db, member)
+    return code_for_age(age) if age is not None else None
 
 
 def _get_event_native_age_code(db: Session, stylesid: int, eventnumb: int | None, gender: int | None,
@@ -1027,7 +1050,7 @@ def set_meet_config(entries: dict, request: Request, db: Session = Depends(get_d
         # actual age-group suggestion logic (resolve_matching_age, reads age_base_date)
         # completely unaffected by an organizer's edit. Confirmed live at a real meet: this
         # same disconnect also left Splash's own AGEDATE unset, which broke its Results tab
-        # age-group labels (see config/CLAUDE.md "Age Group Rules").
+        # age-group labels (see the `age-groups` skill).
         elif key == "AGEDATE" and value:
             raw = value
             if len(raw) >= 8:
@@ -4540,6 +4563,11 @@ def get_relay_teams(request: Request, club_id: int | None = None, db: Session = 
                     seen_ag.add(row.athleteid)
                     athlete_age_group_map[row.athleteid] = relay_age_code(row.agemin, row.agemax)
 
+        # Real category from the birthdate — differs from the registration code for
+        # an up-categorized athlete, who doesn't count toward a relay's native
+        # members (#159).
+        natural_codes = {m.membersid: _member_natural_age_code(db, m) for m in club_members}
+
         for key, group in event_groups_by_key.items():
             parts = key.split("-", 1)
             if len(parts) != 2:
@@ -4564,6 +4592,9 @@ def get_relay_teams(request: Request, club_id: int | None = None, db: Session = 
                 }
                 if age_group_str:
                     entry["ageGroup"] = age_group_str
+                    real_code = _real_relay_age_code(age_group_str, natural_codes.get(m.membersid))
+                    if real_code != age_group_str:
+                        entry["realAgeGroup"] = real_code
                 eligible.append(entry)
 
             eligible.sort(key=lambda a: a["name"])
@@ -4871,14 +4902,19 @@ def set_relay_team_member(
 
         # Age group composition validation: a team is anchored to the event's own
         # age category — members must be from that exact category, or the single
-        # adjacent-younger one (swim-up), and at least 1 member must match the
-        # exact category. SERC events and HC teams skip this check.
+        # adjacent-younger one (swim-up), by both their registration and their
+        # real category, and at least half the team (duo 1, quad 2) must be REAL
+        # members of the exact category: an up-categorized athlete counts as their
+        # real, younger category (#159). SERC events and HC teams skip this check.
         if not skip_composition:
             native_code = _get_event_native_age_code(db, relay.stylesid, relay.eventnumb, relay.gender, meetsid=meet_id)
             new_athlete_age_code = _resolve_athlete_age_codes(db, [athlete_id], meetsid=meet_id).get(athlete_id)
 
             if native_code and new_athlete_age_code:
-                if not _age_code_allowed_on_team(new_athlete_age_code, native_code):
+                new_athlete_real_code = _real_relay_age_code(
+                    new_athlete_age_code, _member_natural_age_code(db, member))
+                if not (_age_code_allowed_on_team(new_athlete_age_code, native_code)
+                        and _age_code_allowed_on_team(new_athlete_real_code, native_code)):
                     raise HTTPException(
                         400,
                         f"Cannot assign: must be from the event's own age category "
@@ -4895,14 +4931,21 @@ def set_relay_team_member(
                     .all()
                 )
                 current_member_ids = [rp.membersid for rp in current_positions_ag]
-                member_age_codes = list(_resolve_athlete_age_codes(db, current_member_ids, meetsid=meet_id).values())
+                current_codes = _resolve_athlete_age_codes(db, current_member_ids, meetsid=meet_id)
+                member_age_codes = []
+                for mid, code in current_codes.items():
+                    pos_member = db.get(Member, mid)
+                    natural = _member_natural_age_code(db, pos_member) if pos_member else None
+                    member_age_codes.append(_real_relay_age_code(code, natural))
 
                 remaining_after_this = relaycount - len(current_positions_ag) - 1
-                if _would_miss_native_anchor(member_age_codes, new_athlete_age_code, native_code, remaining_after_this):
+                if _would_miss_native_anchor(member_age_codes, new_athlete_real_code, native_code,
+                                             remaining_after_this, relaycount):
                     raise HTTPException(
                         400,
-                        f"Cannot assign: this team must include at least {_REQUIRED_NATIVE_COUNT} "
-                        f"members from the event's own age category ({native_code})"
+                        f"Cannot assign: this team must include at least {_required_native_count(relaycount)} "
+                        f"members from the event's own age category ({native_code}), "
+                        f"not counting up-categorized athletes"
                     )
 
     # Upsert the position record

@@ -83,7 +83,8 @@ function isTeamComplete(team: RelayTeam, relaycount: number): boolean {
 // isAgeCodeAllowedOnTeam / wouldMissNativeAnchor (imported above, shared with meet-app's
 // src/main/index.ts) implement the age-composition rule: a team is anchored to the event's
 // own age category (`nativeCode`, e.g. "Open" for an Open relay event) — members must be from
-// that exact category, or the single adjacent-younger category (swim-up).
+// that exact category, or the single adjacent-younger category (swim-up), and at least half
+// the team must be real (not up-categorized) members of the exact category (#159).
 
 function RelayEventCard({
   event,
@@ -370,7 +371,8 @@ function RelayTeamRow({
             if (m.position === position || m.athleteId == null) continue
             filledCount++
             const assigned = eligibleAthletes.find(a => a.id === m.athleteId)
-            if (assigned?.ageGroup) currentAgeGroups.push(assigned.ageGroup)
+            const assignedReal = assigned?.realAgeGroup ?? assigned?.ageGroup
+            if (assignedReal) currentAgeGroups.push(assignedReal)
           }
           const remainingAfterThis = event.relaycount - filledCount - 1
 
@@ -386,12 +388,15 @@ function RelayTeamRow({
             // For mixed events: exclude gender that has reached its quota
             if (!isSERC && !isHC && allowedGender != null && athlete.gender !== allowedGender) return false
             // Age group check: a team is anchored to the event's own category — members
-            // must be from that exact category or the single adjacent-younger one, and
-            // at least 1 member must match the exact category (checked once no positions
-            // remain to fill after this one — no need to block earlier).
+            // must be from that exact category or the single adjacent-younger one, by both
+            // their registration and their real category, and at least half the team must
+            // be REAL members of the exact category (#159) — an up-categorized athlete counts
+            // as their real, younger category. Only blocks once it can no longer be reached.
             if (!isSERC && !isHC && athlete.ageGroup && nativeCode) {
+              const real = athlete.realAgeGroup ?? athlete.ageGroup
               if (!isAgeCodeAllowedOnTeam(athlete.ageGroup, nativeCode, ageCategoryOrder)) return false
-              if (wouldMissNativeAnchor(currentAgeGroups, athlete.ageGroup, nativeCode, remainingAfterThis)) return false
+              if (!isAgeCodeAllowedOnTeam(real, nativeCode, ageCategoryOrder)) return false
+              if (wouldMissNativeAnchor(currentAgeGroups, real, nativeCode, remainingAfterThis, event.relaycount)) return false
             }
             return true
           })

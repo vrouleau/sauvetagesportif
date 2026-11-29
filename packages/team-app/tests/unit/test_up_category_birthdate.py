@@ -253,25 +253,48 @@ def test_an_up_categorized_athlete_is_refused_on_an_own_category_relay(db):
     assert e.value.status_code == 400
 
 
-def test_an_up_categorized_athlete_counts_as_15_18_on_a_15_18_relay(db):
-    """On a 15-18 team she is a real 15-18 member: with one other 15-18 the team
-    has its 2 members of the category; she alone with 13-14s does not."""
+def test_an_up_categorized_athlete_does_not_count_as_15_18_on_a_15_18_relay(db):
+    """A quad needs 2 REAL members of its category (#159): up-categorized, Dufort
+    may swim on the 15-18 team but counts as her real 13-14 there. With David
+    (a real 16) and two 13-14s the team has only 1 real 15-18; a second real
+    15-18 makes it valid (2 real + 1 up-categorized + 1 swim-up)."""
     from fastapi import HTTPException
     from app.models_team import Member as M
     _seed_relay_meet(db, relay_agemin=15, relay_agemax=18)
-    for i in (6, 7, 8):  # real 13-14 teammates (swim-up)
+    for i in (6, 7):  # real 13-14 teammates (swim-up)
         db.add(M(membersid=i, firstname=f"Jr{i}", lastname=f"Jr{i}", gender=GENDER_F,
                  birthdate=datetime(2012, 6, i), clubsid=1))
         db.add(SwimResult(meetsid=1, athleteid=i, swimeventid=10, age_code="13-14"))
+    db.add(M(membersid=9, firstname="Sr", lastname="Sr", gender=GENDER_F,
+             birthdate=datetime(2010, 6, 9), clubsid=1))  # a real 16
+    db.add(SwimResult(meetsid=1, athleteid=9, swimeventid=10, age_code="15-18"))
     db.commit()
     _register(db, 1, "15-18")
-    _assign(db, 1, 1)   # Dufort: 15-18 (up-categorized)
+    _assign(db, 1, 1)   # Dufort: up-categorized, counts as 13-14
     _assign(db, 6, 2)   # 13-14
-    _assign(db, 7, 3)   # 13-14
     with pytest.raises(HTTPException) as e:
-        _assign(db, 8, 4)  # 1-3: only Dufort in the team's category
+        _assign(db, 7, 3)  # a third from below: 2 real 15-18 no longer possible
     assert e.value.status_code == 400
-    _assign(db, 2, 4)   # David, a real 16: 2-2, valid
+    _assign(db, 2, 3)   # David, a real 16
+    with pytest.raises(HTTPException) as e:
+        _assign(db, 7, 4)  # 1 real 15-18 + up-categorized + 2 swim-up
+    assert e.value.status_code == 400
+    _assign(db, 9, 4)   # a second real 15-18: valid
+
+
+def test_an_athlete_two_categories_below_is_refused_even_up_categorized(db):
+    """A real 12 entered in 13-14 (up-categorized) is still two categories below a
+    15-18 relay by her real category (#159)."""
+    from fastapi import HTTPException
+    from app.models_team import Member as M
+    _seed_relay_meet(db, relay_agemin=15, relay_agemax=18)
+    db.add(M(membersid=10, firstname="Mini", lastname="Mini", gender=GENDER_F,
+             birthdate=datetime(2014, 6, 10), clubsid=1))
+    db.add(SwimResult(meetsid=1, athleteid=10, swimeventid=10, age_code="13-14"))
+    db.commit()
+    with pytest.raises(HTTPException) as e:
+        _assign(db, 10, 1)
+    assert e.value.status_code == 400
 
 
 def test_hc_relay_team_does_not_block_moving_up(db):

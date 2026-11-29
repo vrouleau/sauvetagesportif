@@ -35,10 +35,21 @@ A relay team's age category is **not** calculated from member composition — it
 
 Members must be from that exact ("native") category, or the single **adjacent-younger** category (swim-up). Swim-up is **one-directional**: a younger athlete may join an older team's relay, but an older athlete can never appear on a younger team's relay — so there's no separate "older" category to allow.
 
-At least **2 members must match the native category exactly** — a team with only 1 (or 0) native member, propped up by swim-up members, is invalid. Beyond that minimum, any split is valid — there is no majority requirement:
+At least **half the team** (duo 1, quad 2; `ceil(team size / 2)`) must be **real** members of the native category — a team with fewer, propped up by swim-up members, is invalid. Beyond that minimum, any split is valid:
 
 - **4-0, 3-1, 2-2** (native/swim-up split): all valid, as long as ≥2 members are native ✓
 - **1-3, 0-4** (fewer than 2 native members) → **INVALID** ✗
+- Duo: **2-0, 1-1** valid; **0-2** invalid
+
+### Up-categorized athletes (§1.4, #150, #159)
+
+Members count by their **real** category (age on Dec 31 of the competition year, §1.1), not the one they're up-categorized into individually. An athlete entered one category up may swim on that older category's relay, but counts there as a member of their real, younger category — so a quad still needs 2 real native members, and at most 2 swim-up members (up-categorized or not). Both the registration and the real category must be native or adjacent-younger, so a real 11-12 up-categorized into 13-14 can't swim on a 15-18 relay. An up-categorized athlete also can't swim on their own (lower) category's relay.
+
+Examples (15-18 quad): 2 real 15-18 + 2 up-categorized 13-14 → valid; 1 real 15-18 + 3 up-categorized 13-14 → **INVALID**.
+
+The Quebec rulebook (§1.4) only says "Un membre d'une équipe surclassée doit provenir de la catégorie d'âge du relais en question"; the half-the-team minimum and counting by real category were confirmed by the organizer (#159).
+
+Where it's enforced: team-app (`set_relay_team_member`, real category from the birthdate via `_real_relay_age_code`; the relay page gets it as `realAgeGroup`). meet-app counts by registration age group: an up-categorized athlete arrives there with a shifted birthdate (#150) and can't be told apart, so team-app's check is the one that matters for those athletes.
 - **A member from any category other than native or the single adjacent-younger one** (skipping a category, or an older category) → **INVALID** ✗
 
 ### Examples (Open event, adjacent-younger = 15-18)
@@ -53,7 +64,7 @@ At least **2 members must match the native category exactly** — a team with on
 
 ### Incremental assignment UX
 
-The "at least 2 native members" requirement is only enforced once it would actually become impossible to reach — i.e. when the number of already-assigned native members plus the positions still open (including the one being assigned) drops below 2. In practice this can start blocking swim-up assignments a couple of positions before the last one, not just on the very last position — assigning a swim-up member is only fine while enough empty positions remain that 2 native members could still be added later. The "member must be native or single-adjacent-younger" check, by contrast, is unconditional and applies to every assignment regardless of position.
+The "at least half the team native" requirement is only enforced once it would actually become impossible to reach — i.e. when the number of already-assigned native members plus the positions still open (including the one being assigned) drops below the minimum (2 for a quad). In practice this can start blocking swim-up assignments a couple of positions before the last one, not just on the very last position — assigning a swim-up member is only fine while enough empty positions remain that 2 native members could still be added later. The "member must be native or single-adjacent-younger" check, by contrast, is unconditional and applies to every assignment regardless of position.
 
 ## Gender Rules for Mixed (X) Events
 
@@ -103,7 +114,7 @@ When populating the member selection dropdown for a position:
 2. Exclude athletes already assigned to another team for the same event
 3. For mixed events: enforce the 2M/2F balance (if 2 men are already assigned, only show women)
 4. Exclude an athlete whose age category is neither the event's native category nor the single adjacent-younger one
-5. Exclude an athlete if assigning them would make it impossible to ever reach 2 native-category members (native members so far, plus remaining open positions including this one, would total fewer than 2)
+5. Exclude an athlete if assigning them would make it impossible to ever reach half the team in real native-category members (native members so far, plus remaining open positions including this one, would total fewer than `ceil(team size / 2)`)
 
 ## Team Numbering
 

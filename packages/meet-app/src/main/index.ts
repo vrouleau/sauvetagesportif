@@ -98,7 +98,7 @@ import {
 } from './connectionManager'
 import type { PgConnectionConfig } from './pgBackend'
 import { livePush } from './livePush'
-import { isAgeCodeAllowedOnTeam, wouldMissNativeAnchor, REQUIRED_NATIVE_COUNT } from '@shared/logic/relayRules'
+import { isAgeCodeAllowedOnTeam, wouldMissNativeAnchor, requiredNativeCount } from '@shared/logic/relayRules'
 
 let quantum: QuantumBridge | null = null
 
@@ -515,8 +515,11 @@ function getEventNativeAgeCode(db: ReturnType<typeof getLocalDb>, swimeventid: n
   return codes.size === 1 ? Array.from(codes)[0] : null
 }
 
-// isAgeCodeAllowedOnTeam / wouldMissNativeAnchor / REQUIRED_NATIVE_COUNT are shared with
+// isAgeCodeAllowedOnTeam / wouldMissNativeAnchor / requiredNativeCount are shared with
 // RelayEntryPage.tsx via shared-ui/src/logic/relayRules.ts (imported above).
+// meet-app counts members by their registration age group: an athlete up-categorized in
+// team-app arrives with a shifted birthdate (#150), so meet-app can't tell them apart from a
+// real member — team-app already enforced the real-category rule (#159) before export.
 
 ipcMain.handle('db:get-clubs', () => {
   const db = getLocalDb()
@@ -1067,9 +1070,9 @@ ipcMain.handle('db:set-relay-team-member', (_event, teamId: number, position: nu
       }
 
       const remainingAfterThis = relaycount - otherMembers.length - 1
-      if (wouldMissNativeAnchor(memberAgeCodes, newAthleteAgeCode, nativeCode, remainingAfterThis)) {
+      if (wouldMissNativeAnchor(memberAgeCodes, newAthleteAgeCode, nativeCode, remainingAfterThis, relaycount)) {
         throw new Error(
-          `Cannot assign: this team must include at least ${REQUIRED_NATIVE_COUNT} members from the event's own age category (${nativeCode})`
+          `Cannot assign: this team must include at least ${requiredNativeCount(relaycount)} members from the event's own age category (${nativeCode})`
         )
       }
     }

@@ -241,6 +241,9 @@ export interface EligibleAthlete {
   name: string             // "LastName, FirstName"
   gender: 'M' | 'F'
   ageGroup?: string        // Registration age code (e.g., "15-18", "19+") from individual entries
+  realAgeGroup?: string    // Real category from the birthdate (age on Dec 31, §1.1) when it differs
+                           // from ageGroup because the athlete is up-categorized (team-app only, #159).
+                           // Absent → same as ageGroup.
 }
 
 // ─── Registration API (used by IndividualEntryPage and its panels) ────────────

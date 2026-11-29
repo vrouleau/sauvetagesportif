@@ -19,6 +19,7 @@
 import { describe, it, expect } from 'vitest'
 import * as fc from 'fast-check'
 import type { EligibleAthlete, RelayTeam, RelayTeamMember } from '../data/api'
+import { wouldMissNativeAnchor } from '../logic/relayRules'
 
 // ─── Pure Logic Functions (replicated from RelayEntryPage / backend logic) ────
 
@@ -759,26 +760,6 @@ function isAgeCodeAllowedOnTeam(
   return ci === ni - 1
 }
 
-// A relay team needs at least this many members from the native category.
-const REQUIRED_NATIVE_COUNT = 2
-
-/**
- * Would assigning `candidateCode` to this position make it impossible for the
- * team to end up with at least REQUIRED_NATIVE_COUNT native-category members?
- * Mirrors the production `wouldMissNativeAnchor` in RelayEntryPage.tsx.
- */
-function wouldMissNativeAnchor(
-  otherAssignedCodes: string[],
-  candidateCode: string,
-  nativeCode: string,
-  remainingAfterThis: number
-): boolean {
-  const nativeSoFar = otherAssignedCodes.filter(c => c === nativeCode).length
-    + (candidateCode === nativeCode ? 1 : 0)
-  const maxPossibleNative = nativeSoFar + remainingAfterThis
-  return maxPossibleNative < REQUIRED_NATIVE_COUNT
-}
-
 // ─── Property Tests for Mixed Gender Balance ──────────────────────────────────
 
 describe('RelayEntryPage - Property 10: Mixed Event Gender Balance Filtering', () => {
@@ -933,24 +914,24 @@ describe('RelayEntryPage - Property 11: Age Group Composition Filtering', () => 
   it('blocks as soon as reaching 2 native members becomes mathematically impossible', () => {
     // 0 native so far, 2 slots left after this one (including this candidate as swim-up):
     // best case is 0 + 2 remaining = 2 → still achievable, not blocked
-    expect(wouldMissNativeAnchor(['13-14', '13-14'], '13-14', '15-18', 2)).toBe(false)
+    expect(wouldMissNativeAnchor(['13-14', '13-14'], '13-14', '15-18', 2, 4)).toBe(false)
     // 0 native so far, only 1 slot left after this one → best case 0 + 1 = 1 < 2 → blocked
-    expect(wouldMissNativeAnchor(['13-14'], '13-14', '15-18', 1)).toBe(true)
+    expect(wouldMissNativeAnchor(['13-14'], '13-14', '15-18', 1, 4)).toBe(true)
     // 1 native already assigned, 1 slot left after this one → best case 1 + 1 = 2 → fine
-    expect(wouldMissNativeAnchor(['15-18'], '13-14', '15-18', 1)).toBe(false)
+    expect(wouldMissNativeAnchor(['15-18'], '13-14', '15-18', 1, 4)).toBe(false)
     // last remaining position, only 1 native so far, candidate is swim-up → 1 < 2 → blocked
-    expect(wouldMissNativeAnchor(['15-18', '13-14'], '13-14', '15-18', 0)).toBe(true)
+    expect(wouldMissNativeAnchor(['15-18', '13-14'], '13-14', '15-18', 0, 4)).toBe(true)
     // last remaining position, only 1 native so far, but candidate IS native → 2 → fine
-    expect(wouldMissNativeAnchor(['15-18', '13-14'], '15-18', '15-18', 0)).toBe(false)
+    expect(wouldMissNativeAnchor(['15-18', '13-14'], '15-18', '15-18', 0, 4)).toBe(false)
     // last remaining position, 2 native already assigned → already satisfied → fine
-    expect(wouldMissNativeAnchor(['15-18', '15-18'], '13-14', '15-18', 0)).toBe(false)
+    expect(wouldMissNativeAnchor(['15-18', '15-18'], '13-14', '15-18', 0, 4)).toBe(false)
   })
 
   it('a team made entirely of the native category never trips the anchor check', () => {
     fc.assert(
       fc.property(ageGroupArb, fc.integer({ min: 2, max: 3 }), (native, count) => {
         const others = Array(count).fill(native)
-        expect(wouldMissNativeAnchor(others, native, native, 0)).toBe(false)
+        expect(wouldMissNativeAnchor(others, native, native, 0, 4)).toBe(false)
       }),
       { numRuns: 100 }
     )

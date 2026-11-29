@@ -22,8 +22,10 @@
  * A team is anchored to its event's own age category (`nativeCode`, e.g.
  * "Open" for an Open relay event) — members must be from that exact
  * category, or the single adjacent-younger category (swim-up only, never
- * the reverse). At least `REQUIRED_NATIVE_COUNT` members must match the
- * exact native category. SERC events (swimstyle 530) are exempt entirely —
+ * the reverse). At least half the team (`requiredNativeCount`: duo 1, quad 2)
+ * must match the exact native category by their REAL category (age on Dec 31,
+ * §1.1) — an athlete up-categorized individually (§1.4, #150) still counts as
+ * their real, younger category here (#159). SERC events (swimstyle 530) are exempt entirely —
  * callers should skip these checks for that event, not pass SERC data
  * through them.
  *
@@ -35,8 +37,13 @@
  * the Python-side test that reads the same fixture).
  */
 
-/** A relay team needs at least this many members from the event's own exact ("native") category. */
-export const REQUIRED_NATIVE_COUNT = 2
+/**
+ * How many members of a team of `teamSize` must be from the event's own exact
+ * ("native") category, by real category: half, rounded up (duo 1, quad 2) — #159.
+ */
+export function requiredNativeCount(teamSize: number): number {
+  return Math.ceil(teamSize / 2)
+}
 
 /**
  * Is `candidateCode` allowed on a team anchored to `nativeCode`? Members must
@@ -53,18 +60,20 @@ export function isAgeCodeAllowedOnTeam(candidateCode: string, nativeCode: string
 }
 
 /**
- * Would assigning `candidateCode` to this position make it impossible for the
- * team to end up with at least `REQUIRED_NATIVE_COUNT` native-category
- * members, given how many positions remain to fill after this one?
+ * Would assigning `candidateCode` to this position make it impossible for a
+ * team of `teamSize` to end up with at least `requiredNativeCount(teamSize)`
+ * native-category members, given how many positions remain to fill after this
+ * one? Pass members' REAL categories (not the up-categorized one).
  */
 export function wouldMissNativeAnchor(
   otherAssignedCodes: string[],
   candidateCode: string,
   nativeCode: string,
-  remainingAfterThis: number
+  remainingAfterThis: number,
+  teamSize: number
 ): boolean {
   const nativeSoFar = otherAssignedCodes.filter(c => c === nativeCode).length
     + (candidateCode === nativeCode ? 1 : 0)
   const maxPossibleNative = nativeSoFar + remainingAfterThis
-  return maxPossibleNative < REQUIRED_NATIVE_COUNT
+  return maxPossibleNative < requiredNativeCount(teamSize)
 }

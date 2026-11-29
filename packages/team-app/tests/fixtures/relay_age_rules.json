@@ -1,5 +1,5 @@
 {
-  "_comment": "Shared fixture for the relay age-composition rule, implemented independently in TS (shared-ui/src/logic/relayRules.ts, used by meet-app and RelayEntryPage.tsx) and Python (team-app/backend/app/routers/api.py: _age_code_allowed_on_team / _would_miss_native_anchor). Both implementations' test suites iterate this file so drift becomes a test failure. order matches Python's fixed _AGE_CODE_ORDER — the TS functions take an order array as a parameter (built per-meet at the call site), but these cases stick to the canonical bracket codes so both languages test the same inputs.",
+  "_comment": "Shared fixture for the relay age-composition rule, implemented independently in TS (shared-ui/src/logic/relayRules.ts, used by meet-app and RelayEntryPage.tsx) and Python (team-app/backend/app/routers/api.py: _age_code_allowed_on_team / _would_miss_native_anchor). Both implementations' test suites iterate this file so drift becomes a test failure. wouldMissNativeAnchor's codes are members' REAL categories (an up-categorized athlete passes their own, younger one) and teamSize sets the minimum: ceil(teamSize / 2) native members (#159). order matches Python's fixed _AGE_CODE_ORDER — the TS functions take an order array as a parameter (built per-meet at the call site), but these cases stick to the canonical bracket codes so both languages test the same inputs.",
   "order": ["10-", "11-12", "13-14", "15-18", "Open", "Masters"],
   "isAgeCodeAllowedOnTeam": [
     { "candidateCode": "11-12", "nativeCode": "11-12", "expected": true, "note": "exact match always allowed" },
@@ -14,12 +14,17 @@
     { "candidateCode": "11-12", "nativeCode": "10-", "expected": false, "note": "older candidate on younger team, never allowed" }
   ],
   "wouldMissNativeAnchor": [
-    { "otherAssignedCodes": [], "candidateCode": "11-12", "nativeCode": "11-12", "remainingAfterThis": 2, "expected": false, "note": "native candidate, plenty of room left" },
-    { "otherAssignedCodes": [], "candidateCode": "10-", "nativeCode": "11-12", "remainingAfterThis": 2, "expected": false, "note": "swim-up candidate, still 2 slots that could be native" },
-    { "otherAssignedCodes": ["10-", "10-"], "candidateCode": "10-", "nativeCode": "11-12", "remainingAfterThis": 0, "expected": true, "note": "last slot, zero native members total" },
-    { "otherAssignedCodes": ["11-12"], "candidateCode": "10-", "nativeCode": "11-12", "remainingAfterThis": 0, "expected": true, "note": "last slot, only 1 native member total (need 2)" },
-    { "otherAssignedCodes": ["11-12"], "candidateCode": "11-12", "nativeCode": "11-12", "remainingAfterThis": 0, "expected": false, "note": "last slot, exactly 2 native members total" },
-    { "otherAssignedCodes": ["11-12", "10-"], "candidateCode": "10-", "nativeCode": "11-12", "remainingAfterThis": 0, "expected": true, "note": "only 1 native member total" },
-    { "otherAssignedCodes": ["11-12"], "candidateCode": "10-", "nativeCode": "11-12", "remainingAfterThis": 1, "expected": false, "note": "1 native so far, 1 slot left that could still make it 2" }
+    { "otherAssignedCodes": [], "candidateCode": "11-12", "nativeCode": "11-12", "remainingAfterThis": 2, "expected": false, "note": "native candidate, plenty of room left", "teamSize": 4 },
+    { "otherAssignedCodes": [], "candidateCode": "10-", "nativeCode": "11-12", "remainingAfterThis": 2, "expected": false, "note": "swim-up candidate, still 2 slots that could be native", "teamSize": 4 },
+    { "otherAssignedCodes": ["10-", "10-"], "candidateCode": "10-", "nativeCode": "11-12", "remainingAfterThis": 0, "expected": true, "note": "last slot, zero native members total", "teamSize": 4 },
+    { "otherAssignedCodes": ["11-12"], "candidateCode": "10-", "nativeCode": "11-12", "remainingAfterThis": 0, "expected": true, "note": "last slot, only 1 native member total (need 2)", "teamSize": 4 },
+    { "otherAssignedCodes": ["11-12"], "candidateCode": "11-12", "nativeCode": "11-12", "remainingAfterThis": 0, "expected": false, "note": "last slot, exactly 2 native members total", "teamSize": 4 },
+    { "otherAssignedCodes": ["11-12", "10-"], "candidateCode": "10-", "nativeCode": "11-12", "remainingAfterThis": 0, "expected": true, "note": "only 1 native member total", "teamSize": 4 },
+    { "otherAssignedCodes": ["11-12"], "candidateCode": "10-", "nativeCode": "11-12", "remainingAfterThis": 1, "expected": false, "note": "1 native so far, 1 slot left that could still make it 2", "teamSize": 4 },
+    { "otherAssignedCodes": [], "candidateCode": "13-14", "nativeCode": "15-18", "remainingAfterThis": 1, "teamSize": 2, "expected": false, "note": "duo: swim-up first, 1 slot left for the native member" },
+    { "otherAssignedCodes": ["15-18"], "candidateCode": "13-14", "nativeCode": "15-18", "remainingAfterThis": 0, "teamSize": 2, "expected": false, "note": "duo: 1 real native + 1 from below is valid (#159)" },
+    { "otherAssignedCodes": ["13-14"], "candidateCode": "13-14", "nativeCode": "15-18", "remainingAfterThis": 0, "teamSize": 2, "expected": true, "note": "duo: no native member" },
+    { "otherAssignedCodes": ["15-18", "13-14", "13-14"], "candidateCode": "13-14", "nativeCode": "15-18", "remainingAfterThis": 0, "teamSize": 4, "expected": true, "note": "quad: 1 real native + 3 up-categorized (passed as their real 13-14) is invalid (#159)" },
+    { "otherAssignedCodes": ["15-18", "15-18", "13-14"], "candidateCode": "13-14", "nativeCode": "15-18", "remainingAfterThis": 0, "teamSize": 4, "expected": false, "note": "quad: 2 real native + 2 up-categorized is valid (#159)" }
   ]
 }
