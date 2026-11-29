@@ -539,6 +539,9 @@ def archive_results_lxf(db: DbSession, content: bytes, *, force: bool = False,
                 swimtime_ms = _lenex_time_to_ms(result_el.get("swimtime"))
                 if not style_id or not swimtime_ms:
                     continue  # unknown event, or DSQ/DNS/DNF with no time
+                status_up = (result_el.get("status") or "").upper()
+                if status_up in ("DSQ", "DNS", "DNF", "WDR", "SICK", "DNQ"):
+                    continue  # a DSQ keeps its time in the file, but is not a valid result
                 # HC (hors concours / exhibition) keeps its time but is
                 # excluded from best times.
                 is_hc = (result_el.get("status") or "").upper() == "EXH"

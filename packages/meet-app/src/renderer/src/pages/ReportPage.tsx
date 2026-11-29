@@ -908,6 +908,7 @@ interface ResultsListAthleteRow {
   birthYear: number
   clubName: string
   swimtime: number
+  dsq?: boolean
 }
 
 interface ResultsListAgeGroupRow {
@@ -979,18 +980,18 @@ function generateResultsListPdfHtml(
     for (const ag of ageGroups) {
       html += `<div class="ag-hdr">${esc(formatAgeRange(ag.ageMin, ag.ageMax))}</div>
 <table width="100%" cellspacing="0" cellpadding="1" border="0" class="res-table">
-${ag.athletes.map((a, i) => {
+${(() => { let rank = 0; return ag.athletes.map((a) => {
   const an = a.birthYear > 0 ? String(a.birthYear % 100).padStart(2, '0') : ''
   const value = isBeach ? String(Math.round(a.swimtime / 1000)) : msToDisplay(a.swimtime)
   const name = a.firstName ? `${a.lastName}, ${a.firstName}` : a.lastName
   return `<tr>
-  <td width="5%" align="right">${i + 1}.</td>
+  <td width="5%" align="right">${a.dsq ? 'DSQ' : `${++rank}.`}</td>
   <td width="6%">${an}</td>
   <td width="39%"><b>${esc(name)}</b></td>
   <td width="30%">${esc(a.clubName)}</td>
   <td width="20%" align="right">${esc(value)}</td>
 </tr>`
-}).join('\n')}
+}).join('\n') })()}
 </table>
 `
     }

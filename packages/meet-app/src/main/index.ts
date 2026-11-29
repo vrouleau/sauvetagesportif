@@ -17,6 +17,7 @@
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
 import { roundToLenex } from './rounds'
+import { decodeResultStatus } from './resultStatus'
 import { swimstyleNameEn } from './swimstyleNames'
 import { courseToName } from './courses'
 import { SPLASH_DSQ_NO_OPTIONS, dsqAppliesTo } from './dsqCodes'
@@ -209,7 +210,7 @@ ipcMain.handle('db:save-result', (
   swimresultId: number,
   finalTime: string | undefined,
   reactionTimeSecs: number | null,
-  status: 'DNS' | 'DNF' | 'DSQ' | null,
+  status: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null,
   splits: Record<number, string> | undefined,
   dsqItemId?: number | null,
 ) => saveResult(swimresultId, finalTime, reactionTimeSecs, status, splits, dsqItemId))
@@ -219,7 +220,7 @@ ipcMain.handle('db:save-relay-result', (
   relayId: number,
   finalTime: string | undefined,
   reactionTimeSecs: number | null,
-  status: 'DNS' | 'DNF' | 'DSQ' | null,
+  status: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null,
   splits: Record<number, string> | undefined,
   dsqItemId?: number | null,
 ) => saveRelayResult(relayId, finalTime, reactionTimeSecs, status, splits, dsqItemId))
@@ -2458,7 +2459,7 @@ function _notifyLivePushFromScan(db: ReturnType<typeof getLocalDb>, swimresultId
 
     if (!row || !row.heatnumber) return
 
-    const statusStr = row.resultstatus === 1 ? 'DNS' : row.resultstatus === 2 ? 'DNF' : row.resultstatus === 3 ? 'DSQ' : row.resultstatus === 4 ? 'EXH' : ''
+    const statusStr = decodeResultStatus(row.resultstatus) ?? ''
 
     livePush.notifyResultWrite({
       event_id: row.swimeventid,

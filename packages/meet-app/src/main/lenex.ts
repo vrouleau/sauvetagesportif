@@ -17,6 +17,7 @@
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
 import { courseFromName, courseToName } from './courses'
+import { decodeResultStatus, encodeResultStatus } from './resultStatus'
 import { ROUND, roundFromLenex, roundToLenex } from './rounds'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { inflateRawSync, deflateRawSync } from 'node:zlib'
@@ -986,25 +987,6 @@ function msToLenexTime(ms: number | null): string | null {
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}.${String(cs).padStart(2, '0')}`
 }
 
-function decodeResultStatus(s: number | null): string | null {
-  switch (s) {
-    case 1: return 'DNS'
-    case 2: return 'DNF'
-    case 3: return 'DSQ'
-    case 4: return 'EXH'
-    default: return null
-  }
-}
-
-function encodeResultStatus(s: string | undefined): number | null {
-  switch ((s ?? '').toUpperCase()) {
-    case 'DNS': return 1
-    case 'DNF': return 2
-    case 'DSQ': return 3
-    case 'EXH': return 4
-    default: return null
-  }
-}
 
 // ── XML escaping ──────────────────────────────────────────────────────────────
 

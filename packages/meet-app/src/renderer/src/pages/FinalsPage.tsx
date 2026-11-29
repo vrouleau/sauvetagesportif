@@ -49,7 +49,7 @@ interface FinalCandidate {
   prelimTime: string | null
   prelimTimeMs: number | null
   prelimRank: number
-  resultStatus: 'DNS' | 'DNF' | 'DSQ' | 'EXH' | null
+  resultStatus: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null
   qualCode: string | null
   noAdvance: boolean
   finalFix: boolean
@@ -474,7 +474,7 @@ export default function FinalsPage({ refreshKey = 0, meetType = 'POOL' }: { refr
                         {c.resultStatus && (
                           <span className={`px-1 py-0.5 text-[10px] font-bold rounded ${
                             c.resultStatus === 'DSQ' ? 'bg-red-100 text-red-700' :
-                            c.resultStatus === 'DNS' ? 'bg-gray-200 text-gray-600' :
+                            (c.resultStatus === 'DNS' || c.resultStatus === 'WDR') ? 'bg-gray-200 text-gray-600' :
                             'bg-orange-100 text-orange-700'
                           }`}>
                             {t.heats.resultStatus[c.resultStatus]}

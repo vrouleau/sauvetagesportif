@@ -134,3 +134,21 @@ describe('getResultsList age-group scoping', () => {
     }
   })
 })
+
+describe('getResultsList disqualified results', () => {
+  it('lists a DSQ with its time after the ranked results, flagged dsq', () => {
+    const { db, cleanup } = createTestDb()
+    try {
+      seedSharedEvent(db)
+      // Fastest raw time but disqualified (status 3) + a slower valid swimmer in the same group
+      db.exec(`INSERT INTO athlete (athleteid, clubid, firstname, lastname, gender, birthdate) VALUES (3, 1, 'Dq', 'Athlete', 2, '2014-01-01')`)
+      db.exec(`INSERT INTO swimresult (swimresultid, athleteid, swimeventid, agegroupid, heatid, swimtime, resultstatus) VALUES (3, 3, 1, 10, 1, 20000, 2)`)
+      const ag = getResultsList([1], db)[0].ageGroups.find(a => a.agegroupId === 10)!
+      expect(ag.athletes.map(a => a.athleteId)).toEqual([1, 3])
+      expect(ag.athletes[1]).toMatchObject({ dsq: true, swimtime: 20000 })
+      expect(ag.athletes[0].dsq).toBeFalsy()
+    } finally {
+      cleanup()
+    }
+  })
+})

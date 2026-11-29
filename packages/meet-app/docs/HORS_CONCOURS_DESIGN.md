@@ -6,6 +6,10 @@ settled the data-model question; see "Implementation" at the end for what
 shipped, including two decisions made during implementation review that
 extend the scope described below.
 
+> **Correction (2026-11-28):** the status numbering and the "Splash clears the DSQ time" conclusions below
+> are outdated. Real Splash meets store a DSQ as `RESULTSTATUS=2` with its time and `DSQITEMID` kept, and `3` is
+> "forf.nd." (DNS). Current encoding: `src/main/resultStatus.ts` and the `splash-encoding` skill.
+
 ## Goal
 
 Let an athlete/relay team compete in an event without their result counting
