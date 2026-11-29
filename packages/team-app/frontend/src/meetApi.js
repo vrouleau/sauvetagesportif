@@ -137,6 +137,17 @@ export const meetApiHttp = {
     await api.put('/meet-config', entries)
   },
 
+  // Registrations outside the athlete's own category, listed before the organizer
+  // turns "allow up-categorization" off (#152). No warning if the call fails.
+  async listOffCategoryEntries() {
+    try {
+      const r = await api.get('/off-category-entries')
+      return r.data || []
+    } catch {
+      return []
+    }
+  },
+
   async getSwimStyles() {
     try {
       const r = await api.get('/swim-styles')

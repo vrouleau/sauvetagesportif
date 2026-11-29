@@ -23,6 +23,10 @@ import { ROUND, phaseOfRound, roundFromPhase, roundFromRequest } from './rounds'
 import { COURSE, courseFromRequest, courseToName } from './courses'
 import { resolveMatchingAge, getSeasonYear } from './ageGroupRules'
 import {
+  ageGroupCodeFor, allowedAgeCodes, upCategoryFor, naturalAgeCode, isUpCategoryAllowed,
+} from '@shared/logic/ageGroupCode'
+import type { OffCategoryEntry } from '@shared/data/api'
+import {
   regenerateCombinedEvents, resolveToFinal, loadCombinedEventsConfig,
   queryRelayEventsWithAgeGroups, queryShortDistanceIndividualEventsWithAgeGroups, findMatchingEvents,
 } from './combinedEvents'
@@ -1145,6 +1149,87 @@ export async function swapLanes(
   swap()
 }
 
+// ── Registration category rule (rulebook Octobre 2026 §1.4, issue #152) ─────────
+
+type AgeGroupChoice = { agegroupid: number; name?: string | null; agemin: number | null; agemax: number | null }
+
+/** Age on the meet's age date (§1.1), or null when the athlete has no birthdate. */
+export function athleteMatchingAge(db: ReturnType<typeof getLocalDb>, birthdate: string | number | null | undefined): number | null {
+  if (birthdate == null || birthdate === '') return null
+  const d = new Date(parseBirthDate(birthdate))
+  if (isNaN(d.getTime())) return null
+  const meetTypeRow = db.prepare(`SELECT data FROM bsglobal WHERE name = 'MEET_TYPE'`).get() as { data: string } | undefined
+  const meetType = (meetTypeRow?.data || 'POOL').toUpperCase() as 'POOL' | 'BEACH'
+  return resolveMatchingAge(d, meetType, getSeasonYear(db))
+}
+
+/** The meet's "allow up-categorization" toggle (MEETVALUES ALLOWUPCATEGORY; absent = allowed). */
+export function upCategoryAllowed(db: ReturnType<typeof getLocalDb>): boolean {
+  return isUpCategoryAllowed(readMeetValues(db))
+}
+
+/**
+ * The event age group an athlete's entry goes in, or null when the rule allows none:
+ * the requested category if the athlete may enter it, else the group their age falls in,
+ * else the one category up when the meet allows up-categorization. With no birthdate
+ * there's nothing to judge: the requested group, else the event's first group (as before).
+ */
+export function pickAgeGroupForAthlete<T extends AgeGroupChoice>(
+  ageGroups: T[], age: number | null, allowUp: boolean, requestedCode?: string | null,
+): T | null {
+  const codeOf = (ag: T) => ageGroupCodeFor(ag.name ?? null, ag.agemin, ag.agemax)
+  const requested = requestedCode ? ageGroups.find(ag => codeOf(ag) === requestedCode) : undefined
+  const allowed = allowedAgeCodes(age, allowUp)
+  if (!allowed) return requested ?? ageGroups[0] ?? null
+  if (requested && allowed.includes(requestedCode!)) return requested
+  const natural = ageGroups.find(ag => {
+    const min = ag.agemin ?? 0
+    const max = ag.agemax == null || ag.agemax < 0 ? 999 : ag.agemax
+    return age! >= min && age! <= max
+  })
+  if (natural) return natural
+  const up = allowUp ? upCategoryFor(age) : null
+  return (up && ageGroups.find(ag => codeOf(ag) === up)) || null
+}
+
+/**
+ * Individual entries whose category isn't the athlete's own (up-categorized, or breaking
+ * §1.4): listed before the organizer turns up-categorization off. Masters entries of
+ * Senior athletes are not "off category".
+ */
+export function listOffCategoryEntries(injectedDb?: ReturnType<typeof getLocalDb>): OffCategoryEntry[] {
+  const db = injectedDb ?? getLocalDb()
+  const rows = db.prepare(`
+    SELECT a.lastname, a.firstname, a.birthdate,
+           COALESCE(c.code, c.name, '') AS club,
+           e.eventnumber, COALESCE(ss.name, '') AS stylename,
+           ag.name AS agname, ag.agemin, ag.agemax
+    FROM swimresult r
+    JOIN athlete a ON r.athleteid = a.athleteid
+    JOIN swimevent e ON r.swimeventid = e.swimeventid
+    LEFT JOIN swimstyle ss ON e.swimstyleid = ss.swimstyleid
+    LEFT JOIN club c ON a.clubid = c.clubid
+    JOIN agegroup ag ON r.agegroupid = ag.agegroupid
+    WHERE COALESCE(ss.relaycount, 1) <= 1
+    ORDER BY LOWER(a.lastname), LOWER(a.firstname), e.eventnumber
+  `).all() as Array<{ lastname: string | null; firstname: string | null; birthdate: string | number | null; club: string;
+    eventnumber: number | null; stylename: string; agname: string | null; agemin: number | null; agemax: number | null }>
+  const out: OffCategoryEntry[] = []
+  for (const r of rows) {
+    const own = naturalAgeCode(athleteMatchingAge(db, r.birthdate))
+    if (!own) continue
+    const category = ageGroupCodeFor(r.agname, r.agemin, r.agemax)
+    if (category === own || (own === 'Open' && category === 'Masters')) continue
+    out.push({
+      athlete: `${(r.lastname ?? '').toUpperCase()}, ${r.firstname ?? ''}`.trim(),
+      club: r.club,
+      event: `${r.eventnumber ?? ''}. ${r.stylename}`.trim(),
+      category, own,
+    })
+  }
+  return out
+}
+
 /** Add a late entry: create a swimresult row and assign to heat/lane */
 export async function addLateEntry(
   athleteId: number, eventId: number, heatId: number, lane: number, entryTime: number | null,
@@ -1167,24 +1252,17 @@ export async function addLateEntry(
   const meetTypeRow = db.prepare(`SELECT data FROM bsglobal WHERE name = 'MEET_TYPE'`).get() as { data: string } | undefined
   const meetType = (meetTypeRow?.data || 'POOL').toUpperCase() as 'POOL' | 'BEACH'
 
+  // Same rule as registration (#152): the athlete's own group, else the one category up
+  // when the meet allows it. No such group: refuse rather than place them in a category
+  // the rulebook forbids.
   let agegroupId: number | null = null
-  if (ageGroups.length === 1) {
-    agegroupId = ageGroups[0].agegroupid
-  } else if (ageGroups.length > 1 && athlete?.birthdate) {
-    const bd = typeof athlete.birthdate === 'string' ? new Date(athlete.birthdate) : null
-    if (bd && !isNaN(bd.getTime())) {
-      const age = resolveMatchingAge(bd, meetType, getSeasonYear(db))
-      for (const ag of ageGroups) {
-        const min = ag.agemin ?? 0
-        const max = ag.agemax == null || ag.agemax < 0 ? 999 : ag.agemax
-        if (age >= min && age <= max) {
-          agegroupId = ag.agegroupid
-          break
-        }
-      }
+  if (ageGroups.length > 0) {
+    const picked = pickAgeGroupForAthlete(ageGroups, athleteMatchingAge(db, athlete?.birthdate), upCategoryAllowed(db))
+    if (!picked) {
+      throw new Error("Aucune catégorie d'âge admissible pour cet athlète dans cette épreuve. / No age category this athlete may enter in this event.")
     }
+    agegroupId = picked.agegroupid
   }
-  if (!agegroupId && ageGroups.length > 0) agegroupId = ageGroups[0].agegroupid
 
   const id = nextId('swimresult', 'swimresultid', db)
   db.prepare(

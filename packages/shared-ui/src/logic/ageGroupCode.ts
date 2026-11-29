@@ -54,26 +54,83 @@ export function ageGroupCodeFor(
 }
 
 /**
- * From `availableCategories` (already restricted to codes actually offered),
- * keep only the bracket adjacent (either direction) to `suggestedCode` plus
- * `preferredCode` itself — the individual-entry category dropdown's
- * "don't show every bracket, just nearby ones" rule. Unrelated to (and looser
- * than) the relay swim-up-only rule in `relayRules.ts`.
+ * MEETVALUES key of the per-meet "allow up-categorization" toggle (type B,
+ * 'T'/'F'; absent = allowed). Travels in the hidden `.meetvalues` LXF entry
+ * (config/lenex-meet-fields.json dotfileKeys).
  */
-export function filterCategoriesAroundSuggestion(
+export const ALLOW_UP_CATEGORY_KEY = 'ALLOWUPCATEGORY'
+
+/** Is up-categorization allowed for this meet? Absent or unreadable = yes. */
+export function isUpCategoryAllowed(meetValues: Record<string, string | undefined> | null | undefined): boolean {
+  const raw = meetValues?.[ALLOW_UP_CATEGORY_KEY]
+  if (raw == null || raw === '') return true
+  const v = raw.includes(';') ? raw.slice(raw.indexOf(';') + 1) : raw
+  return !(v === 'F' || v === '0')
+}
+
+/**
+ * The athlete's own category from their age on the meet's age date
+ * (rulebook Octobre 2026 §1.1: age on 31 Dec of the competition's year).
+ * `null` when the age is unknown.
+ */
+export function naturalAgeCode(age: number | null | undefined): string | null {
+  if (age == null || !Number.isFinite(age)) return null
+  if (age <= 10) return '10-'
+  if (age <= 12) return '11-12'
+  if (age <= 14) return '13-14'
+  if (age <= 18) return '15-18'
+  return 'Open'
+}
+
+/**
+ * The one category an athlete may be up-categorized into (rulebook §1.4), or
+ * `null`. One category up, never down:
+ * - within Junior: 10- → 11-12 → 13-14 (any age of the lower category);
+ * - into 15-18: only at 14 (the 15-18 table excludes "moins de 14 ans");
+ * - into Senior (Open): only from 15-18, at 18 (the Senior table excludes
+ *   "moins de 18 ans"). The brevet requirement isn't tracked.
+ */
+export function upCategoryFor(age: number | null | undefined): string | null {
+  const own = naturalAgeCode(age)
+  if (own === '10-') return '11-12'
+  if (own === '11-12') return '13-14'
+  if (own === '13-14') return age! >= 14 ? '15-18' : null
+  if (own === '15-18') return age! >= 18 ? 'Open' : null
+  return null
+}
+
+/**
+ * Categories an athlete may register in, or `null` when the age is unknown
+ * (nothing to judge, no restriction). Own category, plus the one category up
+ * when the meet allows up-categorization. Masters stays available to Senior
+ * athletes as before (its own age rule is a separate question, #158).
+ */
+export function allowedAgeCodes(age: number | null | undefined, allowUp: boolean): string[] | null {
+  const own = naturalAgeCode(age)
+  if (!own) return null
+  const allowed = [own]
+  if (own === 'Open') allowed.push('Masters')
+  const up = allowUp ? upCategoryFor(age) : null
+  if (up) allowed.push(up)
+  return allowed
+}
+
+/**
+ * The individual-entry category dropdown: the codes the meet actually offers
+ * (`availableCategories`) that the athlete may register in, plus
+ * `preferredCode` (the category they're already registered in, so an older
+ * registration that breaks the rule still shows). Unrelated to the relay
+ * swim-up rule in `relayRules.ts`.
+ */
+export function registrationCategories(
   availableCategories: string[],
-  suggestedCode: string,
+  age: number | null | undefined,
+  allowUp: boolean,
   preferredCode?: string | null,
-  order: readonly string[] = AGE_CODE_ORDER
 ): string[] {
-  const naturalIdx = order.indexOf(suggestedCode)
-  if (naturalIdx < 0) return availableCategories
-  const allowed = new Set<string>()
-  for (let i = Math.max(0, naturalIdx - 1); i <= Math.min(order.length - 1, naturalIdx + 1); i++) {
-    allowed.add(order[i])
-  }
-  if (preferredCode) allowed.add(preferredCode)
-  return availableCategories.filter(c => allowed.has(c))
+  const allowed = allowedAgeCodes(age, allowUp)
+  if (!allowed) return availableCategories
+  return availableCategories.filter(c => allowed.includes(c) || c === preferredCode)
 }
 
 /** Distinct age codes found across `styles`, ordered per `order`. */

@@ -27,7 +27,7 @@
  */
 import type { RegistrationAPI, Club, AthleteListItem, RegistrationData, RegistrationStyle, RelayPageData } from '@shared/data/api'
 import { displayToMs } from '@shared/logic/timeFormat'
-import { ageGroupCodeFor } from '@shared/logic/ageGroupCode'
+import { ageGroupCodeFor, isUpCategoryAllowed } from '@shared/logic/ageGroupCode'
 
 // Track the last athlete ID for unregister (which only receives registrationId/eventId)
 let _lastAthleteId = 0
@@ -233,6 +233,8 @@ export const registrationApiElectron: RegistrationAPI = {
       individual_events: individualEvents,
       relay_events: relayEvents,
       suggested_age_code: suggestedAgeCode,
+      athlete_age: athlete.birthDate && Number.isFinite(age) ? age : null,
+      allow_up_category: isUpCategoryAllowed(meetConfig),
       meet_course: course,
       meet_type: ((await ipc()?.getMeetType()) as string) || 'POOL',
     }
@@ -261,7 +263,9 @@ export const registrationApiElectron: RegistrationAPI = {
   },
 
   async register(data) {
-    await ipc()?.register(data)
+    const res = (await ipc()?.register(data)) as { ok?: boolean; error?: string } | undefined
+    // Refused by the category rule (rulebook §1.4): surface it like team-app's 422.
+    if (res && res.ok === false) throw new Error(res.error || 'Registration refused')
   },
 
   async unregister(registrationId) {

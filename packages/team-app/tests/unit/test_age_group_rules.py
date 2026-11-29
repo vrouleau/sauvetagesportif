@@ -63,3 +63,41 @@ def test_dec_31_birthday_counts():
 def test_pool_and_beach_agree():
     bd = date(2012, 12, 1)
     assert resolve_matching_age(bd, "BEACH", 2025) == resolve_matching_age(bd, "POOL", 2025)
+
+
+# ── Registration category rule (rulebook §1.4, #152) ───────────────────────────
+# Mirrors shared-ui src/logic/ageGroupCode.test.ts (upCategoryFor / allowedAgeCodes).
+
+from app.age_group_rules import up_category_for, allowed_age_codes, code_for_age  # noqa: E402
+
+
+def test_code_for_age():
+    assert [code_for_age(a) for a in (8, 10, 11, 14, 18, 19)] == ["10-", "10-", "11-12", "13-14", "15-18", "Open"]
+
+
+def test_up_category_one_junior_category_up():
+    assert up_category_for(7) == "11-12"
+    assert up_category_for(10) == "11-12"
+    assert up_category_for(11) == "13-14"
+    assert up_category_for(12) == "13-14"
+
+
+def test_up_category_15_18_only_at_14():
+    assert up_category_for(13) is None
+    assert up_category_for(14) == "15-18"
+
+
+def test_up_category_senior_only_from_15_18_at_18():
+    assert up_category_for(15) is None
+    assert up_category_for(17) is None
+    assert up_category_for(18) == "Open"
+    assert up_category_for(25) is None
+    assert up_category_for(None) is None
+
+
+def test_allowed_age_codes():
+    assert allowed_age_codes(14, True) == ["13-14", "15-18"]
+    assert allowed_age_codes(14, False) == ["13-14"]
+    assert allowed_age_codes(16, True) == ["15-18"]          # never down
+    assert allowed_age_codes(35, False) == ["Open", "Masters"]
+    assert allowed_age_codes(None, False) is None            # unknown birthdate: no restriction

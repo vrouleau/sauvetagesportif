@@ -37,6 +37,7 @@ import {
   getHeatListSessions, getSessions, getAthletes,
   saveResult,
   removeFromHeat, assignToHeatLane, swapLanes, addLateEntry,
+  pickAgeGroupForAthlete, athleteMatchingAge, upCategoryAllowed, listOffCategoryEntries,
   saveRelayResult, removeRelayFromHeat, assignRelayToHeatLane, swapRelayLanes,
   getAvailableAthletesForEvent, getAvailableRelayTeamsForEvent,
   createSession, deleteSession, updateSession,
@@ -97,7 +98,6 @@ import {
 } from './connectionManager'
 import type { PgConnectionConfig } from './pgBackend'
 import { livePush } from './livePush'
-import { ageGroupCodeFor } from '@shared/logic/ageGroupCode'
 import { isAgeCodeAllowedOnTeam, wouldMissNativeAnchor, REQUIRED_NATIVE_COUNT } from '@shared/logic/relayRules'
 
 let quantum: QuantumBridge | null = null
@@ -290,6 +290,8 @@ ipcMain.handle('db:get-meet-config', () => {
   return mv['COURSE'] != null ? { ...mv, COURSE: courseToName(mv['COURSE']) } : mv
 })
 
+ipcMain.handle('db:list-off-category-entries', () => listOffCategoryEntries())
+
 ipcMain.handle('db:set-meet-config', (_event, entries: Record<string, { type: string; value: string }>) => {
   setMeetValues(entries)
   // Reload live push config in case LIVE_URL was changed
@@ -382,11 +384,6 @@ ipcMain.handle('db:get-dsq-items', () => {
   }
 })
 
-// ageGroupCodeFor is shared with registrationApiElectron.ts via shared-ui/src/logic/ageGroupCode.ts
-// (imported above) — used to resolve the specific age-group bracket the renderer's category
-// dropdown asked for, so a user's explicit category choice (e.g. "Open" vs "15-18" on the same
-// event) is honored instead of silently overridden.
-
 ipcMain.handle('db:register', (_event, data: { athlete_id: number; event_id: number; entry_time_ms: number | null; age_code: string; is_hc?: boolean }) => {
   const db = getLocalDb()
   // Check if already registered
@@ -414,37 +411,17 @@ ipcMain.handle('db:register', (_event, data: { athlete_id: number; event_id: num
       `SELECT agegroupid, name, agemin, agemax FROM agegroup WHERE swimeventid = ? ORDER BY sortcode`
     ).all(data.event_id) as Array<{ agegroupid: number; name: string | null; agemin: number | null; agemax: number | null }>
 
-    if (ageGroups.length === 1) {
-      agegroupId = ageGroups[0].agegroupid
-    } else if (ageGroups.length > 1) {
-      // Honor the category the user explicitly picked in the UI, if it matches one of this
-      // event's brackets — don't silently override it with a recomputed guess.
-      const requested = data.age_code
-        ? ageGroups.find(ag => ageGroupCodeFor(ag.name, ag.agemin, ag.agemax) === data.age_code)
-        : undefined
-      if (requested) {
-        agegroupId = requested.agegroupid
-      } else if (athlete?.birthdate) {
-        // Fall back to matching by age range based on athlete's birthdate
-        const bd = typeof athlete.birthdate === 'string' ? new Date(athlete.birthdate) : null
-        if (bd && !isNaN(bd.getTime())) {
-          const meetTypeRow = db.prepare(`SELECT data FROM bsglobal WHERE name = 'MEET_TYPE'`).get() as { data: string } | undefined
-          const meetType = (meetTypeRow?.data || 'POOL').toUpperCase() as 'POOL' | 'BEACH'
-          const age = resolveMatchingAge(bd, meetType, getSeasonYear(db))
-          // Find matching age group
-          for (const ag of ageGroups) {
-            const min = ag.agemin ?? 0
-            const max = ag.agemax == null || ag.agemax < 0 ? 999 : ag.agemax
-            if (age >= min && age <= max) {
-              agegroupId = ag.agegroupid
-              break
-            }
-          }
-        }
+    if (ageGroups.length > 0) {
+      // The category the user picked if the athlete may enter it, else their own group,
+      // else the one category up when the meet allows it (rulebook §1.4, #152). Never a
+      // category the rule forbids: refuse instead.
+      const picked = pickAgeGroupForAthlete(
+        ageGroups, athleteMatchingAge(db, athlete?.birthdate), upCategoryAllowed(db), data.age_code,
+      )
+      if (!picked) {
+        return { ok: false, error: "Aucune catégorie d'âge admissible pour cet athlète dans cette épreuve. / No age category this athlete may enter in this event." }
       }
-      if (!agegroupId) agegroupId = ageGroups[0].agegroupid
-    } else if (ageGroups.length > 0) {
-      agegroupId = ageGroups[0].agegroupid
+      agegroupId = picked.agegroupid
     }
 
     id = nextId('swimresult', 'swimresultid')

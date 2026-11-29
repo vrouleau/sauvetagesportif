@@ -162,6 +162,10 @@ export interface MeetAPI {
   // Meet config (MEETVALUES in bsglobal)
   getMeetConfig(): Promise<Record<string, string>>
   setMeetConfig(entries: Record<string, { type: string; value: string }>): Promise<void>
+  /** Individual registrations whose category isn't the athlete's own (up-categorized,
+   *  or breaking the rulebook §1.4 rule). Listed before the organizer turns the meet's
+   *  "allow up-categorization" toggle off. Optional: without it, no warning is shown. */
+  listOffCategoryEntries?(): Promise<OffCategoryEntry[]>
 
   // Swim styles
   getSwimStyles(): Promise<SwimStyle[]>
@@ -290,6 +294,16 @@ export interface RegistrationStyle {
   categories: RegistrationCategory[]
 }
 
+/** An individual registration outside the athlete's own category (see listOffCategoryEntries). */
+export interface OffCategoryEntry {
+  athlete: string
+  club: string
+  event: string
+  /** Category registered in, and the athlete's own category. */
+  category: string
+  own: string
+}
+
 export interface RegistrationData {
   athlete: {
     first_name: string
@@ -304,6 +318,10 @@ export interface RegistrationData {
   individual_events: RegistrationStyle[]
   relay_events: RegistrationStyle[]
   suggested_age_code: string
+  /** Age on the meet's age date (rulebook §1.1); null/absent when the birthdate is unknown. */
+  athlete_age?: number | null
+  /** The meet's "allow up-categorization" toggle (MEETVALUES ALLOWUPCATEGORY); absent = allowed. */
+  allow_up_category?: boolean
   meet_course: string
   meet_type?: string
   closure_date?: string | null

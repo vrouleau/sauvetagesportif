@@ -115,6 +115,7 @@ src/renderer/src/
 | `db:generate-heats` | Generate heats (seeding) for event/session/all |
 | `db:get-meet-config` | Read MEETVALUES from bsglobal |
 | `db:set-meet-config` | Write MEETVALUES to bsglobal |
+| `db:list-off-category-entries` | Individual entries outside the athlete's own category — listed before the organizer turns "Permettre le surclassement" (MEETVALUES `ALLOWUPCATEGORY`) off. Registration and late entries follow the same rule (`pickAgeGroupForAthlete`, db.ts; rulebook §1.4, #152) |
 | `db:get-swim-styles` | List all swimstyles |
 | `file:save-smb` | Save meet as .smb |
 | `file:restore-smb` | Restore meet from .smb |
