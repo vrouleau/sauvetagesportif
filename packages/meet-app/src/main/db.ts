@@ -1681,15 +1681,37 @@ export async function duplicateEvent(sourceEventId: number, targetSessionId: num
   return newId
 }
 
+/** An age group's bounds as a comparable key: Open (-1, 99+ or NULL max) is one range. */
+export function ageRangeKey(agemin: number | null, agemax: number | null): string {
+  const norm = (v: number | null) => (v == null || v < 0 || v >= 99 ? -1 : v)
+  return `${norm(agemin)}:${norm(agemax)}`
+}
+
+/** Refuses a second age group with the same ages on one event: Splash places swims
+ *  by age, not by agegroup id, so it would list every athlete in both. */
+function assertNoTwinAgeGroup(
+  db: ReturnType<typeof getLocalDb>, eventId: number,
+  agemin: number | null, agemax: number | null, excludeId?: number,
+): void {
+  const key = ageRangeKey(agemin, agemax)
+  const others = db.prepare(`SELECT agegroupid, agemin, agemax FROM agegroup WHERE swimeventid=?`).all(eventId) as
+    { agegroupid: number; agemin: number | null; agemax: number | null }[]
+  if (others.some(o => o.agegroupid !== excludeId && ageRangeKey(o.agemin, o.agemax) === key)) {
+    throw new Error('Cette épreuve a déjà une catégorie avec ces âges')
+  }
+}
+
 export async function createAgeGroup(
   eventId: number,
   name: string,
   minAge: number,
   maxAge: number | null,
   gender: 'M' | 'F' | 'X' | 'ALL',
+  injectedDb?: ReturnType<typeof getLocalDb>,
 ): Promise<number> {
-  const db = getLocalDb()
-  const id = nextId('agegroup', 'agegroupid')
+  const db = injectedDb ?? getLocalDb()
+  assertNoTwinAgeGroup(db, eventId, minAge ?? NO_AGE_LIMIT, maxAge ?? NO_AGE_LIMIT)
+  const id = nextId('agegroup', 'agegroupid', db)
   const gNum = gender === 'ALL' ? 0 : gender === 'M' ? 1 : gender === 'F' ? 2 : 3
   const sortRow = db.prepare(
     `SELECT MAX(sortcode) AS maxsort FROM agegroup WHERE swimeventid=?`
@@ -1765,12 +1787,11 @@ export async function moveAgeGroup(agegroupId: number, targetEventId: number, in
   // Same bracket already in the target (e.g. a women's event's 15-18 moved into
   // the "All" event that already has its own 15-18)? Merge into it instead of
   // leaving two identical age groups side by side.
-  const norm = (v: number | null) => (v == null || v < 0 || v >= 99 ? -1 : v)
   const moving = db.prepare(`SELECT agemin, agemax FROM agegroup WHERE agegroupid=?`).get(agegroupId) as
     { agemin: number | null; agemax: number | null }
   const twin = (db.prepare(`SELECT agegroupid, agemin, agemax FROM agegroup WHERE swimeventid=? ORDER BY sortcode, agegroupid`).all(targetEventId) as
     { agegroupid: number; agemin: number | null; agemax: number | null }[])
-    .find(t => norm(t.agemin) === norm(moving.agemin) && norm(t.agemax) === norm(moving.agemax))
+    .find(t => ageRangeKey(t.agemin, t.agemax) === ageRangeKey(moving.agemin, moving.agemax))
 
   const move = db.transaction(() => {
     if (twin) {
@@ -2799,8 +2820,20 @@ export interface AgeGroupUpdate {
   heatcount?: number
 }
 
-export async function updateAgeGroup(agegroupId: number, data: AgeGroupUpdate): Promise<void> {
-  const db = getLocalDb()
+export async function updateAgeGroup(agegroupId: number, data: AgeGroupUpdate, injectedDb?: ReturnType<typeof getLocalDb>): Promise<void> {
+  const db = injectedDb ?? getLocalDb()
+  if (data.agemin !== undefined || data.agemax !== undefined) {
+    const cur = db.prepare(`SELECT swimeventid, agemin, agemax FROM agegroup WHERE agegroupid=?`).get(agegroupId) as
+      { swimeventid: number; agemin: number | null; agemax: number | null } | undefined
+    if (cur) {
+      const newMin = data.agemin !== undefined ? data.agemin ?? NO_AGE_LIMIT : cur.agemin
+      const newMax = data.agemax !== undefined ? data.agemax ?? NO_AGE_LIMIT : cur.agemax
+      // Only a range change can create a twin; an existing pair stays editable.
+      if (ageRangeKey(newMin, newMax) !== ageRangeKey(cur.agemin, cur.agemax)) {
+        assertNoTwinAgeGroup(db, cur.swimeventid, newMin, newMax, agegroupId)
+      }
+    }
+  }
   const sets: string[] = []
   const vals: unknown[] = []
 

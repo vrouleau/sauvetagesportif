@@ -263,6 +263,8 @@ export interface ImportSummary {
   results: number
   errors: string[]
   geminiKeysImported?: boolean
+  /** AGEGROUPs dropped because their event already had one with the same ages */
+  ageGroupsMerged?: number
 }
 
 // ── Swimstyle id pre-check ──────────────────────────────────────────────────────
@@ -315,6 +317,12 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
     if (localNextId === null) localNextId = nextId('swimevent', 'swimeventid', db)
     return localNextId++
   }
+
+  // An AGEGROUP repeating an earlier one's ages on the same event is not created:
+  // Splash places swims by age, so twin brackets list every athlete in both and its
+  // reports print them twice. Its id maps to the kept one for ENTRY/RESULT/RELAY.
+  const agTwinOf = new Map<number, number>()
+  const agRef = (id: number | null): number | null => (id ? agTwinOf.get(id) ?? id : null)
 
   const entries = readZipEntries(filePath)
 
@@ -657,11 +665,20 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
       // Age groups
       const agElem = child(event, 'AGEGROUPS')
       let agIdx = 0
+      const agByRange = new Map<string, number>()
       for (const ag of children(agElem ?? event, 'AGEGROUP')) {
         const aa = ag.attrs
         const agId = parseInt(aa.agegroupid ?? '0', 10)
         if (!agId) continue
         const agemax = parseInt(aa.agemax ?? '-1', 10)
+        const range = `${parseInt(aa.agemin ?? '0', 10)}:${agemax < 0 || agemax >= 99 ? -1 : agemax}`
+        const kept = agByRange.get(range)
+        if (kept !== undefined) {
+          agTwinOf.set(agId, kept)
+          summary.ageGroupsMerged = (summary.ageGroupsMerged ?? 0) + 1
+          continue
+        }
+        agByRange.set(range, agId)
         const finalSeedType = aa.finalseedtype ? parseInt(aa.finalseedtype, 10) : null
         try {
           stmts.upsertAgeGroup.run(
@@ -814,7 +831,7 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
         const eventId = parseInt(ea2.eventid ?? '0', 10)
         if (!eventId) continue
         const entrytime = lenexTimeToMs(ea2.entrytime)
-        const agegroupid = parseInt(ea2.agegroupid ?? '0', 10) || null
+        const agegroupid = agRef(parseInt(ea2.agegroupid ?? '0', 10) || null)
         const entrycourse = ea2.entrycourse ? encodeCourse(ea2.entrycourse) : null
         // ENTRY status="EXH" = hors concours (team-app HC checkbox) → resultstatus=4, the
         // same Splash encoding HC already uses everywhere else. Other ENTRY statuses
@@ -841,7 +858,7 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
         const resId = parseInt(ra.resultid ?? '0', 10)
         if (!resId) continue
         const entrytime = lenexTimeToMs(ra.entrytime)
-        const agegroupid = parseInt(ra.agegroupid ?? '0', 10) || null
+        const agegroupid = agRef(parseInt(ra.agegroupid ?? '0', 10) || null)
         const entrycourse = ra.entrycourse ? encodeCourse(ra.entrycourse) : null
         const swimtime = lenexTimeToMs(ra.swimtime)
         const reactiontime = lenexTimeToMs(ra.reactiontime)
@@ -883,7 +900,7 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
         const ea3 = entry.attrs
         const eventId = parseInt(ea3.eventid ?? '0', 10)
         if (!eventId) continue
-        let agegroupid = parseInt(ea3.agegroupid ?? '0', 10) || null
+        let agegroupid = agRef(parseInt(ea3.agegroupid ?? '0', 10) || null)
         const entrytime = lenexTimeToMs(ea3.entrytime)
         const entrycourse = ea3.entrycourse ? encodeCourse(ea3.entrycourse) : null
         const relayStatus = (ea3.status ?? '').toUpperCase() === 'EXH' ? 4 : null  // HC team

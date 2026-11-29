@@ -110,7 +110,7 @@ src/renderer/src/
 |---|---|
 | `db:sessions` | Get sessions + events + age groups |
 | `db:update-event` | Update event fields |
-| `db:update-age-group` | Update age group fields |
+| `db:update-age-group` | Update age group fields. Creating or editing into a second age group with the same ages on one event is refused (Splash places swims by age, so twins print every athlete twice); `importLenex` keeps the first and remaps entries to it (`ageGroupsMerged`) |
 | `db:reorder-events` | Reorder events (sortcode) |
 | `db:generate-heats` | Generate heats (seeding) for event/session/all |
 | `db:get-meet-config` | Read MEETVALUES from bsglobal |

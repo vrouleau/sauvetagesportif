@@ -38,6 +38,7 @@ interface ImportSummary {
   sessions: number; events: number; ageGroups: number
   heats: number; clubs: number; athletes: number; results: number
   errors: string[]
+  ageGroupsMerged?: number
 }
 
 interface ExportSummary {
@@ -143,6 +144,7 @@ function ImportStatusDialog({
                 <div className="text-gray-500">Sessions</div><div className="font-mono">{s.sessions}</div>
                 <div className="text-gray-500">Épreuves</div><div className="font-mono">{s.events}</div>
                 <div className="text-gray-500">Catégories d'âge</div><div className="font-mono">{s.ageGroups}</div>
+                {!!s.ageGroupsMerged && (<><div className="text-gray-500">Catégories en double fusionnées</div><div className="font-mono">{s.ageGroupsMerged}</div></>)}
                 <div className="text-gray-500">Vagues</div><div className="font-mono">{s.heats}</div>
                 <div className="text-gray-500">Clubs</div><div className="font-mono">{s.clubs}</div>
                 <div className="text-gray-500">Athlètes</div><div className="font-mono">{s.athletes}</div>
