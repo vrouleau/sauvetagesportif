@@ -38,9 +38,36 @@ birthdates below before starting.
 
 > **Why:** if the swims are already dropped at load, only a `.smb` that is **already widened**
 > gives a real answer to steps 2–4 (editing the group in Splash after the drop may not bring them
-> back). In that case, do steps 2–4 by hand anyway (it still answers the naming and overlap
-> questions), mark the Results sheet, and I will build a tool that writes a pre-widened `.smb`
-> for a second short run.
+> back). In that case, go straight to **1b**.
+
+## 1b. Pre-widened file (T0b) — use when T0 shows the swims are dropped at load
+
+`scripts/widen_smb_agegroups.ts` writes a copy of the `.smb` that already has the widening the
+export fix would do. Nothing else in the file changes (birthdates, results and ids are copied byte for byte).
+
+```powershell
+cd packages\meet-app
+npx tsx scripts\widen_smb_agegroups.ts C:\path\meet_e2_e6_e7_scanfix.smb --dry-run   # report only
+npx tsx scripts\widen_smb_agegroups.ts C:\path\meet_e2_e6_e7_scanfix.smb             # writes ...-widened.smb
+```
+
+What it does, per individual age group:
+- Lowers `agemin` to the youngest entrant's age on AGEDATE (up-categorized athletes).
+- Raises `agemax` by **at most 1 year** (a "10-" athlete who is 11 on AGEDATE). An athlete who is
+  older than that is listed as an entry to fix, not widened.
+- Writes the natural label (`15-18`, `10-`, `19+`) into `NAME` when the group has none. A group
+  that already has a name keeps it. `--no-name` skips naming (to compare what Splash prints).
+- Leaves relay groups alone, and warns if swims already have no group (a file that went through Splash).
+- Prints each overlap with another group of the same gender in the event: those are the T2 cases.
+
+Expected on the audit file: event 2, 6 and 7's 15–18 groups → 14–18 named "15-18", 8 swims each.
+
+Then:
+1. Fresh restore of `meet_e2_e6_e7_scanfix-widened.smb`. **Do not edit any age group.**
+2. Run the T1 checks (step 2, item 4) on this database.
+3. For T2 and T3, add the extra groups and test athletes by hand as described, but set the
+   widened values yourself (15–18 is already at 14; make the "10-" group 0–11 named `10-`).
+4. In the Results sheet, add "(pre-widened)" next to each answer.
 
 ## 2. Widen + name (T1)
 
@@ -139,6 +166,7 @@ Check that the headers show the names (15-18, 10-) and that every widened swim h
 |---|---|---|---|
 | | Splash version / age date | | |
 | T0 | When are the born-2012 swims dropped? (at load / after action ___ / never) | | |
+| T0b | Pre-widened file: born-2012 swims keep their group after load | yes / no / not run | |
 | T1 | Widened 14–18 keeps them in the group and ranks them | yes / no | |
 | T1 | Name field exists (label) and prints instead of 14-18 | yes / no | |
 | T2 | Up-categorized stay in 15–18 next to a real 13–14 | yes / no | |
@@ -158,4 +186,5 @@ Check that the headers show the names (15-18, 10-) and that every widened swim h
 | T1 passes, T2/T3 fail on overlap | Widen only where no other group of the event covers that age. Otherwise **DOB shift at export** for those athletes (T6). |
 | T1 fails (widening ignored or swims not kept) | DOB shift at export for every up-categorized athlete (T6). |
 | Name field missing or ignored | Same plan, but the printed header will read 14-18. Decide whether that is acceptable. |
-| T0: dropped at load and T1 cannot bring them back | Rerun T1–T3 with a pre-widened `.smb` (tool to be built), then decide. |
+| T0: dropped at load, T0b passes | Export-time widening works; the drop only happens if the file isn't already widened. |
+| T0: dropped at load, T0b fails too | Widening doesn't help at all: DOB shift at export (T6). |
