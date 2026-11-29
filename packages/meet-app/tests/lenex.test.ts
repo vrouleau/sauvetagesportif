@@ -1403,7 +1403,7 @@ describe('LENEX exporter', () => {
 
   it('round-trips swimtime/resultstatus/reactiontime through importLenex (was silently dropped before)', () => {
     seedResultsFixture(db, dateToOle(2014, 7, 3))
-    db.prepare(`UPDATE swimresult SET resultstatus=3 WHERE swimresultid=1`).run() // DSQ
+    db.prepare(`UPDATE swimresult SET resultstatus=2 WHERE swimresultid=1`).run() // DSQ (Splash code)
     exportLenexResults(outPath, db)
 
     const { db: freshDb, cleanup: freshCleanup } = createTestDb()
@@ -1414,7 +1414,7 @@ describe('LENEX exporter', () => {
         swimtime: number | null; resultstatus: number | null; heatid: number | null; lane: number | null
       }
       expect(row.swimtime).toBe(58500)
-      expect(row.resultstatus).toBe(3)
+      expect(row.resultstatus).toBe(2)
       expect(row.heatid).not.toBeNull()
       expect(row.lane).toBe(4)
     } finally {

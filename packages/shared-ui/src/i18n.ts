@@ -231,7 +231,8 @@ const fr = {
     },
     // Result status — Splash's own French labels (see résultat status dropdown)
     resultStatus: {
-      DNS: 'Forfait',
+      WDR: 'Forf.décl.',
+      DNS: 'Forf.nd.',
       DNF: 'Abandon',
       DSQ: 'Disqualifié',
       EXH: 'Hors concours',
@@ -590,6 +591,7 @@ const en = {
     },
     // Result status — kept as the same English abbreviations used in the data model/LENEX
     resultStatus: {
+      WDR: 'WDR',
       DNS: 'DNS',
       DNF: 'DNF',
       DSQ: 'DSQ',

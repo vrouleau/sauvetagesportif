@@ -18,7 +18,7 @@ meet-app stores every Splash column **the way Splash does** — Splash reads our
 | Boolean | CHAR(1) `'T'`/`'F'` |
 | `agegroup.agemax` | `99` or `-1` both = Open; meet-app writes `-1`, never NULL |
 | `swimevent.preveventid` | "no linked prelim" = `-1` |
-| Result status | HC/exhibition = `resultstatus=4` (relay, relays, swimresult) |
+| Result status | Splash codes, in `meet-app/src/main/resultStatus.ts`: DSQ=`2` (time + `dsqitemid` kept), DNS=`3` ("forf.nd."), HC/exhibition=`4`, DNF=`5` and WDR "forf.décl."=`6` (**both unverified guesses**). Verified against real Splash `.mdb` meets. Never hardcode these numbers. Applies to relay and swimresult (team-app's own `relays.resultstatus` keeps its older 1/2/3 numbering; it never reaches Splash) |
 | Beach results | position × 1000 ms |
 
 ## Gender rules

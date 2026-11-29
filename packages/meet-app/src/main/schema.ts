@@ -23,6 +23,7 @@
  */
 
 import type { DbBackend } from './dbBackend'
+import { RS_DNS, RS_DNF, RS_DSQ } from './resultStatus'
 
 export const SCHEMA_DDL: string[] = [
   `CREATE TABLE IF NOT EXISTS bsglobal (
@@ -306,12 +307,29 @@ export function runColumnBackfills(backend: DbBackend): void {
   }
 }
 
+/**
+ * One-time conversion of a local SQLite database from meet-app's old private result-status
+ * numbering (1=DNS, 2=DNF, 3=DSQ) to Splash's own (see resultStatus.ts). Tracked with
+ * PRAGMA user_version so it runs once; a brand-new or just-restored database has no old codes
+ * and is simply stamped. Postgres is shared with Splash, which always used its own codes.
+ */
+function migrateResultStatusCodes(backend: DbBackend): void {
+  if (backend.type !== 'sqlite') return
+  const row = backend.prepare(`PRAGMA user_version`).get() as { user_version: number } | undefined
+  if ((row?.user_version ?? 0) >= 1) return
+  for (const table of ['swimresult', 'relay']) {
+    backend.exec(`UPDATE ${table} SET resultstatus = CASE resultstatus WHEN 1 THEN ${RS_DNS} WHEN 2 THEN ${RS_DNF} WHEN 3 THEN ${RS_DSQ} END WHERE resultstatus IN (1, 2, 3)`)
+  }
+  backend.exec(`PRAGMA user_version = 1`)
+}
+
 /** Run schema DDL on a backend (SQLite or PG). */
 export function runSchemaInit(backend: DbBackend): void {
   for (const ddl of SCHEMA_DDL) {
     backend.exec(ddl)
   }
   runColumnBackfills(backend)
+  migrateResultStatusCodes(backend)
 
   // Real Splash creates a sequence named exactly this the moment it first connects to a
   // Postgres database — nextId() (db.ts) draws every new row's id from it in PG mode, matching

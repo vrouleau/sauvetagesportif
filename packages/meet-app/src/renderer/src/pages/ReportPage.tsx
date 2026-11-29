@@ -908,6 +908,7 @@ interface ResultsListAthleteRow {
   birthYear: number
   clubName: string
   swimtime: number
+  status?: 'DSQ' | 'EXH'
 }
 
 interface ResultsListAgeGroupRow {
@@ -920,6 +921,7 @@ interface ResultsListAgeGroupRow {
 interface ResultsListEventRow {
   eventId: number
   ageGroups: ResultsListAgeGroupRow[]
+  unranked: ResultsListAthleteRow[]
 }
 
 /**
@@ -935,6 +937,7 @@ function generateResultsListPdfHtml(
 
   for (const s of sections) {
     const ageGroups = resultsByEvent.get(s.eventId)?.ageGroups ?? []
+    const unranked = resultsByEvent.get(s.eventId)?.unranked ?? []
 
     // Overall age range: union of the age groups that actually have results,
     // falling back to the event's own range when nobody has finished yet.
@@ -960,7 +963,7 @@ function generateResultsListPdfHtml(
 <hr class="ev-rule">
 `
 
-    if (ageGroups.length === 0) {
+    if (ageGroups.length === 0 && unranked.length === 0) {
       html += `</div>\n`
       continue
     }
@@ -976,21 +979,32 @@ function generateResultsListPdfHtml(
 </table>
 `
 
-    for (const ag of ageGroups) {
-      html += `<div class="ag-hdr">${esc(formatAgeRange(ag.ageMin, ag.ageMax))}</div>
-<table width="100%" cellspacing="0" cellpadding="1" border="0" class="res-table">
-${ag.athletes.map((a, i) => {
-  const an = a.birthYear > 0 ? String(a.birthYear % 100).padStart(2, '0') : ''
-  const value = isBeach ? String(Math.round(a.swimtime / 1000)) : msToDisplay(a.swimtime)
-  const name = a.firstName ? `${a.lastName}, ${a.firstName}` : a.lastName
-  return `<tr>
-  <td width="5%" align="right">${i + 1}.</td>
+    // One result row; `label` is the rank, or the EXH/DSQ status (Splash puts the status in the rank column).
+    const resultRow = (a: ResultsListAthleteRow, label: string): string => {
+      const an = a.birthYear > 0 ? String(a.birthYear % 100).padStart(2, '0') : ''
+      const value = isBeach ? String(Math.round(a.swimtime / 1000)) : msToDisplay(a.swimtime)
+      const name = a.firstName ? `${a.lastName}, ${a.firstName}` : a.lastName
+      return `<tr>
+  <td width="5%" align="right">${label}</td>
   <td width="6%">${an}</td>
   <td width="39%"><b>${esc(name)}</b></td>
   <td width="30%">${esc(a.clubName)}</td>
   <td width="20%" align="right">${esc(value)}</td>
 </tr>`
-}).join('\n')}
+    }
+
+    for (const ag of ageGroups) {
+      html += `<div class="ag-hdr">${esc(formatAgeRange(ag.ageMin, ag.ageMax))}</div>
+<table width="100%" cellspacing="0" cellpadding="1" border="0" class="res-table">
+${(() => { let rank = 0; return ag.athletes.map((a) => resultRow(a, `${++rank}.`)).join('\n') })()}
+</table>
+`
+    }
+
+    // Exhibition then disqualified results, after every age group (like Splash)
+    if (unranked.length > 0) {
+      html += `<table width="100%" cellspacing="0" cellpadding="1" border="0" class="res-table unranked">
+${unranked.map(a => resultRow(a, a.status ?? '')).join('\n')}
 </table>
 `
     }
@@ -1012,6 +1026,7 @@ hr.ev-rule { border: none; border-top: 1px solid black; margin: 2px 0 4px 0; }
 .res-table td { padding: 1px 3px; }
 .res-hdr td { border-bottom: 2px solid #333; padding: 1px 3px; }
 .ag-hdr { font-weight: bold; margin: 6pt 0 2pt 0; }
+.unranked { margin-top: 8pt; }
 @page { size: Letter portrait; }
 </style>
 </head>

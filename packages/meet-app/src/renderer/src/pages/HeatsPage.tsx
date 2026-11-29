@@ -60,7 +60,7 @@ function saveEntryResult(
   entry: LaneEntry,
   finalTime: string | undefined,
   reactionTimeSecs: number | null,
-  status: 'DNS' | 'DNF' | 'DSQ' | 'EXH' | null,
+  status: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null,
   splits: Record<number, string> | undefined,
   dsqItemId?: number | null,
 ) {
@@ -456,7 +456,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL' }: { refre
     : allLanes
 
   const ranked = [...entries]
-    .filter((e) => e.finalTime && e.status !== 'DNS' && e.status !== 'DNF' && e.status !== 'DSQ' && e.status !== 'EXH')
+    .filter((e) => e.finalTime && e.status !== 'DNS' && e.status !== 'DNF' && e.status !== 'WDR' && e.status !== 'DSQ' && e.status !== 'EXH')
     .sort((a, b) => parseTimeSecs(a.finalTime!) - parseTimeSecs(b.finalTime!))
   const rankOf = (lane: number) => {
     const idx = ranked.findIndex((e) => e.lane === lane)
@@ -473,8 +473,11 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL' }: { refre
 
   function formatTimeDisplay(time: string | undefined, status?: string | null): string {
     if (status === 'DNS') return t.heats.resultStatus.DNS
+    if (status === 'WDR') return t.heats.resultStatus.WDR
     if (status === 'DNF') return t.heats.resultStatus.DNF
-    if (status === 'DSQ') return t.heats.resultStatus.DSQ
+    // Pool: DSQ keeps its recorded time visible and the DSQ label goes in the rank (Position) column,
+    // like Splash. Beach: the position cell is the time cell, so the label goes there.
+    if (status === 'DSQ') return isBeach ? t.heats.resultStatus.DSQ : (time || t.heats.resultStatus.DSQ)
     // EXH: pool keeps showing the real time; beach shows the localized "EXH" label in place of
     // the position number (the underlying value stays on entry.finalTime either way, still editable).
     if (status === 'EXH') return isBeach ? t.heats.resultStatus.EXH : (time || '')
@@ -637,13 +640,15 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL' }: { refre
     if (e.key === 'Escape') setEditingLane(null)
   }
 
-  function setStatus(lane: number, status: 'DNS' | 'DNF' | 'DSQ' | 'EXH' | null) {
+  function setStatus(lane: number, status: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null) {
+    if (isSelectedHeatValidated) return
     setHeatData((prev) => {
       if (selectedHeatId === null) return prev
       const updated = (prev[selectedHeatId] ?? []).map((e) => {
         if (e.lane !== lane) return e
-        // EXH keeps the recorded time/position — only DNS/DNF/DSQ clear it.
-        const next: LaneEntry = { ...e, status, finalTime: (status && status !== 'EXH') ? undefined : e.finalTime }
+        // EXH and DSQ keep the recorded time (a DSQ time is hidden, not erased, so clearing a
+        // mistaken DSQ restores it) — only DNS/DNF clear it.
+        const next: LaneEntry = { ...e, status, finalTime: (status === 'DNS' || status === 'DNF' || status === 'WDR') ? undefined : e.finalTime }
         const dsqId = status === 'DSQ' ? selectedDsqItemId : null
         saveEntryResult(next, next.finalTime, null, next.status ?? null, next.splitTimes, dsqId)
         return next
@@ -1539,7 +1544,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL' }: { refre
 
                     const isEditing = lane === editingLane
                     const isDsq = entry.status === 'DSQ'
-                    const isDns = entry.status === 'DNS'
+                    const isDns = entry.status === 'DNS' || entry.status === 'WDR'
                     const isDnf = entry.status === 'DNF'
                     const hasTime = !!entry.finalTime && !entry.status
                     const rank = rankOf(lane)
@@ -1644,21 +1649,23 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL' }: { refre
                         </td>
                         {!isBeach && (
                           <td className={`px-2 text-center font-bold border-r border-gray-200 ${rank === 1 ? 'text-yellow-600' : 'text-gray-600'}`}>
-                            {rank ?? ''}
+                            {isDsq ? <span className="text-red-600">{t.heats.resultStatus.DSQ}</span> : (rank ?? '')}
                           </td>
                         )}
                         <td className="px-1 text-center">
                           <select
                             className={`text-xs border border-gray-300 rounded px-1 ${isSelected ? 'bg-blue-100 border-blue-300' : 'bg-white'}`}
                             value={entry.status ?? ''}
+                            disabled={isSelectedHeatValidated}
                             onChange={(e) => {
-                              const val = e.target.value as 'DNS' | 'DNF' | 'DSQ' | 'EXH' | ''
+                              const val = e.target.value as 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | ''
                               setSelectedLane(lane)
                               setStatus(lane, val || null)
                             }}
                             onClick={(e) => e.stopPropagation()}
                           >
                             <option value=""></option>
+                            <option value="WDR">{t.heats.resultStatus.WDR}</option>
                             <option value="DNS">{t.heats.resultStatus.DNS}</option>
                             <option value="DNF">{t.heats.resultStatus.DNF}</option>
                             <option value="DSQ">{t.heats.resultStatus.DSQ}</option>

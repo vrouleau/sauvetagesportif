@@ -17,6 +17,7 @@
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
 import { assignLateBeachNumber } from './beachNumber'
+import { RS_DSQ, RS_EXH, decodeResultStatus, encodeResultStatus } from './resultStatus'
 import { planQualification, FINAL_LETTERS } from './finalQualification'
 import { ROUND, phaseOfRound, roundFromPhase, roundFromRequest } from './rounds'
 import { COURSE, courseFromRequest, courseToName } from './courses'
@@ -122,21 +123,6 @@ function decodePhase(round: number | null): 'Finale' | 'Eliminatoire' | 'Finale 
   return phaseOfRound(round)
 }
 
-function decodeResultStatus(s: number | null): 'DNS' | 'DNF' | 'DSQ' | 'EXH' | null {
-  if (s === 1) return 'DNS'
-  if (s === 2) return 'DNF'
-  if (s === 3) return 'DSQ'
-  if (s === 4) return 'EXH'
-  return null
-}
-
-function encodeResultStatus(s: 'DNS' | 'DNF' | 'DSQ' | 'EXH' | null | undefined): number | null {
-  if (s === 'DNS') return 1
-  if (s === 'DNF') return 2
-  if (s === 'DSQ') return 3
-  if (s === 'EXH') return 4
-  return null
-}
 
 /**
  * Format a stored event/session daytime or duration as a time of day: "H:MM"
@@ -318,7 +304,7 @@ export interface LaneEntryRow {
   entryTime: string
   finalTime?: string
   splitTimes?: Record<number, string>
-  status?: 'DNS' | 'DNF' | 'DSQ' | 'EXH' | null
+  status?: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null
   handicapex?: string
   dsqItemId?: number
   beachNumber?: string
@@ -551,8 +537,10 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
     const birthYear = parseBirthYear(r.birthdate)
     // For beach meets, display position as plain integer instead of time format
     // EXH (exhibition/hors concours) keeps its recorded time/position — only points/standings/
-    // qualification are suppressed. DNS/DNF/DSQ still clear it.
-    const finalTimeDisplay = (status && status !== 'EXH') ? undefined : (
+    // qualification are suppressed. DSQ also keeps the stored time (the UI shows the status, and
+    // clearing a mistaken DSQ restores it); every ranking/seeding query excludes resultstatus > 0.
+    // DNS/DNF still clear it.
+    const finalTimeDisplay = (status === 'DNS' || status === 'DNF' || status === 'WDR') ? undefined : (
       isBeachMeet && r.swimtime != null
         ? String(Math.round(r.swimtime / 1000))
         : msToDisplay(r.swimtime)
@@ -627,8 +615,10 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
       if (!entryMap.has(r.heatid)) entryMap.set(r.heatid, [])
       const status = decodeResultStatus(r.resultstatus)
       // EXH (exhibition/hors concours) keeps its recorded time/position — only points/standings/
-    // qualification are suppressed. DNS/DNF/DSQ still clear it.
-    const finalTimeDisplay = (status && status !== 'EXH') ? undefined : (
+    // qualification are suppressed. DSQ also keeps the stored time (the UI shows the status, and
+    // clearing a mistaken DSQ restores it); every ranking/seeding query excludes resultstatus > 0.
+    // DNS/DNF still clear it.
+    const finalTimeDisplay = (status === 'DNS' || status === 'DNF' || status === 'WDR') ? undefined : (
         isBeachMeet && r.swimtime != null
           ? String(Math.round(r.swimtime / 1000))
           : msToDisplay(r.swimtime)
@@ -929,7 +919,7 @@ export async function saveResult(
   swimresultId: number,
   finalTime: string | undefined,
   reactionTimeSecs: number | null,
-  status: 'DNS' | 'DNF' | 'DSQ' | 'EXH' | null,
+  status: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null,
   splits: Record<number, string> | undefined,
   dsqItemId?: number | null,
   injectedDb?: ReturnType<typeof getLocalDb>,
@@ -955,7 +945,7 @@ export async function saveResult(
 
   // Live push: notify if a time was written
   if (swimtime != null || resultstatus) {
-    _notifyLivePushForResult(db, swimresultId, swimtime, reactiontime, resultstatus, splits)
+    _notifyLivePushForResult(db, swimresultId, resultstatus === RS_DSQ ? null : swimtime, reactiontime, resultstatus, splits)
   }
 }
 
@@ -988,11 +978,11 @@ function _notifyLivePushForResult(
 
     if (!row || !row.heatnumber) return
 
-    const statusStr = resultstatus === 1 ? 'DNS' : resultstatus === 2 ? 'DNF' : resultstatus === 3 ? 'DSQ' : resultstatus === 4 ? 'EXH' : ''
+    const statusStr = decodeResultStatus(resultstatus) ?? ''
 
     // Look up DSQ reason from dsqitem table (if it exists and dsqitemid is set)
     let dsqReason: string | undefined
-    if (resultstatus === 3 && row.dsqitemid) {
+    if (resultstatus === RS_DSQ && row.dsqitemid) {
       try {
         const dsqRow = db.prepare(
           `SELECT name, code FROM dsqitem WHERE dsqitemid = ?`
@@ -1226,7 +1216,7 @@ export async function saveRelayResult(
   relayId: number,
   finalTime: string | undefined,
   reactionTimeSecs: number | null,
-  status: 'DNS' | 'DNF' | 'DSQ' | 'EXH' | null,
+  status: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null,
   splits: Record<number, string> | undefined,
   dsqItemId?: number | null,
 ): Promise<void> {
@@ -2811,7 +2801,7 @@ export interface FinalCandidateRow {
   prelimTime: string | null   // formatted display time
   prelimTimeMs: number | null // raw ms for sorting
   prelimRank: number
-  resultStatus: 'DNS' | 'DNF' | 'DSQ' | 'EXH' | null
+  resultStatus: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null
   qualCode: string | null     // 'A' | 'B' | 'R' | null
   noAdvance: boolean
   finalFix: boolean
@@ -3245,9 +3235,10 @@ export function setQualification(
     const prelimId = linkedPrelim(finalEvent?.preveventid)
     if (prelimId != null) {
       const prelimResult = db.prepare(
-        `SELECT swimtime, agegroupid FROM swimresult WHERE swimeventid = ? AND athleteid = ?`
-      ).get(prelimId, athleteId) as { swimtime: number | null; agegroupid: number | null } | undefined
-      entryTime = prelimResult?.swimtime ?? null
+        `SELECT swimtime, resultstatus, agegroupid FROM swimresult WHERE swimeventid = ? AND athleteid = ?`
+      ).get(prelimId, athleteId) as { swimtime: number | null; resultstatus: number | null; agegroupid: number | null } | undefined
+      // A DSQ'd (or DNS/DNF) prelim time is not a valid seed time. EXH (4) keeps its time.
+      entryTime = prelimResult && (!prelimResult.resultstatus || prelimResult.resultstatus === 4) ? prelimResult.swimtime ?? null : null
       prelimAgId = prelimResult?.agegroupid ?? null
     }
 
@@ -3273,9 +3264,11 @@ function setQualificationRelay(
   noAdvance: boolean,
 ): void {
   const prelim = db.prepare(
-    `SELECT clubid, teamnumber, name, swimtime, agegroupid FROM relay WHERE relayid = ?`
-  ).get(prelimRelayId) as { clubid: number | null; teamnumber: number | null; name: string | null; swimtime: number | null; agegroupid: number | null } | undefined
+    `SELECT clubid, teamnumber, name, swimtime, resultstatus, agegroupid FROM relay WHERE relayid = ?`
+  ).get(prelimRelayId) as { clubid: number | null; teamnumber: number | null; name: string | null; swimtime: number | null; resultstatus: number | null; agegroupid: number | null } | undefined
   if (!prelim) return
+  // A DSQ'd (or DNS/DNF) prelim time is not a valid seed time. EXH (4) keeps its time.
+  if (prelim.resultstatus && prelim.resultstatus !== 4) prelim.swimtime = null
 
   const existing = db.prepare(
     `SELECT relayid FROM relay WHERE swimeventid = ? AND clubid IS ? AND teamnumber IS ?`
@@ -3946,6 +3939,7 @@ export interface ResultsListAthlete {
   birthYear: number
   clubName: string
   swimtime: number // ms; for beach meets this is position * 1000
+  status?: 'DSQ' | 'EXH' // listed after the ranked results (EXH, then DSQ), unranked, with its time
 }
 
 export interface ResultsListAgeGroup {
@@ -3958,6 +3952,8 @@ export interface ResultsListAgeGroup {
 export interface ResultsListEvent {
   eventId: number
   ageGroups: ResultsListAgeGroup[]
+  /** Exhibition then disqualified results of every age group, listed after all age groups (like Splash). */
+  unranked: ResultsListAthlete[]
 }
 
 /**
@@ -3979,13 +3975,29 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
   const individualEventIds = selectedEventIds.filter(id => !relayEventIds.includes(id))
 
   const events = new Map<number, Map<number, ResultsListAgeGroup>>()
+  const unrankedByEvent = new Map<number, ResultsListAthlete[]>()
 
   function addRow(r: {
     eventId: number; agegroupId: number | null; ageMin: number | null; ageMax: number | null
     athleteId: number; lastName: string; firstName: string; birthYear: number
-    clubName: string; swimtime: number
+    clubName: string; swimtime: number; status?: 'DSQ' | 'EXH'
   }): void {
     if (r.agegroupId == null) return
+    const athlete: ResultsListAthlete = {
+      athleteId: r.athleteId,
+      lastName: r.lastName,
+      firstName: r.firstName,
+      birthYear: r.birthYear,
+      clubName: r.clubName,
+      swimtime: r.swimtime,
+      ...(r.status ? { status: r.status } : {}),
+    }
+    if (r.status) {
+      const list = unrankedByEvent.get(r.eventId) ?? []
+      list.push(athlete)
+      unrankedByEvent.set(r.eventId, list)
+      return
+    }
     let ageGroups = events.get(r.eventId)
     if (!ageGroups) { ageGroups = new Map(); events.set(r.eventId, ageGroups) }
     let ag = ageGroups.get(r.agegroupId)
@@ -3993,14 +4005,7 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
       ag = { agegroupId: r.agegroupId, ageMin: r.ageMin ?? 0, ageMax: r.ageMax ?? null, athletes: [] }
       ageGroups.set(r.agegroupId, ag)
     }
-    ag.athletes.push({
-      athleteId: r.athleteId,
-      lastName: r.lastName,
-      firstName: r.firstName,
-      birthYear: r.birthYear,
-      clubName: r.clubName,
-      swimtime: r.swimtime,
-    })
+    ag.athletes.push(athlete)
   }
 
   if (individualEventIds.length > 0) {
@@ -4010,7 +4015,7 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
              ag.agemin AS ageMin, ag.agemax AS ageMax, ag.sortcode AS sortcode,
              a.athleteid AS athleteId, a.lastname AS lastName, a.firstname AS firstName, a.birthdate,
              COALESCE(c.shortname, c.code, c.name, '') AS clubName,
-             r.swimtime
+             r.swimtime, r.resultstatus AS resultstatus
       FROM swimresult r
       JOIN athlete a ON r.athleteid = a.athleteid
       JOIN heat h ON r.heatid = h.heatid
@@ -4018,20 +4023,22 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
       LEFT JOIN agegroup ag ON ag.agegroupid = r.agegroupid
       WHERE r.swimeventid IN (${clause})
         AND r.swimtime IS NOT NULL AND r.swimtime > 0
-        AND (r.resultstatus IS NULL OR r.resultstatus = 0)
+        AND (r.resultstatus IS NULL OR r.resultstatus IN (0, ${RS_EXH}, ${RS_DSQ}))
         AND h.racestatus = 5
       ORDER BY r.swimeventid, ag.sortcode,
+        CASE r.resultstatus WHEN ${RS_DSQ} THEN 2 WHEN ${RS_EXH} THEN 1 ELSE 0 END,
         CASE WHEN r.qualcode IS NULL THEN 1 ELSE 0 END, r.qualcode ASC, r.swimtime ASC
     `).all(...params) as Array<{
       eventId: number; agegroupId: number | null; ageMin: number | null; ageMax: number | null; sortcode: number | null
       athleteId: number; lastName: string | null; firstName: string | null; birthdate: string | number | null
-      clubName: string; swimtime: number
+      clubName: string; swimtime: number; resultstatus: number | null
     }>
     for (const r of rows) {
       addRow({
         eventId: r.eventId, agegroupId: r.agegroupId, ageMin: r.ageMin, ageMax: r.ageMax,
         athleteId: r.athleteId, lastName: r.lastName ?? '', firstName: r.firstName ?? '',
         birthYear: parseBirthYear(r.birthdate), clubName: r.clubName ?? '', swimtime: r.swimtime,
+        status: r.resultstatus === RS_DSQ ? 'DSQ' : r.resultstatus === RS_EXH ? 'EXH' : undefined,
       })
     }
   }
@@ -4043,20 +4050,21 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
              ag.agemin AS ageMin, ag.agemax AS ageMax, ag.sortcode AS sortcode,
              r.name AS teamName,
              COALESCE(c.shortname, c.code, c.name, '') AS clubName,
-             r.swimtime
+             r.swimtime, r.resultstatus AS resultstatus
       FROM relay r
       JOIN heat h ON r.heatid = h.heatid
       LEFT JOIN club c ON r.clubid = c.clubid
       LEFT JOIN agegroup ag ON ag.agegroupid = r.agegroupid
       WHERE r.swimeventid IN (${clause})
         AND r.swimtime IS NOT NULL AND r.swimtime > 0
-        AND (r.resultstatus IS NULL OR r.resultstatus = 0)
+        AND (r.resultstatus IS NULL OR r.resultstatus IN (0, ${RS_EXH}, ${RS_DSQ}))
         AND h.racestatus = 5
       ORDER BY r.swimeventid, ag.sortcode,
+        CASE r.resultstatus WHEN ${RS_DSQ} THEN 2 WHEN ${RS_EXH} THEN 1 ELSE 0 END,
         CASE WHEN r.qualcode IS NULL THEN 1 ELSE 0 END, r.qualcode ASC, r.swimtime ASC
     `).all(...params) as Array<{
       relayId: number; eventId: number; agegroupId: number | null; ageMin: number | null; ageMax: number | null; sortcode: number | null
-      teamName: string | null; clubName: string; swimtime: number
+      teamName: string | null; clubName: string; swimtime: number; resultstatus: number | null
     }>
 
     const relayIds = rows.map(r => r.relayId)
@@ -4082,13 +4090,17 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
         eventId: r.eventId, agegroupId: r.agegroupId, ageMin: r.ageMin, ageMax: r.ageMax,
         athleteId: r.relayId, lastName: teamName, firstName: '',
         birthYear: 0, clubName: r.clubName ?? '', swimtime: r.swimtime,
+        status: r.resultstatus === RS_DSQ ? 'DSQ' : r.resultstatus === RS_EXH ? 'EXH' : undefined,
       })
     }
   }
 
-  return [...events.entries()].map(([eventId, ageGroups]) => ({
+  const eventIds = new Set([...events.keys(), ...unrankedByEvent.keys()])
+  return [...eventIds].map(eventId => ({
     eventId,
-    ageGroups: [...ageGroups.values()],
+    ageGroups: [...(events.get(eventId)?.values() ?? [])],
+    // EXH before DSQ (stable: age group, then time, as queried)
+    unranked: [...(unrankedByEvent.get(eventId) ?? [])].sort((a, b) => (a.status === 'EXH' ? 0 : 1) - (b.status === 'EXH' ? 0 : 1)),
   }))
 }
 
