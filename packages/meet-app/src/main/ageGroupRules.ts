@@ -29,9 +29,7 @@ interface MonthDay {
 }
 
 interface AgeGroupRulesConfig {
-  seasonStartDate: Record<MeetType, MonthDay>
   yearEndDate: MonthDay
-  seasonStartBrackets: string[]
 }
 
 function getConfigPath(): string {
@@ -62,23 +60,14 @@ function ageAsOf(birthdate: Date, refDate: Date): number {
 /**
  * Resolves the age to use when matching an athlete's birthdate against an
  * event's agemin/agemax brackets, per Règlements des compétitions de
- * sauvetage sportif au Québec (Édition septembre 2025), §1.1-1.3:
- * - 10 ans et moins / 11-12 ans: age at season start (1er septembre pool /
- *   1er mai beach), locked for the whole season — unless the athlete will
- *   turn 13 before year end, in which case they're bumped to 13-14 for the
- *   season instead of staying in 11-12.
- * - 13-14 ans / 15-18 ans / Senior / Masters: age at 31 décembre of the
- *   season's start year (ILS rule), also locked for the whole season.
+ * sauvetage sportif au Québec (Édition octobre 2026), §1.1: the ILS rule
+ * applies to every category — age on 31 décembre of the season year.
+ * `meetType` is kept for call-site compatibility; pool and beach no longer
+ * differ.
  */
-export function resolveMatchingAge(birthdate: Date, meetType: MeetType, seasonYear: number): number {
-  const rules = loadAgeGroupRules()
-  const ss = rules.seasonStartDate[meetType]
-  const ye = rules.yearEndDate
-  const ageAtSeasonStart = ageAsOf(birthdate, new Date(seasonYear, ss.month - 1, ss.day))
-  const ageAtYearEnd = ageAsOf(birthdate, new Date(seasonYear, ye.month - 1, ye.day))
-  if (ageAtSeasonStart <= 10) return ageAtSeasonStart
-  if (ageAtSeasonStart <= 12 && ageAtYearEnd < 13) return ageAtSeasonStart
-  return ageAtYearEnd
+export function resolveMatchingAge(birthdate: Date, _meetType: MeetType, seasonYear: number): number {
+  const ye = loadAgeGroupRules().yearEndDate
+  return ageAsOf(birthdate, new Date(seasonYear, ye.month - 1, ye.day))
 }
 
 /**
