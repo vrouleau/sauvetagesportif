@@ -114,23 +114,17 @@ def age_as_of(birthdate: date, ref: date) -> int:
 
 
 def birthdate_for_bracket(bracket: str, meet_type: str, season_year: int, rng: random.Random) -> date:
-    """Mirrors ageGroupRules.ts's resolveMatchingAge: 10-/11-12 are computed as of
-    season start (Sept 1 pool / May 1 beach), the rest as of Dec 31. We pick a
-    birth month/day safely *before* the season-start date for the season-start
-    brackets so the same birthdate can't get bumped by the "will turn 13 by
-    year end" exception in ageGroupRules.ts.
-    """
+    """Mirrors ageGroupRules.ts's resolveMatchingAge: every bracket is decided by
+    age on Dec 31 of the season year (Octobre 2026 rulebook §1.1), so any birth
+    month/day yields the target age."""
     lo, hi = BRACKET_RANGE[bracket]
-    if bracket in ("10-", "11-12"):
-        ss_month = 9 if meet_type == "POOL" else 5
-        target_age = rng.randint(0, hi) if bracket == "10-" else rng.randint(lo, hi)
-        month = rng.randint(1, ss_month - 1)
-        day = rng.randint(1, 28)
+    if bracket == "10-":
+        target_age = rng.randint(0, hi)
+    elif bracket == "Open":
+        target_age = rng.randint(19, 40)
     else:
-        target_age = rng.randint(19, 40) if bracket == "Open" else rng.randint(lo, hi)
-        month = rng.randint(1, 12)
-        day = rng.randint(1, 28)
-    return date(season_year - target_age, month, day)
+        target_age = rng.randint(lo, hi)
+    return date(season_year - target_age, rng.randint(1, 12), rng.randint(1, 28))
 
 
 # ── Event catalog (copied verbatim from config/template_pool.lxf / template_beach.lxf) ──

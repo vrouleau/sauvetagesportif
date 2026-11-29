@@ -19,7 +19,7 @@
 """Age-group reference-date resolution — mirrors meet-app's
 src/main/ageGroupRules.ts. Both read config/age-group-rules.json; see that
 file for the rule (Règlements des compétitions de sauvetage sportif au
-Québec, Édition septembre 2025, §1.1-1.3)."""
+Québec, Édition octobre 2026, §1.1)."""
 
 import json
 import os
@@ -76,21 +76,9 @@ def natural_age_code(birthdate: date, meet_type: str, season_year: int) -> str:
 def resolve_matching_age(birthdate: date, meet_type: str, season_year: int) -> int:
     """Age to use when matching an athlete's birthdate against an event's
     agemin/agemax brackets, per Règlements des compétitions de sauvetage
-    sportif au Québec (Édition septembre 2025), §1.1-1.3:
-    - 10 ans et moins / 11-12 ans: age at season start (1er septembre pool /
-      1er mai beach), locked for the whole season — unless the athlete will
-      turn 13 before year end, in which case they're bumped to 13-14 for the
-      season instead of staying in 11-12.
-    - 13-14 ans / 15-18 ans / Senior / Masters: age at 31 décembre of the
-      season's start year (ILS rule), also locked for the whole season.
+    sportif au Québec (Édition octobre 2026), §1.1: the ILS rule applies to
+    every category — age on 31 décembre of the season year. `meet_type` is
+    kept for call-site compatibility; pool and beach no longer differ.
     """
-    rules = _load_rules()
-    ss = rules["seasonStartDate"][meet_type.upper()]
-    ye = rules["yearEndDate"]
-    age_at_season_start = _age_as_of(birthdate, date(season_year, ss["month"], ss["day"]))
-    age_at_year_end = _age_as_of(birthdate, date(season_year, ye["month"], ye["day"]))
-    if age_at_season_start <= 10:
-        return age_at_season_start
-    if age_at_season_start <= 12 and age_at_year_end < 13:
-        return age_at_season_start
-    return age_at_year_end
+    ye = _load_rules()["yearEndDate"]
+    return _age_as_of(birthdate, date(season_year, ye["month"], ye["day"]))
