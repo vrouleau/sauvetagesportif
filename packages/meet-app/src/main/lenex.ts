@@ -1031,6 +1031,12 @@ function escXml(s: string): string {
     .replace(/'/g, '&apos;')
 }
 
+/** RESULT entrytime/entrycourse, as Splash writes them; nothing for no entry time (0 or NULL). */
+function entryTimeAttrs(r: { entrytime: number | null; entrycourse: number | null }): string {
+  if (!r.entrytime) return ''
+  return `${attr('entrytime', msToLenexTime(r.entrytime))}${r.entrycourse != null ? attr('entrycourse', courseToName(r.entrycourse)) : ''}`
+}
+
 function attr(name: string, value: string | number | null | undefined): string {
   if (value === null || value === undefined || value === '') return ''
   return ` ${name}="${escXml(String(value))}"`
@@ -1267,7 +1273,7 @@ export function exportLenexResults(filePath: string, db: Database.Database): Exp
   const validatedHeatIds = new Set(heats.filter(h => h.racestatus === 5).map(h => h.heatid))
   const results = (db.prepare(
     `SELECT r.swimresultid, r.athleteid, r.swimeventid, r.agegroupid,
-            r.heatid, r.lane, r.swimtime, r.reactiontime, r.resultstatus,
+            r.heatid, r.lane, r.swimtime, r.reactiontime, r.resultstatus, r.entrytime, r.entrycourse,
             a.firstname, a.lastname, a.birthdate, a.gender AS athgender,
             a.nation AS athnation, a.license, a.clubid
      FROM swimresult r
@@ -1278,6 +1284,7 @@ export function exportLenexResults(filePath: string, db: Database.Database): Exp
     swimresultid: number; athleteid: number; swimeventid: number; agegroupid: number | null
     heatid: number | null; lane: number | null; swimtime: number | null
     reactiontime: number | null; resultstatus: number | null
+    entrytime: number | null; entrycourse: number | null
     firstname: string | null; lastname: string | null; birthdate: string | null
     athgender: number | null; athnation: string | null; license: string | null
     clubid: number | null
@@ -1287,12 +1294,13 @@ export function exportLenexResults(filePath: string, db: Database.Database): Exp
   // team-app archives them (team total + members) as relay history: every member is
   // credited with the team's time, which suggests future relay entry times.
   const relayResults = (db.prepare(
-    `SELECT relayid, swimeventid, heatid, lane, swimtime, reactiontime, resultstatus
+    `SELECT relayid, swimeventid, heatid, lane, swimtime, reactiontime, resultstatus, entrytime, entrycourse
      FROM relay
      WHERE swimtime IS NOT NULL OR resultstatus IS NOT NULL`
   ).all() as Array<{
     relayid: number; swimeventid: number | null; heatid: number | null; lane: number | null
     swimtime: number | null; reactiontime: number | null; resultstatus: number | null
+    entrytime: number | null; entrycourse: number | null
   }>).filter(r => r.heatid != null && validatedHeatIds.has(r.heatid))
   const relayResultById = new Map(relayResults.map(r => [r.relayid, r]))
 
@@ -1463,7 +1471,7 @@ export function exportLenexResults(filePath: string, db: Database.Database): Exp
         const timeStr = msToLenexTime(r.swimtime)
         const status = decodeResultStatus(r.resultstatus)
         const rtStr = r.reactiontime != null ? msToLenexTime(r.reactiontime) : null
-        lines.push(`                <RESULT${attr('resultid', r.swimresultid)}${attr('eventid', r.swimeventid)}${attr('heatid', r.heatid)}${attr('lane', r.lane)}${attr('swimtime', timeStr)}${attr('reactiontime', rtStr)}${attr('status', status)}>`)
+        lines.push(`                <RESULT${attr('resultid', r.swimresultid)}${attr('eventid', r.swimeventid)}${attr('heatid', r.heatid)}${attr('lane', r.lane)}${attr('swimtime', timeStr)}${attr('reactiontime', rtStr)}${attr('status', status)}${entryTimeAttrs(r)}>`)
 
         // Splits
         const resSplits = splitsByResult.get(r.swimresultid)
@@ -1545,7 +1553,7 @@ export function exportLenexResults(filePath: string, db: Database.Database): Exp
           const status = decodeResultStatus(rr.resultstatus)
           const rtStr = rr.reactiontime != null ? msToLenexTime(rr.reactiontime) : null
           lines.push('              <RESULTS>')
-          lines.push(`                <RESULT${attr('resultid', rr.relayid)}${attr('eventid', rr.swimeventid)}${attr('heatid', rr.heatid)}${attr('lane', rr.lane)}${attr('swimtime', timeStr)}${attr('reactiontime', rtStr)}${attr('status', status)}>`)
+          lines.push(`                <RESULT${attr('resultid', rr.relayid)}${attr('eventid', rr.swimeventid)}${attr('heatid', rr.heatid)}${attr('lane', rr.lane)}${attr('swimtime', timeStr)}${attr('reactiontime', rtStr)}${attr('status', status)}${entryTimeAttrs(rr)}>`)
           if (positions.length > 0) {
             lines.push('                  <RELAYPOSITIONS>')
             for (const pos of positions) {

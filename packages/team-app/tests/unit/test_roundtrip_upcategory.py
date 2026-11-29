@@ -119,6 +119,6 @@ def test_3_results_import_gives_the_real_member_her_result(db):
     assert len(dufort) == 1                                     # no duplicate
     assert dufort[0].birthdate.date() == date(2012, 1, 11)      # real birthdate kept
     assert db.query(Member).count() == 2
-    times = {db.get(Member, r.membersid).lastname: r.totaltime
+    times = {db.get(Member, r.membersid).lastname: (r.totaltime, r.entrytime)
              for r in db.query(Result).filter(Result.membersid.in_([1, 2])).all()}
-    assert times == {"Dufort": 166680, "David": 161230}
+    assert times == {"Dufort": (166680, None), "David": (161230, 206150)}  # entry time travels back too
