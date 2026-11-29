@@ -71,14 +71,12 @@ export function resolveMatchingAge(birthdate: Date, _meetType: MeetType, seasonY
 }
 
 /**
- * Season-anchor year: the year component of the meet's AGEDATE (set once at
- * meet creation/reset, see db.ts flushMeet — `bsglobal.AGEDATE`, Splash
- * MEETVALUES-style `D;YYYYMMDDHHMMSSMMM` format), falling back to the
- * current calendar year if not yet set. Fixed at meet setup rather than
- * read from wall-clock time so a season spanning two calendar years
- * (e.g. a pool meet held in early 2026 for the 2025-2026 season) keeps
- * using the season's actual start year, not whatever year it happens to be
- * on the day a coach registers an athlete.
+ * Age year: the year component of the meet's AGEDATE (`bsglobal.AGEDATE`,
+ * Splash MEETVALUES-style `D;YYYYMMDDHHMMSSMMM` format), falling back to the
+ * current calendar year if not yet set. AGEDATE defaults to Dec 31 of the
+ * competition's year (its first session's date, rulebook §1.1, #157 — see
+ * db.ts competitionYear / followCompetitionYear), so it doesn't depend on the
+ * day a coach registers an athlete.
  */
 export function getSeasonYear(db: Database.Database): number {
   const row = db.prepare(`SELECT data FROM bsglobal WHERE name = 'AGEDATE'`).get() as

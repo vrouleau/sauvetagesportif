@@ -1556,7 +1556,7 @@ function ContextMenu({
 
 function PropertiesPanel({ selected, sessions, onUpdateSession, onUpdateEvent, onMoveAgeGroup, onUpdateAgeGroup, onMeetNameChange, configVersion }: { selected: SelectedItem; sessions: Session[]; onUpdateSession: (sessionId: number, data: Record<string, unknown>) => void; onUpdateEvent: (eventId: number, sessionId: number, data: Record<string, unknown>) => void; onMoveAgeGroup: (group: AgeGroup, sourceEvent: CompetitionEvent, targetRootEventId: number) => void; onUpdateAgeGroup: (groupId: number, eventId: number, data: Record<string, unknown>, local: Partial<AgeGroup>) => void; onMeetNameChange: (name: string) => void; configVersion: number }) {
   if (selected.type === 'competition') {
-    return <CompetitionPropertiesPanel key={configVersion} onMeetNameChange={onMeetNameChange} />
+    return <CompetitionPropertiesPanel key={configVersion} sessions={sessions} onMeetNameChange={onMeetNameChange} />
   }
 
   if (selected.type === 'session') {
@@ -2201,6 +2201,28 @@ function DateFieldRow({ label, fieldKey }: { label: string; fieldKey: string }) 
   )
 }
 
+/**
+ * Rulebook §1.1: age is taken on Dec 31 of the competition's year (#157). Warn
+ * when AGEDATE's year isn't the first session's year — e.g. an AGEDATE typed
+ * by hand before the competition moved to January.
+ */
+function AgeDateYearHint({ sessions }: { sessions: Session[] }) {
+  const { t } = useLang()
+  const { meetValues } = useContext(MeetConfigContext)
+  const ageYear = toDateInput(meetValues.AGEDATE ?? '').slice(0, 4)
+  const firstDate = sessions.map((s) => s.date).filter((d): d is string => !!d).sort()[0]
+  const compYear = firstDate?.slice(0, 4)
+  if (!ageYear || !compYear || ageYear === compYear) return null
+  return (
+    <tr className="border-b border-gray-100">
+      <td />
+      <td className="px-2 py-0.5 text-amber-700">
+        {t.events.meetPanel.ageDateYearMismatch.replace('{ageYear}', ageYear).replace('{year}', compYear)}
+      </td>
+    </tr>
+  )
+}
+
 function CheckFieldRow({ label, fieldKey }: { label: string; fieldKey: string }) {
   const { meetValues, saveField } = useContext(MeetConfigContext)
   const checked = meetValues[fieldKey] === 'T' || meetValues[fieldKey] === '1'
@@ -2280,7 +2302,7 @@ function SelectFieldRow({ label, fieldKey, options, type }: { label: string; fie
   )
 }
 
-function CompetitionPropertiesPanel({ onMeetNameChange }: { onMeetNameChange: (name: string) => void }) {
+function CompetitionPropertiesPanel({ sessions, onMeetNameChange }: { sessions: Session[]; onMeetNameChange: (name: string) => void }) {
   const { t } = useLang()
   const api = useApi()
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
@@ -2400,6 +2422,7 @@ function CompetitionPropertiesPanel({ onMeetNameChange }: { onMeetNameChange: (n
             <>
               <SelectFieldRow label={t.events.meetPanel.ageCalcType} fieldKey="AGECALCTYPE" options={ageCalcOptions} />
               <DateFieldRow label={t.events.meetPanel.ageDate} fieldKey="AGEDATE" />
+              <AgeDateYearHint sessions={sessions} />
               <TextFieldRow label={t.events.meetPanel.ageDisplay} fieldKey="AGEDISPLAY" />
               <UpCategoryFieldRow />
             </>
