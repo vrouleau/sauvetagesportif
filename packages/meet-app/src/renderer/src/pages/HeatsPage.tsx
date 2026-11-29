@@ -245,16 +245,16 @@ function DsqSearchDropdown({ items, value, onChange, disabled, eventType }: {
 
 // ── HeatsPage ─────────────────────────────────────────────────────────────────
 
-export default function HeatsPage({
-  refreshKey = 0,
-  meetType = 'POOL',
-  focus = null,
-}: {
-  refreshKey?: number
-  meetType?: string
-  /** Event/heat to expand and select once data has loaded (e.g. from the Traitement tab). */
-  focus?: { eventNumber: number; heatNumber: number } | null
-}) {
+// Cascade position survives leaving and re-entering the tab (the page unmounts on tab switch)
+const savedNav: {
+  sessions: Set<number>
+  events: Set<number>
+  heatId: number | null
+  eventId: number | null
+  sessionId: number | null
+} = { sessions: new Set(), events: new Set(), heatId: null, eventId: null, sessionId: null }
+
+export default function HeatsPage({ refreshKey = 0, meetType = 'POOL' }: { refreshKey?: number; meetType?: string }) {
   const { t, lang } = useLang()
   const isBeach = meetType === 'BEACH'
 
@@ -262,11 +262,18 @@ export default function HeatsPage({
   const [heatData, setHeatData] = useState<HeatState>({})
   const [loading, setLoading] = useState(true)
 
-  const [expandedSessions, setExpandedSessions] = useState<Set<number>>(new Set())
-  const [expandedEvents, setExpandedEvents] = useState<Set<number>>(new Set())
-  const [selectedHeatId, setSelectedHeatId] = useState<number | null>(null)
-  const [selectedEventId, setSelectedEventId] = useState<number | null>(null)
-  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null)
+  const [expandedSessions, setExpandedSessions] = useState<Set<number>>(() => new Set(savedNav.sessions))
+  const [expandedEvents, setExpandedEvents] = useState<Set<number>>(() => new Set(savedNav.events))
+  const [selectedHeatId, setSelectedHeatId] = useState<number | null>(savedNav.heatId)
+  const [selectedEventId, setSelectedEventId] = useState<number | null>(savedNav.eventId)
+  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(savedNav.sessionId)
+  useEffect(() => {
+    savedNav.sessions = expandedSessions
+    savedNav.events = expandedEvents
+    savedNav.heatId = selectedHeatId
+    savedNav.eventId = selectedEventId
+    savedNav.sessionId = selectedSessionId
+  }, [expandedSessions, expandedEvents, selectedHeatId, selectedEventId, selectedSessionId])
   const [editingLane, setEditingLane] = useState<number | null>(null)
   const [editValue, setEditValue] = useState('')
   const [selectedLane, setSelectedLane] = useState<number | null>(null)
@@ -375,24 +382,6 @@ export default function HeatsPage({
     // Load DSQ catalog
     api.getDsqItems?.().then((items: any[]) => setDsqItems(items || [])).catch(() => {})
   }, [refreshKey])
-
-  // Jump to a requested event/heat once data has loaded
-  useEffect(() => {
-    if (loading || !focus) return
-    for (const s of sessions) {
-      for (const ev of s.events) {
-        if (ev.isAdmin || ev.number !== focus.eventNumber) continue
-        const heat = ev.heats.find((h) => h.number === focus.heatNumber)
-        if (!heat) continue
-        setExpandedSessions((prev) => new Set(prev).add(s.id))
-        setExpandedEvents((prev) => new Set(prev).add(ev.id))
-        setSelectedHeatId(heat.id)
-        setSelectedEventId(null)
-        setSelectedSessionId(null)
-        return
-      }
-    }
-  }, [loading, focus, sessions])
 
   // ── Refs sync ──────────────────────────────────────────────────────────────
 
