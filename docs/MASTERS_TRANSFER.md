@@ -128,8 +128,17 @@ Recommendation: implement (1) with (2) as a menu shortcut, same backend call.
 Pre-flight checks before the event (see weak spots above): bump array sizes, run with `simulate_results.vbs` on a throwaway copy,
 confirm every Masters age group has a final, test relays.
 
-## Open questions for the owner
+## Decisions (owner, 2026-11-29)
 
-- Move DNS/DNF/DSQ Masters or leave them in the prelim?
-- Should meet-app *delete* the prelim row (as the VBS does) or keep both and just exclude Masters from Open scoring?
+1. **DNS/DNF/DSQ Masters move too**, from the big (Open) prelim to the Masters final, keeping their `resultstatus`
+   (and `dsqitemid` for DSQ). So the move condition becomes `swimtime>0 OR resultstatus>0` (NT with no status: still move, it is a Masters entry).
+2. **Prelim rows are removed** after the move (no "keep both" mode needed).
+
+Implications:
+- `scripts/splash/masters_transfer.vbs` is still the original: it only moves rows with `SWIMTIME > 0`, so it does **not** yet implement decision 1
+  (the `If CLng(stVal) > 0` gate in the individual loop, and `CLng(stR) > 0` in the relay loop). Needs a patch before use; also carry over `DSQITEMID`.
+- meet-app design above: set `includeStatuses` default to true and drop the `deletePrelim` option (always delete).
+
+## Still open
+
 - Is the Masters final always a Timed Final (round 1), or could it be a `FIN` after a Masters-only prelim?
