@@ -45,6 +45,7 @@ Toggle: MEETVALUES `ALLOWUPCATEGORY` ("Permettre le surclassement" in the shared
 
 Enforcement:
 - team-app `POST /api/registrations` refuses a category outside `allowed_age_codes`; also 409 `relay_category_conflict` when moving up while on a lower-category relay team (`_check_relay_teams_accept_age_code`).
+- team-app: **one category per athlete per meet** for individual events (Masters aside) — 409 `mixed_age_codes` on a new registration in another category (`_individual_age_codes`), since the shifted LXF birthdate can only fit one. Existing registrations stay editable. The shared category dropdown (`RegistrationPanel` `changeCategory`) removes every old registration before adding the new ones, so it never trips it. `off-category-entries` flags such athletes `mixed: true`.
 - meet-app registration and late entries: `pickAgeGroupForAthlete` (`db.ts`) — requested group if allowed, else own, else the one up when allowed.
 - UI category list: `registrationCategories` (shared-ui) — allowed ones plus the one already registered, so an older rule-breaking registration still shows.
 - Printouts flag up-categorized entries with ↑ (team-app `entries_print.py` via `natural_age_code`; meet-app entries report via the real birthdate).

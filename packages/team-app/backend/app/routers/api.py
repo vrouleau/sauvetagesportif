@@ -286,6 +286,23 @@ def _get_event_native_age_code(db: Session, stylesid: int, eventnumb: int | None
     return next(iter(codes)) if len(codes) == 1 else None
 
 
+def _individual_age_codes(db: Session, athlete_id: int, meetsid: int) -> set[str]:
+    """Categories of the athlete's individual registrations in the meet, Masters
+    left out (same set `up_category_year_shift` judges). More than one = mixed."""
+    from sqlalchemy import or_
+    rows = (
+        db.query(SwimResult.age_code)
+        .join(SwimEvent, (SwimResult.swimeventid == SwimEvent.swimeventid) & (SwimResult.meetsid == SwimEvent.meetsid))
+        .join(SwimStyle, SwimEvent.swimstyleid == SwimStyle.swimstyleid)
+        .filter(SwimResult.meetsid == meetsid, SwimResult.athleteid == athlete_id,
+                or_(SwimStyle.relaycount.is_(None), SwimStyle.relaycount <= 1),
+                SwimResult.age_code.isnot(None), SwimResult.age_code != "",
+                SwimResult.age_code != "Masters")
+        .all()
+    )
+    return {code for (code,) in rows}
+
+
 def _check_relay_teams_accept_age_code(db: Session, athlete_id: int, age_code: str, meetsid: int) -> None:
     """409 when the athlete is on a relay team whose own category would not accept
     them in `age_code` (swim-up only, never down). SERC and HC teams have no age rule."""
@@ -1066,7 +1083,8 @@ def set_meet_config(entries: dict, request: Request, db: Session = Depends(get_d
 def list_off_category_entries(request: Request, db: Session = Depends(get_db)):
     """Individual registrations whose category isn't the athlete's own (up-categorized,
     or breaking rulebook §1.4). The shared meet editor lists them before the organizer
-    turns the meet's "allow up-categorization" toggle off (#152); nothing is changed."""
+    turns the meet's "allow up-categorization" toggle off (#152); nothing is changed.
+    `mixed`: the athlete is registered in more than one category (Masters aside)."""
     from sqlalchemy import or_
     meetsid = resolve_meetsid(request, db)
     rows = (
@@ -1079,6 +1097,12 @@ def list_off_category_entries(request: Request, db: Session = Depends(get_db)):
         .order_by(SwimEvent.eventnumber)
         .all()
     )
+    # Athletes in more than one category (#152): every one of their categories but
+    # their own is listed anyway; `mixed` says why it matters even with the toggle on.
+    codes_by_athlete: dict[int, set[str]] = defaultdict(set)
+    for sr, _ev, _style in rows:
+        if sr.age_code != "Masters":
+            codes_by_athlete[sr.athleteid].add(sr.age_code)
     out = []
     for sr, ev, style in rows:
         member = db.get(Member, sr.athleteid)
@@ -1096,6 +1120,7 @@ def list_off_category_entries(request: Request, db: Session = Depends(get_db)):
             "event": f"{ev.eventnumber or ''}. {style.name or ''}".strip(),
             "category": sr.age_code,
             "own": own,
+            "mixed": len(codes_by_athlete[sr.athleteid]) > 1,
         })
     out.sort(key=lambda e: (e["athlete"].lower(), e["event"]))
     return out
@@ -2652,6 +2677,22 @@ def create_registration(data: RegistrationCreate, request: Request, db: Session 
     allowed = allowed_age_codes(_member_matching_age(db, member), up_category_allowed(db, meetsid))
     if allowed is not None and age_code not in allowed:
         raise HTTPException(422, f"age_code '{age_code}' not allowed for this athlete (allowed: {', '.join(allowed)})")
+
+    # One category per athlete per meet (#152): the entries LXF gives an
+    # up-categorized athlete one shifted birthdate, which can only fit one category;
+    # with mixed categories it keeps the real one and Splash drops the up-categorized
+    # swims (#150). The shared category dropdown moves every event at once (removing
+    # the old registrations first), so only the API or older data can mix them.
+    if age_code != "Masters":
+        other_codes = _individual_age_codes(db, athlete_id, meetsid) - {age_code}
+        if other_codes:
+            other = ", ".join(sorted(other_codes))
+            raise HTTPException(409, {
+                "code": "mixed_age_codes",
+                "message": (f"Athlete is already registered in {other} in this meet: "
+                            f"all their individual events must be in one category"),
+                "registeredAgeCodes": sorted(other_codes),
+            })
 
     # An up-categorized athlete counts in the upper category on relays too (#150):
     # the entries LXF gives them a birth year that makes them that age, which is all
