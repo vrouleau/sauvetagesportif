@@ -39,6 +39,7 @@ from .meet_config import (
     COURSE_TO_INT, up_category_allowed,
 )
 from .age_group_rules import resolve_matching_age, up_category_year_shift, shift_birth_year
+from .age_codes import distinct_agegroups
 from .lenex_meet_fields import write_meet_header, parse_typed_meetvalues, dotfile_payload
 
 
@@ -232,7 +233,7 @@ def _meet_struct_from_db(db: Session, meetsid: int | None = None):
                 continue
             ag_list = [
                 MeetAgeGroup(ag.agegroupid, ag.agemin or -1, ag.agemax or -1)
-                for ag in ev.agegroups
+                for ag in distinct_agegroups(ev.agegroups)
             ]
             events.append(MeetEvent(
                 eventid=ev.swimeventid,
@@ -491,7 +492,7 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
                     "eventid": str(ev.swimeventid),
                     "entrycourse": meet_struct.course or "LCM",
                 }
-                ag = _agegroup_for_code(ev.agegroups, reg.age_code, ev.masters == "T")
+                ag = _agegroup_for_code(distinct_agegroups(ev.agegroups), reg.age_code, ev.masters == "T")
                 if ag:
                     entry_attrs["agegroupid"] = str(ag.agegroupid)
                 if reg.entrytime:
@@ -768,7 +769,7 @@ def generate_meet_lxf_from_db(db: Session, meetsid: int | None = None) -> bytes:
             ET.SubElement(ev_xml, "SWIMSTYLE", style_attrs)
             if ev.agegroups:
                 ags_xml = ET.SubElement(ev_xml, "AGEGROUPS")
-                for ag in ev.agegroups:
+                for ag in distinct_agegroups(ev.agegroups):
                     ET.SubElement(ags_xml, "AGEGROUP", {
                         "agegroupid": str(ag.agegroupid),
                         "agemin": str(ag.agemin if ag.agemin is not None else -1),

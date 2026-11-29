@@ -33,7 +33,7 @@ from sqlalchemy.exc import IntegrityError
 from collections import defaultdict
 import time as _time
 
-from ..age_codes import age_group_code, relay_age_code, age_code_to_range
+from ..age_codes import age_group_code, relay_age_code, age_code_to_range, age_range_key
 from ..age_group_rules import resolve_matching_age, code_for_age, allowed_age_codes
 from ..swimstyle_names import swimstyle_name_en
 from ..database import get_db
@@ -2103,6 +2103,17 @@ def delete_event(event_id: int, request: Request, db: Session = Depends(get_db))
     return {"ok": True}
 
 
+def _check_no_twin_age_group(db: Session, meetsid: int, event_id: int, agemin, agemax,
+                             exclude_id: int | None = None) -> None:
+    """409 when the event already has an age group with these bounds. Splash places
+    swims by age, so two identical brackets list every athlete twice in its reports."""
+    key = age_range_key(agemin, agemax)
+    for other in db.query(AgeGroup).filter(AgeGroup.meetsid == meetsid, AgeGroup.swimeventid == event_id).all():
+        if other.agegroupid != exclude_id and age_range_key(other.agemin, other.agemax) == key:
+            raise HTTPException(409, {"code": "duplicate_age_group",
+                                      "message": "This event already has an age group with these ages"})
+
+
 @router.post("/age-groups", dependencies=[Depends(require_organizer_or_admin)])
 def create_age_group(request: Request, data: dict = Body(default={}), db: Session = Depends(get_db)):
     """Create an age group for an event."""
@@ -2118,6 +2129,7 @@ def create_age_group(request: Request, data: dict = Body(default={}), db: Sessio
     max_age = data.get("maxAge")
     gender_str = data.get("gender", "X")
     gender_int = LENEX_GENDER.get(gender_str, GENDER_MIXED)
+    _check_no_twin_age_group(db, meetsid, event_id, min_age, max_age if max_age and max_age > 0 else -1)
 
     max_sort = db.query(func.max(AgeGroup.sortcode)).filter(
         AgeGroup.meetsid == meetsid, AgeGroup.swimeventid == event_id
@@ -2144,6 +2156,10 @@ def update_age_group(agegroup_id: int, request: Request, data: dict = Body(defau
     ag = db.get(AgeGroup, (resolve_meetsid(request, db), agegroup_id))
     if not ag:
         raise HTTPException(404, "Age group not found")
+    # Only a range change can create a twin; an existing pair (older data) stays editable.
+    new_min, new_max = data.get("agemin", ag.agemin), data.get("agemax", ag.agemax)
+    if age_range_key(new_min, new_max) != age_range_key(ag.agemin, ag.agemax):
+        _check_no_twin_age_group(db, ag.meetsid, ag.swimeventid, new_min, new_max, exclude_id=ag.agegroupid)
     for key in ("name", "agemin", "agemax", "gender", "heatcount", "sortcode"):
         if key in data:
             setattr(ag, key, data[key])
