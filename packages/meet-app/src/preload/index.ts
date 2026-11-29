@@ -258,9 +258,10 @@ const api = {
     runOcr: (scanId: number, engine: string) =>
       ipcRenderer.invoke('timing:run-ocr', scanId, engine),
     validateScan: (
-      scanId: number, time1: string, timeMs1: number, time2: string, timeMs2: number,
+      scanId: number, time1: string, timeMs1: number | null, time2: string, timeMs2: number | null,
       target?: { eventNumber: number; swimEventId: number; heatNumber: number; lane: number },
-    ) => ipcRenderer.invoke('timing:validate-scan', scanId, time1, timeMs1, time2, timeMs2, target),
+      flag?: { status: 'DNS' | 'DNF' | 'DSQ'; dsqCode?: string | null },
+    ) => ipcRenderer.invoke('timing:validate-scan', scanId, time1, timeMs1, time2, timeMs2, target, flag),
     findBlankTargets: (eventNumber: number, heatNumber: number, lane: number) =>
       ipcRenderer.invoke('timing:find-blank-targets', eventNumber, heatNumber, lane),
     findBlankAlternatives: (eventNumber: number, heatNumber: number, lane: number) =>

@@ -94,6 +94,15 @@ Transcribe each box separately, exactly as written. Do no arithmetic, padding, c
 - If you cannot read a box clearly, write "unclear" for that whole line instead.
 Examples (boxes -> answer line): minutes 1, seconds 05, hundredths 30 gives 1|05|30; minutes empty, seconds 42, hundredths 38 gives |42|38; minutes 2, seconds 7, hundredths 6 gives 2|7|6; minutes 1, seconds 05, hundredths empty gives 1|05|`
 
+/**
+ * The status strip printed at the right of the Chrono rows: a box DNS, a box DNF, and
+ * "DSQ" followed by one wide box where the 2-digit disqualification code is written.
+ * The model only reports what is marked; the operator still confirms in Traitement.
+ */
+const FLAG_READING_RULES = `Next to the Chrono rows there is a status strip with a box "DNS", a box "DNF" and "DSQ" followed by a wide box.
+- F: report which of DNS or DNF is ticked (X, check mark or filled). Write "none" if neither is, or "DSQ" if the DSQ box has a code written in it. Never guess: an empty box is not ticked.
+- D: the 1 or 2 digit code handwritten in the box after "DSQ", digits only, or empty if that box is empty or unreadable.`
+
 export const CHRONO_PROMPT = `This image shows a timing sheet from a lifesaving sport competition.
 There are two rows of handwritten times labeled "Chrono 1" and "Chrono 2".
 Each time is written on three underlined fields: minutes, seconds, hundredths,
@@ -103,9 +112,13 @@ Ignore any separator the timer also wrote by hand, and ignore the "Initiales" si
 
 ${TIME_READING_RULES}
 
-Return ONLY these two lines, with the three boxes separated by | :
+${FLAG_READING_RULES}
+
+Return ONLY these four lines, with the three boxes separated by | :
 C1:<minutes>|<seconds>|<hundredths>
-C2:<minutes>|<seconds>|<hundredths>`
+C2:<minutes>|<seconds>|<hundredths>
+F:<none|DNS|DNF|DSQ>
+D:<dsq code digits, or empty>`
 
 export const BLANK_SHEET_PROMPT = `This image shows a hand-filled BLANK timing sheet from a lifesaving sport competition.
 At the top, three numbers are handwritten on underlined fields labeled
@@ -119,18 +132,36 @@ Ignore the swimmer name line.
 
 ${TIME_READING_RULES}
 
-Return ONLY these five lines (the first three could be, for example, E:12, H:3 and L:5):
+${FLAG_READING_RULES}
+
+Return ONLY these seven lines (the first three could be, for example, E:12, H:3 and L:5):
 E:<event number>
 H:<heat number>
 L:<lane number>
 C1:<minutes>|<seconds>|<hundredths>
 C2:<minutes>|<seconds>|<hundredths>
+F:<none|DNS|DNF|DSQ>
+D:<dsq code digits, or empty>
 If you cannot read the event, heat or lane clearly, write "unclear" for that line.`
 
 export interface ChronoTimes {
   time1: string
   time2: string
   confidence: number
+  /** DNS/DNF/DSQ marked on the sheet, or null. */
+  flag: 'DNS' | 'DNF' | 'DSQ' | null
+  /** Handwritten DSQ code (digits) when flag is DSQ. */
+  dsqCode: string | null
+}
+
+/** Parse the `F:` / `D:` lines. A code written without a tick still means DSQ. */
+export function parseScanFlag(text: string): { flag: ChronoTimes['flag']; dsqCode: string | null } {
+  const f = text.match(/^\s*F\s*[:=]\s*(.*)$/im)?.[1].trim().toUpperCase() ?? ''
+  const d = text.match(/^\s*D\s*[:=]\s*(.*)$/im)?.[1].trim() ?? ''
+  const dsqCode = /^\d{1,2}$/.test(d) ? String(parseInt(d, 10)) : null
+  let flag: ChronoTimes['flag'] = f === 'DNS' || f === 'DNF' || f === 'DSQ' ? f : null
+  if (!flag && dsqCode) flag = 'DSQ'
+  return { flag, dsqCode: flag === 'DSQ' ? dsqCode : null }
 }
 
 /** Parse the `C1:` / `C2:` lines of a Gemini answer. */
@@ -158,7 +189,7 @@ export function parseChronoTimes(text: string): ChronoTimes {
   time1 = normalizeChronoTime(time1)
   time2 = normalizeChronoTime(time2)
   const confidence = (time1 && time2) ? 0.95 : 0.3
-  return { time1, time2, confidence }
+  return { time1, time2, confidence, ...parseScanFlag(text) }
 }
 
 /**

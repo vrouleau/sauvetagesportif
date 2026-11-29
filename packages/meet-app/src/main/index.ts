@@ -85,6 +85,7 @@ import {
   saveScansArchive, readScansArchiveInfo, loadScansArchive, InvalidScanArchiveError,
   type ScanStatus,
 } from './timingScanDb'
+import { applyScanFlag, type ScanFlag } from './scanResultFlag'
 import { generateTimingSheetsHtml, generateBlankTimingSheetsHtml, buildTimingSheetPages } from './timingSheets'
 import { isBlankScan, findBlankSheetCandidates, findBlankSheetAlternatives, listEventLabels } from './blankTimingSheet'
 import { generatePositionSheetsHtml, type PositionSheetEvent, type PositionSheetHeat } from './positionSheets'
@@ -1929,6 +1930,8 @@ ipcMain.handle('timing:run-ocr', async (_event, scanId: number, _engineName: str
         time1: visionResult.time1,
         time2: visionResult.time2,
         overallConfidence: visionResult.confidence,
+        flag: visionResult.flag,
+        dsqCode: visionResult.dsqCode,
       },
     }
   } catch (e) {
@@ -1937,9 +1940,11 @@ ipcMain.handle('timing:run-ocr', async (_event, scanId: number, _engineName: str
 })
 
 ipcMain.handle('timing:validate-scan', (
-  _event, scanId: number, time1: string, timeMs1: number, time2: string, timeMs2: number,
+  _event, scanId: number, time1: string, timeMs1: number | null, time2: string, timeMs2: number | null,
   // Blank sheets: the event/heat/lane the operator confirmed (none on barcoded strips)
   target?: { eventNumber: number; swimEventId: number; heatNumber: number; lane: number },
+  // DNS / DNF / DSQ ticked on the sheet (DSQ with its 2-digit code); times are optional with a flag
+  flag?: ScanFlag,
 ) => {
   try {
     const before = getScanById(scanId)
@@ -1949,13 +1954,23 @@ ipcMain.handle('timing:validate-scan', (
       }
       updateScanIdentity(scanId, target)
     }
-    validateScan(scanId, time1, timeMs1, time2, timeMs2)
+
+    if (flag) {
+      // Write the meet database first: if the lane is empty / heat validated / DSQ code unknown,
+      // report it and leave the scan unvalidated so the operator can fix it.
+      const scan = getScanById(scanId)
+      if (scan) applyScanFlag(getLocalDb(), scan.swimEventId, scan.heatNumber, scan.lane, flag, timeMs1, timeMs2)
+      validateScan(scanId, time1, timeMs1, time2, timeMs2, flag)
+      return { ok: true }
+    }
+
+    validateScan(scanId, time1, timeMs1 as number, time2, timeMs2 as number)
 
     // Also write directly to the meet database
     const scan = getScanById(scanId)
     if (scan) {
       const db = getLocalDb()
-      const avgTime = Math.round((timeMs1 + timeMs2) / 2)
+      const avgTime = Math.round(((timeMs1 as number) + (timeMs2 as number)) / 2)
 
       _writeScanTimes(db, scan.swimEventId, scan.heatNumber, scan.lane, timeMs1, timeMs2, avgTime)
     }
@@ -2205,6 +2220,8 @@ function scanToDto(scan: ReturnType<typeof getScanById> & {}) {
     ocrEngine: scan.ocrEngine,
     ocrConfidence: scan.ocrConfidence,
     notes: scan.notes,
+    resultStatus: scan.resultStatus,
+    dsqCode: scan.dsqCode,
   }
 }
 
