@@ -312,3 +312,82 @@ def test_shift_still_applies_with_a_relay_in_the_up_category(db):
     _seed_meet(db)
     _add_relay(db, agemin=15, agemax=18, member_ids=[1])
     assert _exported_birthdates(generate_lxf(db, meetsid=1))["Dufort"] == "2011-01-11"
+
+
+# ── One category per athlete per meet (#152) ─────────────────────────────────
+
+def _seed_two_events(db):
+    """_seed_meet without Dufort's entry, plus a second F event (100 m, id 11)
+    with the same 13-14 and 15-18 groups. Dufort is 14: own 13-14, may move up to 15-18."""
+    _seed_meet(db)
+    db.query(SwimResult).filter(SwimResult.athleteid == 1).delete()
+    db.add(SwimStyle(swimstyleid=504, distance=100, stroke=1, relaycount=1, name="100 m Mannequin", code="100MA"))
+    db.add(SwimEvent(swimeventid=11, meetsid=1, swimsessionid=1, swimstyleid=504, gender=GENDER_F, round=5, eventnumber=3))
+    db.add(AgeGroup(agegroupid=3, meetsid=1, swimeventid=11, agemin=13, agemax=14, gender=GENDER_F))
+    db.add(AgeGroup(agegroupid=4, meetsid=1, swimeventid=11, agemin=15, agemax=18, gender=GENDER_F))
+    db.commit()
+
+
+def _register_in(db, athlete_id: int, event_id: int, age_code: str, entry_time_ms: int | None = None):
+    from app.routers import api
+    return api.create_registration(
+        api.RegistrationCreate(athlete_id=athlete_id, event_id=event_id, age_code=age_code,
+                               entry_time_ms=entry_time_ms), _Req(), db=db)
+
+
+def test_a_second_category_in_the_same_meet_is_refused(db):
+    """Dufort in 13-14 on the 200 m can't be entered in 15-18 on the 100 m: the
+    entries LXF has one birthdate for her, which can't fit both categories (#150)."""
+    from fastapi import HTTPException
+    _seed_two_events(db)
+    _register_in(db, 1, 10, "13-14")
+    with pytest.raises(HTTPException) as e:
+        _register_in(db, 1, 11, "15-18")
+    assert e.value.status_code == 409
+    assert e.value.detail["code"] == "mixed_age_codes"
+    assert e.value.detail["registeredAgeCodes"] == ["13-14"]
+    assert db.query(SwimResult).filter(SwimResult.athleteid == 1).count() == 1
+    _register_in(db, 1, 11, "13-14")  # same category is fine
+
+
+def test_moving_every_event_up_works_when_the_old_ones_go_first(db):
+    """What the shared category dropdown does: remove every 13-14 registration,
+    then add the 15-18 ones."""
+    from app.routers import api
+    _seed_two_events(db)
+    ids = [_register_in(db, 1, ev, "13-14")["id"] for ev in (10, 11)]
+    for reg_id in ids:
+        api.delete_registration(reg_id, _Req(), db=db)
+    for ev in (10, 11):
+        _register_in(db, 1, ev, "15-18")
+    codes = {r.age_code for r in db.query(SwimResult).filter(SwimResult.athleteid == 1)}
+    assert codes == {"15-18"}
+
+
+def test_an_older_mixed_registration_can_still_have_its_entry_time_edited(db):
+    """Mixed registrations saved before the rule stay editable; the organizer fixes them."""
+    _seed_two_events(db)
+    db.add(SwimResult(meetsid=1, athleteid=1, swimeventid=10, age_code="13-14"))
+    db.add(SwimResult(meetsid=1, athleteid=1, swimeventid=11, age_code="15-18"))
+    db.commit()
+    assert _register_in(db, 1, 11, "15-18", entry_time_ms=95000)["updated"] is True
+
+
+def test_off_category_entries_flag_mixed_athletes(db):
+    """Dufort mixed (13-14 + 15-18) is flagged; David, plainly 15-18 (own), isn't listed."""
+    from app.routers import api
+    _seed_two_events(db)
+    db.add(SwimResult(meetsid=1, athleteid=1, swimeventid=10, age_code="13-14"))
+    db.add(SwimResult(meetsid=1, athleteid=1, swimeventid=11, age_code="15-18"))
+    db.commit()
+    entries = api.list_off_category_entries(_Req(), db=db)
+    assert [(e["athlete"], e["category"], e["mixed"]) for e in entries] == [("DUFORT, Alice", "15-18", True)]
+
+
+def test_off_category_entries_do_not_flag_a_plain_up_categorization(db):
+    _seed_two_events(db)
+    _register_in(db, 1, 10, "15-18")
+    _register_in(db, 1, 11, "15-18")
+    from app.routers import api
+    entries = api.list_off_category_entries(_Req(), db=db)
+    assert len(entries) == 2 and not any(e["mixed"] for e in entries)

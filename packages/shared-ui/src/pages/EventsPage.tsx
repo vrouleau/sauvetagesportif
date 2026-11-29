@@ -2258,7 +2258,7 @@ function UpCategoryFieldRow() {
       let entries: Awaited<ReturnType<NonNullable<typeof api.listOffCategoryEntries>>> = []
       try { entries = await api.listOffCategoryEntries() } catch { entries = [] }
       if (entries.length > 0) {
-        const shown = entries.slice(0, 15).map(e => `• ${e.athlete} (${e.club}) — ${e.event}: ${e.category} (${p.ownCategory} ${e.own})`)
+        const shown = entries.slice(0, 15).map(e => `• ${e.athlete} (${e.club}) — ${e.event}: ${e.category} (${p.ownCategory} ${e.own})${e.mixed ? ` ⚠ ${p.mixedCategories}` : ''}`)
         if (entries.length > shown.length) shown.push(p.andMore.replace('{n}', String(entries.length - shown.length)))
         const msg = `${p.upCategoryOffWarning.replace('{n}', String(entries.length))}\n\n${shown.join('\n')}`
         if (!window.confirm(msg)) return

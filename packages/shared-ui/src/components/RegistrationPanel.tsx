@@ -31,8 +31,8 @@ import HelpTip from './HelpTip'
 export interface RegistrationPanelProps {
   data: RegistrationData
   athleteId: number
-  onRegister: (eventId: number, timeMs: number | null, ageCode: string) => void
-  onUnregister: (regId: number) => void
+  onRegister: (eventId: number, timeMs: number | null, ageCode: string) => void | Promise<void>
+  onUnregister: (regId: number) => void | Promise<void>
   onUpdateEntryTime: (eventId: number, ageCode: string, timeMs: number | null) => void
   onSetHC?: (eventId: number, ageCode: string, entryTimeMs: number | null, isHC: boolean) => void
 }
@@ -169,24 +169,30 @@ export default function RegistrationPanel({
     s.categories.some(c => allowedSet.has(c.age_code))
   )
 
-  // Category change handler — re-registers all events under new category
+  // Category change handler — re-registers all events under new category.
+  // Every old registration is removed before any new one is added: the server
+  // refuses an athlete in two categories of one meet (#152), which a remove/add
+  // per event would hit as soon as the second event moves.
   async function changeCategory(newCategory: string) {
     if (newCategory === category) return
     setSaving(true)
+    const toRemove: number[] = []
+    const toAdd: { eventId: number; timeMs: number | null; ageCode: string }[] = []
     for (const style of individual_events) {
       const reg = style.categories.find(c => c.registered)
       if (!reg) continue
       const newCat = style.categories.find(c => c.age_code === newCategory)
-      if (!newCat) {
-        onUnregister(reg.registration_id!)
-        continue
-      }
-      if (newCat.event_id === reg.event_id && newCat.age_code === reg.age_code) continue
-      onUnregister(reg.registration_id!)
-      onRegister(newCat.event_id, reg.entry_time_ms ?? null, newCat.age_code)
+      if (newCat && newCat.event_id === reg.event_id && newCat.age_code === reg.age_code) continue
+      toRemove.push(reg.registration_id!)
+      if (newCat) toAdd.push({ eventId: newCat.event_id, timeMs: reg.entry_time_ms ?? null, ageCode: newCat.age_code })
     }
-    setCategory(newCategory)
-    setSaving(false)
+    try {
+      for (const id of toRemove) await onUnregister(id)
+      for (const r of toAdd) await onRegister(r.eventId, r.timeMs, r.ageCode)
+      setCategory(newCategory)
+    } finally {
+      setSaving(false)
+    }
   }
 
   // "Select all" header checkbox state — only considers events available in active category

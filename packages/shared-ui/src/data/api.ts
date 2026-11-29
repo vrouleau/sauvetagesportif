@@ -305,6 +305,8 @@ export interface OffCategoryEntry {
   /** Category registered in, and the athlete's own category. */
   category: string
   own: string
+  /** Registered in more than one category in the meet, Masters aside (#152, team-app only). */
+  mixed?: boolean
 }
 
 export interface RegistrationData {
