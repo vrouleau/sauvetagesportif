@@ -1127,9 +1127,9 @@ export interface ExportSummary {
  * present at all) would reflect whatever a team-app organizer had configured
  * on their end, not this meet's own local season anchor, and Splash/LENEX's
  * <AGEDATE> only supports a single flat reference date anyway — it has no
- * concept of Québec's dual season-start/year-end rule (§1.1-1.3), so external
- * interop always gets the ILS year-end date, same as before this function
- * started reading the real season year instead of always defaulting to
+ * concept of a per-category reference date. (Since the Octobre 2026 rulebook,
+ * Québec itself uses the ILS year-end date for every category, §1.1.) This
+ * function reads the real season year instead of defaulting to
  * "today's calendar year." Shared by every LENEX export path so they can't
  * drift apart the way exportMeetLenex and exportLenexResults once did — the
  * latter omitted <AGEDATE> entirely, which made Splash fall back to its own

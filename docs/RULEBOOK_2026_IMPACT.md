@@ -5,7 +5,7 @@
 
 Method: both PDFs were text-extracted and diffed (ligature noise normalised), then the changed pages were read visually. The new PDF's page footers still read "Édition septembre 2025" (Société's oversight); the cover and copyright page say octobre 2026 / 17e édition.
 
-This document is an evaluation only — **no application code was changed**.
+**Status:** the age-bracket simplification (§2.1) is implemented on this branch; everything else below remains an evaluation.
 
 ## 1. What changed in the rulebook
 
