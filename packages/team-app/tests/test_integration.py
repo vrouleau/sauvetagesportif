@@ -2665,10 +2665,9 @@ class TestRelayTeamComposition:
             self, relay_page_data, athletes, clubs, admin_headers):
         """A team built entirely from swim-up (adjacent-younger) members, with no
         native-category member, is rejected as soon as fewer positions remain than
-        would be needed to still reach 2 native members — not just on the very
-        last position. Earlier positions (while >=2 slots still remain, including
-        the one being assigned) are NOT blocked. This is the core "at least 2
-        native members" requirement.
+        would be needed to still reach the minimum of native members — half the
+        team, rounded up (duo 1, quad 2, #159) — not just on the very last
+        position. Earlier positions are NOT blocked.
         """
         gender = "M"
         result = self._find_event_with_single_native_code(relay_page_data, "M")
@@ -2685,9 +2684,11 @@ class TestRelayTeamComposition:
         younger_code = _AGE_ORDER[ni - 1]
 
         # Position at which it first becomes mathematically impossible to reach
-        # 2 native members: remainingAfterThis = relaycount - position < 2.
-        first_blocked_position = relaycount - 1
-        if first_blocked_position < 1:
+        # the native minimum: remainingAfterThis = relaycount - position < required
+        # (quad: position 3; duo: position 2).
+        required = -(-relaycount // 2)
+        first_blocked_position = relaycount - required + 1
+        if relaycount < 2:
             pytest.skip("Relaycount too small to exercise this scenario")
 
         club_id = clubs[0]["id"]
@@ -2718,7 +2719,7 @@ class TestRelayTeamComposition:
 
             try:
                 # Positions before the blocking point: still enough remaining slots
-                # to reach 2 native members later, so swim-up members are allowed
+                # to reach the native minimum later, so swim-up members are allowed
                 for pos, ath_id in enumerate(younger_ids[:first_blocked_position - 1], start=1):
                     r = requests.put(
                         f"{BASE_URL}/api/relay-teams/{team_id}/members/{pos}",
@@ -2729,8 +2730,8 @@ class TestRelayTeamComposition:
                         f"{r.status_code} {r.text}"
                     )
 
-                # This position: not enough slots remain to ever reach 2 native
-                # members (0 native so far, <2 slots left including this one) → rejected
+                # This position: not enough slots remain to ever reach the native
+                # minimum (0 native so far) → rejected
                 r = requests.put(
                     f"{BASE_URL}/api/relay-teams/{team_id}/members/{first_blocked_position}",
                     json={"athleteId": younger_ids[first_blocked_position - 1]},
