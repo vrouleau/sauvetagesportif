@@ -47,7 +47,7 @@ export {
   AGE_CODE_ORDER, ageGroupCodeFor, computeAvailableCategories, ALLOW_UP_CATEGORY_KEY, isUpCategoryAllowed,
   naturalAgeCode, upCategoryFor, allowedAgeCodes, registrationCategories,
 } from './logic/ageGroupCode'
-export { REQUIRED_NATIVE_COUNT, isAgeCodeAllowedOnTeam, wouldMissNativeAnchor } from './logic/relayRules'
+export { requiredNativeCount, isAgeCodeAllowedOnTeam, wouldMissNativeAnchor } from './logic/relayRules'
 
 // i18n
 export { translations, type Lang, type T } from './i18n'

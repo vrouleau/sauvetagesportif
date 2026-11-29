@@ -2225,15 +2225,15 @@ class TestLiveEventsSessionDateFilter:
 
 # Standard age category ordering, youngest -> oldest (mirrors _AGE_CODE_ORDER in api.py).
 # A relay team is anchored to its event's own category; members must be that exact
-# category or the single adjacent-younger one (swim-up), and at least 1 member must
-# match the exact category.
+# category or the single adjacent-younger one (swim-up), and at least half the team
+# (duo 1, quad 2) must be real (not up-categorized) members of the exact category (#159).
 _AGE_ORDER = ["10-", "11-12", "13-14", "15-18", "Open", "Masters"]
 
 
 class TestRelayTeamComposition:
     """Tests for relay team gender balance (2M+2F for mixed) and age group anchor
     rule (team anchored to its event's own category, swim-up from the adjacent
-    younger category only, at least 1 exact-category member required — see
+    younger category only, at least half the team real exact-category members — see
     docs/RELAY_TEAM_RULES.md)."""
 
     @pytest.fixture(autouse=True, scope="class")
