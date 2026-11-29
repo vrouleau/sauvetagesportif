@@ -193,6 +193,21 @@ Check that the headers show the names (15-18, 10-) and that every widened swim h
 
 **Widening at `.smb` export, recorded in `BSGLOBAL`, undone at `.smb` restore.**
 
+Decisions (2026-11-29):
+- **Up-categorization is one year at most** (règlement). So `agemin` is lowered by **at most 1**
+  (15-18 → 14–18, 13-14 → 12–14, 19+ → 18+), and "10-" gets `agemax` + 1 (→ 0–11) for the
+  season-start case. Only the groups that actually hold such an athlete are changed: a meet
+  without up-categorized athletes reaches Splash unchanged. An athlete two or more years younger
+  than the group is an entry error and is not widened for.
+- **The meet always goes through meet-app** (swimstyle checks, combined points, club points), so
+  the Splash hand-off is always meet-app's `.smb` export. A meet created in Splash that imports its
+  entries straight from team-app is a side case and keeps today's behaviour (team-app's "Splash
+  rejects the entry" warning).
+- A static −1 on every age group everywhere (team-app, LXF, meet-app) was considered and
+  rejected: it changes what an age group means in both apps (entry placement, up-categorized
+  marker, category codes, report titles, combined events, templates, past meets) and puts
+  overlapping ranges in every meet.
+
 1. **Export (`saveSMB`).** The meet-app database keeps the real ranges, always. At export, compute
    the widening from the current entries (rule in `src/main/splashAgeWidening.ts`, the same one the
    test tool uses) and write the widened `agemin`/`agemax` (plus the natural name) only in the
