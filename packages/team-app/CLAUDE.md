@@ -100,7 +100,7 @@ One resolver (`best_times.py`) feeds registration, the public Best Times page an
 | `GET /api/print/entries?lang=fr&section=all\|individual\|relays` | Printable HTML of individual and/or relay entries, grouped by club (one page per club) — "Print Entries" button on the Invitation page (all) and the Individual / Relay entries pages (own section). Admin/organizer: every club; coach: own club only | Authenticated |
 | `PUT /api/sessions/{id}` | Update session fields (name, date, times, lanes) | Organizer/Admin |
 | `PUT /api/closure-date` | Set registration deadline (syncs to MEETVALUES DEADLINE) | Organizer/Admin |
-| `GET /api/off-category-entries` | Individual registrations outside the athlete's own category — the shared meet editor lists them before "Permettre le surclassement" (MEETVALUES `ALLOWUPCATEGORY`) is turned off. `POST /api/registrations` refuses a new registration outside own + one category up (none when the toggle is off): rulebook §1.4, `allowed_age_codes` in `age_group_rules.py`, #152 — and (409 `relay_category_conflict`) one up while the athlete is on a lower-category relay team (`relay-entry` skill) | Organizer/Admin |
+| `GET /api/off-category-entries` | Individual registrations outside the athlete's own category, listed before "Permettre le surclassement" (`ALLOWUPCATEGORY`) is turned off — rules → `age-groups` skill | Organizer/Admin |
 | `POST /api/admin/restore-db` | Restore database from .db backup | Admin |
 | `GET /api/admin/backup-config` | Get auto-backup config (interval + retention) | Admin |
 | `PUT /api/admin/backup-config` | Update auto-backup config | Admin |

@@ -115,7 +115,7 @@ src/renderer/src/
 | `db:generate-heats` | Generate heats (seeding) for event/session/all |
 | `db:get-meet-config` | Read MEETVALUES from bsglobal |
 | `db:set-meet-config` | Write MEETVALUES to bsglobal |
-| `db:list-off-category-entries` | Individual entries outside the athlete's own category — listed before the organizer turns "Permettre le surclassement" (MEETVALUES `ALLOWUPCATEGORY`) off. Registration and late entries follow the same rule (`pickAgeGroupForAthlete`, db.ts; rulebook §1.4, #152) |
+| `db:list-off-category-entries` | Individual entries outside the athlete's own category, listed before "Permettre le surclassement" (`ALLOWUPCATEGORY`) is turned off — rules → `age-groups` skill |
 | `db:get-swim-styles` | List all swimstyles |
 | `file:save-smb` | Save meet as .smb |
 | `file:restore-smb` | Restore meet from .smb |
@@ -143,7 +143,7 @@ src/renderer/src/
 | `db:set-relay-team-hc` | Set/clear HC — `relay.resultstatus=4` |
 | `db:set-relay-team-entry-time` | Set/clear pool relay entry time (ms) — `relay.entrytime`, used for relay heat seeding |
 | `db:get-meet-type` | Get meet type (POOL/BEACH) from BSGLOBAL |
-| `db:get-matching-age` | Age to use for age-group matching (season-reference-date rules, see `config/CLAUDE.md`) |
+| `db:get-matching-age` | Age to use for age-group matching (age on Dec 31 of the season year — `age-groups` skill) |
 | `menu:open-guide` | Open in-app workflow guide (pool/beach) |
 | `db:register` | Register athlete for event (create swimresult) |
 | `db:unregister` | Unregister athlete from event (delete unseeded swimresult) |
@@ -153,6 +153,7 @@ src/renderer/src/
 
 | Working on… | Skill |
 |---|---|
+| Age categories, AGEDATE, up-categorization | `age-groups` |
 | Heat generation, seeding, Prelim/Final conversion | `heat-generation` |
 | LXF import/export details | `lxf-roundtrip` (`meet-app-details.md`) |
 | Relay entry (meet-app side) | `relay-entry` (`meet-app-details.md`) |

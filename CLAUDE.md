@@ -54,7 +54,7 @@ python3 -m pytest tests/ -v
 ## Project structure
 ```
 config/
-  age-group-rules.json         — Shared age-group reference dates (both apps, see config/CLAUDE.md)
+  age-group-rules.json         — Shared age-group reference date (both apps, see `age-groups` skill)
   combined-events-config.json  — Shared category/points config (both apps)
   template_pool.lxf            — Pool meet template (swimstyleids 500-531)
   template_beach.lxf           — Beach meet template (swimstyleids 601-624)
@@ -133,6 +133,7 @@ Full table, round codes, MEETVALUES format (`KEY=TYPE;VALUE\r\n`) → **`splash-
 Detailed implementation knowledge lives in `.claude/skills/`:
 | Working on… | Skill |
 |---|---|
+| Age categories, AGEDATE, up-categorization (surclassement), allowed categories | `age-groups` |
 | Relay teams, composition rules, entry time/HC, SERC, relay IPC/API | `relay-entry` |
 | Beach meets: bibs (`nameprefix`), ranked results, pool-vs-beach behavior, ID ranges (pool 500-531 / beach 601-624) | `beach-meet` |
 | LXF import/export, meet-level fields, templates, meet reset | `lxf-roundtrip` |

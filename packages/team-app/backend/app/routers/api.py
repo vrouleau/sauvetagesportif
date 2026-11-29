@@ -1050,7 +1050,7 @@ def set_meet_config(entries: dict, request: Request, db: Session = Depends(get_d
         # actual age-group suggestion logic (resolve_matching_age, reads age_base_date)
         # completely unaffected by an organizer's edit. Confirmed live at a real meet: this
         # same disconnect also left Splash's own AGEDATE unset, which broke its Results tab
-        # age-group labels (see config/CLAUDE.md "Age Group Rules").
+        # age-group labels (see the `age-groups` skill).
         elif key == "AGEDATE" and value:
             raw = value
             if len(raw) >= 8:
