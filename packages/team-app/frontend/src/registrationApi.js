@@ -131,7 +131,13 @@ export const registrationApiHttp = {
   },
 
   async register(data) {
-    await api.post('/registrations', data)
+    try {
+      await api.post('/registrations', data)
+    } catch (err) {
+      // Show the backend's reason (category rule, relay team conflict), not just "422"/"409"
+      if (err.detail) err.message = err.detail.message || (typeof err.detail === 'string' ? err.detail : err.message)
+      throw err
+    }
     invalidateCache() // athlete entry_count / club registered counts changed
   },
 

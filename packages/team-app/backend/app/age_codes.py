@@ -85,3 +85,25 @@ def age_code_to_range(age_code: str) -> tuple[int, int | None]:
         maxage = int(parts[1]) if parts[1] else None
         return (minage, maxage)
     return (0, None)
+
+
+def age_range_key(age_min: int | None, age_max: int | None) -> tuple[int, int]:
+    """An agegroup's bounds as a comparable key: Open (-1, 99+ or NULL max) is one range."""
+    lo = age_min if age_min is not None else -1
+    hi = -1 if age_max is None or age_max < 0 or age_max >= 99 else age_max
+    return lo, hi
+
+
+def distinct_agegroups(agegroups) -> list:
+    """An event's age groups in (sortcode, id) order, without a later one repeating an
+    earlier one's range. Two identical brackets on one event make Splash list every
+    athlete in both (it places swims by age, not by agegroup id); the entries export
+    keeps the first, and points every entry at it."""
+    seen: set[tuple[int, int]] = set()
+    out = []
+    for ag in sorted(agegroups, key=lambda a: (a.sortcode or 0, a.agegroupid or 0)):
+        key = age_range_key(ag.agemin, ag.agemax)
+        if key not in seen:
+            seen.add(key)
+            out.append(ag)
+    return out

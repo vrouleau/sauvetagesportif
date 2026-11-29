@@ -22,7 +22,7 @@ import type { RegistrationData, RegistrationStyle } from '../data/api'
 import { formatEntryTime as msToTime, parseEntryTime as parseTime } from '../logic/timeFormat'
 import { addMonthsIso } from '../logic/dateFormat'
 import { eventDisplayName } from '../logic/eventName'
-import { filterCategoriesAroundSuggestion, computeAvailableCategories, AGE_CODE_ORDER } from '../logic/ageGroupCode'
+import { registrationCategories, computeAvailableCategories, AGE_CODE_ORDER } from '../logic/ageGroupCode'
 import TimeInput from './TimeInput'
 import HelpTip from './HelpTip'
 
@@ -134,10 +134,16 @@ export default function RegistrationPanel({
   // Compute available and dropdown categories
   const availableCategories = computeAvailableCategories(individual_events)
 
-  const dropdownCategories = filterCategoriesAroundSuggestion(
+  // Own category + one category up when the meet allows it (rulebook §1.4),
+  // plus the category the athlete is already registered in.
+  const registeredCategory = individual_events
+    .map(s => s.categories.find(c => c.registered)?.age_code)
+    .find(Boolean) ?? null
+  const dropdownCategories = registrationCategories(
     availableCategories,
-    suggested_age_code,
-    category || suggested_age_code
+    data.athlete_age,
+    data.allow_up_category !== false,
+    registeredCategory,
   )
 
   // If preferred category isn't available in the dropdown, fall back to the closest one
@@ -212,6 +218,9 @@ export default function RegistrationPanel({
             <option key={c} value={c}>{c}</option>
           ))}
         </select>
+        {dropdownCategories.length === 0 && (
+          <span className="text-xs text-amber-700">{tr.noAllowedCategory}</span>
+        )}
         {isUpCategorized && (
           <span
             className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-300 rounded px-1.5 py-0.5"

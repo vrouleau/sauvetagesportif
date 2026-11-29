@@ -167,6 +167,14 @@ class TestRelayArchive:
         members = sorted(p.membersid for p in db.query(RelayPos).filter(RelayPos.relaysid == relay.relaysid))
         assert members == [1, 2, 3, 4]  # matched by license to the existing members
 
+    def test_results_import_keeps_the_relay_entry_time(self, db):
+        """meet-app and Splash write RESULT@entrytime on relay results too."""
+        _seed_open_meet(db)
+        relay_xml = _relay(1, [1, 2, 3, 4], "00:02:01.50").replace(
+            'swimtime="00:02:01.50"', 'swimtime="00:02:01.50" entrytime="00:02:04.00" entrycourse="LCM"')
+        out = import_lxf_as_meet(db, _results_lxf("Fall Meet", relay_xml), force=True)
+        assert db.query(Relay).filter(Relay.meetsid == out["meet_id"]).one().entrytime == 124000
+
     def test_reimport_replaces_archived_relays(self, db):
         _seed_open_meet(db)
         import_lxf_as_meet(db, _results_lxf("Fall Meet", _relay(1, [1, 2, 3, 4], "00:02:01.50")), force=True)

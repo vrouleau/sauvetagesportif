@@ -11,7 +11,9 @@
     "  date = D type stored as YYYYMMDD000000000 <-> LENEX YYYY-MM-DD, cents = F (dollars) <-> LENEX integer cents.",
     "dotfileKeys: Meet Manager settings LENEX has no place for (Splash never transfers them). They travel in the",
     "  hidden .meetvalues zip entry ({KEY: 'TYPE;value'}) so a meet set up in either app keeps them. Splash ignores it.",
-    "AGEDATE is not listed: both apps read and write it as the LENEX <AGEDATE> element with their own logic."
+    "AGEDATE is not listed: both apps read and write it as the LENEX <AGEDATE> element with their own logic.",
+    "ALLOWUPCATEGORY is our own key, not Splash's: the per-meet 'allow up-categorization' toggle (rulebook §1.4,",
+    "  issue #152), 'B;T'/'B;F', absent = allowed. It rides along in MEETVALUES and the .meetvalues entry like the others."
   ],
   "fields": [
     { "key": "NAME", "type": "S", "el": "", "attr": "name" },
@@ -53,6 +55,7 @@
   ],
   "dotfileKeys": [
     "SEEDMETHOD", "FASTHEATCOUNT", "SEEDBONUSLAST", "SEEDEXHLAST", "SEEDLATELAST", "COMBINEAGEGROUPS",
-    "MINPERHEAT", "LANESORDER", "QUALICOURSE", "ROUNDTOTENTHS", "AGECALCTYPE", "AGEDISPLAY", "NAMEOPTIONS"
+    "MINPERHEAT", "LANESORDER", "QUALICOURSE", "ROUNDTOTENTHS", "AGECALCTYPE", "AGEDISPLAY", "NAMEOPTIONS",
+    "ALLOWUPCATEGORY"
   ]
 }

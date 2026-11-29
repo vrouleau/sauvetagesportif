@@ -249,8 +249,9 @@ class TestRegistrationWrite:
                              if s["style_uid"] == style["style_uid"])
         assert not any(c["registered"] for c in cleaned_style["categories"])
 
-    def test_change_category_via_re_register(self, adult, admin_headers):
-        """Simulates the frontend's category-switch flow: delete old, post new."""
+    def test_category_cannot_go_down(self, adult, admin_headers):
+        """Rulebook §1.4 (#152): up-categorization is one category up, never down.
+        An adult (Open) can't be re-registered in 15-18 on the same event."""
         reg = get_registration(adult["id"], admin_headers)
         style = next(s for s in reg["individual_events"]
                      if {"15-18", "Open"} <= {c["age_code"] for c in s["categories"]})
@@ -263,15 +264,13 @@ class TestRegistrationWrite:
 
         r1 = post_registration(adult["id"], c_open["event_id"], "Open", 70000, admin_headers)
         delete_registration(r1["id"], admin_headers)
-        r2 = post_registration(adult["id"], c_1518["event_id"], "15-18", 70000, admin_headers)
-
-        after = get_registration(adult["id"], admin_headers)
-        after_style = next(s for s in after["individual_events"]
-                           if s["style_uid"] == style["style_uid"])
-        regd = next(c for c in after_style["categories"] if c["registered"])
-        assert regd["age_code"] == "15-18"
-
-        delete_registration(r2["id"], admin_headers)
+        r2 = requests.post(
+            f"{BASE_URL}/api/registrations",
+            json={"athlete_id": adult["id"], "event_id": c_1518["event_id"],
+                  "age_code": "15-18", "entry_time_ms": 70000},
+            headers=admin_headers, timeout=10,
+        )
+        assert r2.status_code == 422
 
     def test_nt_registration_persists(self, adult, admin_headers):
         """A registration with entry_time_ms=None (NT) must show as registered on reload."""
@@ -2438,11 +2437,11 @@ class TestRelayTeamComposition:
             ind_events = reg.get("individual_events", [])
             if not ind_events:
                 continue
-            style = ind_events[0]
-            cats = style.get("categories", [])
-            if not cats:
+            # The athlete's own category (#152: registration refuses a category the rule forbids)
+            own = reg.get("suggested_age_code")
+            cat = next((c for st in ind_events for c in st.get("categories", []) if c["age_code"] == own), None)
+            if not cat:
                 continue
-            cat = cats[0]
             r = post_registration(ath["id"], cat["event_id"], cat["age_code"], 60000, admin_headers)
             reg_ids.append(r["id"])
             registered.append({"id": ath["id"], "age_code": cat["age_code"]})
@@ -2457,9 +2456,10 @@ class TestRelayTeamComposition:
             ind_events = reg.get("individual_events", [])
             if not ind_events:
                 continue
-            style = ind_events[0]
-            cats = style.get("categories", [])
-            cat = next((c for c in cats if c["age_code"] == target_code), None)
+            # Their own category must be target_code (#152: no registration in a forbidden category)
+            if reg.get("suggested_age_code") != target_code:
+                continue
+            cat = next((c for st in ind_events for c in st.get("categories", []) if c["age_code"] == target_code), None)
             if not cat:
                 continue
             r = post_registration(ath["id"], cat["event_id"], target_code, 60000, admin_headers)
@@ -2489,12 +2489,11 @@ class TestRelayTeamComposition:
         if not ind_events:
             pytest.skip("No individual events for athlete")
 
-        # Find a valid category and register
-        style = ind_events[0]
-        cats = style.get("categories", [])
-        if not cats:
-            pytest.skip("No categories available")
-        cat = cats[0]
+        # Register in the athlete's own category (#152)
+        own = reg.get("suggested_age_code")
+        cat = next((c for st in ind_events for c in st.get("categories", []) if c["age_code"] == own), None)
+        if not cat:
+            pytest.skip("No event in the athlete's own category")
 
         r = post_registration(ath["id"], cat["event_id"], cat["age_code"], 60000, admin_headers)
         reg_id = r["id"]

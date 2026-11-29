@@ -34,6 +34,8 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import type { Session, CompetitionEvent, AgeGroup, SwimStyle } from '../data/api'
+import { ALLOW_UP_CATEGORY_KEY, isUpCategoryAllowed } from '../logic/ageGroupCode'
+import HelpTip from '../components/HelpTip'
 import { useApi } from '../context/ApiContext'
 import { useLang } from '../context/LangContext'
 import { eventDisplayName } from '../logic/eventName'
@@ -2217,6 +2219,47 @@ function CheckFieldRow({ label, fieldKey }: { label: string; fieldKey: string })
   )
 }
 
+/**
+ * "Allow up-categorization" (rulebook §1.4), on unless the key says 'F'. Turning it
+ * off first lists the registrations already outside the athlete's own category:
+ * nothing changes them automatically, the organizer fixes them by hand.
+ */
+function UpCategoryFieldRow() {
+  const { meetValues, saveField } = useContext(MeetConfigContext)
+  const { t } = useLang()
+  const api = useApi()
+  const p = t.events.meetPanel
+  const checked = isUpCategoryAllowed(meetValues)
+
+  async function onChange(next: boolean) {
+    if (!next && api.listOffCategoryEntries) {
+      let entries: Awaited<ReturnType<NonNullable<typeof api.listOffCategoryEntries>>> = []
+      try { entries = await api.listOffCategoryEntries() } catch { entries = [] }
+      if (entries.length > 0) {
+        const shown = entries.slice(0, 15).map(e => `• ${e.athlete} (${e.club}) — ${e.event}: ${e.category} (${p.ownCategory} ${e.own})`)
+        if (entries.length > shown.length) shown.push(p.andMore.replace('{n}', String(entries.length - shown.length)))
+        const msg = `${p.upCategoryOffWarning.replace('{n}', String(entries.length))}\n\n${shown.join('\n')}`
+        if (!window.confirm(msg)) return
+      }
+    }
+    saveField(ALLOW_UP_CATEGORY_KEY, next ? 'T' : 'F', 'B')
+  }
+
+  return (
+    <tr className="border-b border-gray-100 hover:bg-gray-50">
+      <td className="px-4 py-0.5 text-gray-600 w-64">
+        <span className="inline-flex items-center gap-1">
+          {p.allowUpCategory}
+          <HelpTip ariaLabel={p.allowUpCategory}>{p.allowUpCategoryHelp}</HelpTip>
+        </span>
+      </td>
+      <td className="px-2 py-0.5">
+        <input type="checkbox" className="w-4 h-4" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      </td>
+    </tr>
+  )
+}
+
 function SelectFieldRow({ label, fieldKey, options, type }: { label: string; fieldKey: string; options: { value: string; label: string }[]; type?: string }) {
   const { meetValues, saveField } = useContext(MeetConfigContext)
   return (
@@ -2358,6 +2401,7 @@ function CompetitionPropertiesPanel({ onMeetNameChange }: { onMeetNameChange: (n
               <SelectFieldRow label={t.events.meetPanel.ageCalcType} fieldKey="AGECALCTYPE" options={ageCalcOptions} />
               <DateFieldRow label={t.events.meetPanel.ageDate} fieldKey="AGEDATE" />
               <TextFieldRow label={t.events.meetPanel.ageDisplay} fieldKey="AGEDISPLAY" />
+              <UpCategoryFieldRow />
             </>
           )}
 

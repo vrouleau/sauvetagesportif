@@ -19,6 +19,7 @@
 """Generate Lenex .lxf from registrations (swimresult rows with entrytime)."""
 from __future__ import annotations
 
+import json
 import os
 import zipfile
 from datetime import date
@@ -35,8 +36,10 @@ from .models_team import gender_to_str as relay_gender_to_str
 from .best_times import get_best_time_date
 from .meet_config import (
     get_active_meetsid, _get_meet_config, _get_meet_course, _get_meet_type, _get_closure_date,
-    COURSE_TO_INT,
+    COURSE_TO_INT, up_category_allowed,
 )
+from .age_group_rules import resolve_matching_age, up_category_year_shift, shift_birth_year
+from .age_codes import distinct_agegroups
 from .lenex_meet_fields import write_meet_header, parse_typed_meetvalues, dotfile_payload
 
 
@@ -230,7 +233,7 @@ def _meet_struct_from_db(db: Session, meetsid: int | None = None):
                 continue
             ag_list = [
                 MeetAgeGroup(ag.agegroupid, ag.agemin or -1, ag.agemax or -1)
-                for ag in ev.agegroups
+                for ag in distinct_agegroups(ev.agegroups)
             ]
             events.append(MeetEvent(
                 eventid=ev.swimeventid,
@@ -337,6 +340,30 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
 
     cfg = db.get(BsGlobal, "age_base_date")
     age_base_date = cfg.data if cfg and cfg.data else date(date.today().year, 12, 31).isoformat()
+
+    # Up-categorized athletes (#150): the birth year meet-app and Splash will see
+    # makes them the minimum age of the category the coach chose. The member's
+    # real birthdate is never changed; the results import recognises this one.
+    allow_up = up_category_allowed(db, meetsid)
+    season_year = int(age_base_date[:4])
+    meet_type = _get_meet_type(db)
+
+    # athleteid -> {"birthdate": real, "shifted": written}: the hidden `.upcategory`
+    # entry, so meet-app can flag the shifted date (and keep it read-only).
+    shifted_birthdates: dict[str, dict[str, str]] = {}
+
+    def _entry_birthdate(member, entries) -> str:
+        if not member.birthdate:
+            return ""
+        bd = member.birthdate.date() if hasattr(member.birthdate, "date") else member.birthdate
+        if allow_up:
+            age = resolve_matching_age(bd, meet_type, season_year)
+            years = up_category_year_shift(age, {e.age_code for e in entries})
+            if years:
+                shifted = shift_birth_year(bd, -years)
+                shifted_birthdates[str(member.membersid)] = {"birthdate": str(bd), "shifted": str(shifted)}
+                return str(shifted)
+        return str(bd)
 
     # Get all registrations
     regs = db.query(SwimResult).options(
@@ -451,7 +478,7 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
                 "firstname": ath.firstname,
                 "lastname": ath.lastname,
                 "gender": gender_to_str(ath.gender),
-                "birthdate": str(ath.birthdate.date()) if ath.birthdate else "",
+                "birthdate": _entry_birthdate(ath, ath_data["entries"]),
                 "license": ath.license or "",
             })
             if ath.handicapex:
@@ -465,7 +492,7 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
                     "eventid": str(ev.swimeventid),
                     "entrycourse": meet_struct.course or "LCM",
                 }
-                ag = _agegroup_for_code(ev.agegroups, reg.age_code, ev.masters == "T")
+                ag = _agegroup_for_code(distinct_agegroups(ev.agegroups), reg.age_code, ev.masters == "T")
                 if ag:
                     entry_attrs["agegroupid"] = str(ag.agegroupid)
                 if reg.entrytime:
@@ -639,6 +666,10 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
         z.writestr(".keys", _json.dumps(keys))
         _write_swimstyles_entry(z, db)
         _write_meetvalues_entry(z, db, meetsid)
+        # Hidden `.upcategory` entry (#150): up-categorized athletes whose birth year
+        # was shifted, by athleteid. Always written (empty = none), so a re-import
+        # into meet-app clears an earlier list. Splash ignores dotfiles.
+        z.writestr(".upcategory", json.dumps(shifted_birthdates, sort_keys=True))
     return buf.getvalue()
 
 
@@ -738,7 +769,7 @@ def generate_meet_lxf_from_db(db: Session, meetsid: int | None = None) -> bytes:
             ET.SubElement(ev_xml, "SWIMSTYLE", style_attrs)
             if ev.agegroups:
                 ags_xml = ET.SubElement(ev_xml, "AGEGROUPS")
-                for ag in ev.agegroups:
+                for ag in distinct_agegroups(ev.agegroups):
                     ET.SubElement(ags_xml, "AGEGROUP", {
                         "agegroupid": str(ag.agegroupid),
                         "agemin": str(ag.agemin if ag.agemin is not None else -1),

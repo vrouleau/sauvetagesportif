@@ -20,6 +20,7 @@ import { useState, useEffect } from 'react'
 import type { RegistrationData, Club } from '../data/api'
 import { useLang } from '../context/LangContext'
 import { toDateInput } from '../logic/dateFormat'
+import HelpTip from './HelpTip'
 
 export interface AthleteDetailPanelProps {
   athlete: RegistrationData['athlete'] | null
@@ -74,7 +75,18 @@ export default function AthleteDetailPanel({ athlete, athleteId, onSave, clubs, 
           label={tr.dob}
           defaultValue={toDateInput(athlete.birthdate)}
           onSave={(value) => onSave('birthdate', value)}
+          readOnly={!!athlete.real_birthdate}
         />
+        {athlete.real_birthdate && (
+          // Up-categorized athlete (#150): SauvetageTeam wrote a birth year that makes them the
+          // minimum age of the chosen category, so Splash keeps them there. Read-only here.
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-300 rounded px-1.5 py-0.5">
+            ↑ {tr.shiftedBirthdate}
+            <HelpTip ariaLabel={tr.shiftedBirthdate}>
+              {tr.shiftedBirthdateHelp.replace('{real}', athlete.real_birthdate)}
+            </HelpTip>
+          </span>
+        )}
         <EditableField
           key={`${athleteId}-license`}
           label={tr.nran}
@@ -229,10 +241,12 @@ function DateField({
   label,
   defaultValue,
   onSave,
+  readOnly = false,
 }: {
   label: string
   defaultValue: string
   onSave: (value: string) => void
+  readOnly?: boolean
 }) {
   const [value, setValue] = useState(defaultValue)
 
@@ -241,7 +255,7 @@ function DateField({
   }, [defaultValue])
 
   function handleBlur() {
-    if (value !== defaultValue) {
+    if (!readOnly && value !== defaultValue) {
       onSave(value)
     }
   }
@@ -251,7 +265,8 @@ function DateField({
       <label className="text-xs text-gray-500">{label}:</label>
       <input
         type="date"
-        className="border border-gray-300 px-1.5 py-0.5 rounded text-xs"
+        className={`border border-gray-300 px-1.5 py-0.5 rounded text-xs${readOnly ? ' bg-gray-100 text-gray-600' : ''}`}
+        readOnly={readOnly}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {

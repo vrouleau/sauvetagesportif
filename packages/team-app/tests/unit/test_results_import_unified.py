@@ -108,6 +108,7 @@ def test_same_response_shape_from_both_entry_points(db, do_import):
         "sessions_created": 1, "events_created": 1,
         "clubs_matched": 1, "clubs_created": 1,
         "athletes_matched": 1, "athletes_created": 1,
+        "athletes_matched_shifted_birthdate": 0,
         "results_imported": 1, "relays_imported": 0,
     }
 

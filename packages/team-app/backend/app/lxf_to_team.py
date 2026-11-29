@@ -49,6 +49,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session as DbSession
 
 from .lxf_io import read_lef_xml
+from .age_group_rules import is_shifted_birthdate
 from .models import SwimStyle, LENEX_GENDER, GENDER_ALL
 from .models_team import (
     Meet, Session as MeetSession, Event, TeamClub, Member,
@@ -315,6 +316,17 @@ def _find_or_create_member(db: DbSession, ath_el: Element, club_el: Element,
 
         if birthdate:
             member = next((m for m in same_name if _bd(m) == birthdate), None)
+        if not member and birthdate:
+            # Up-categorized athlete (#150): the entries LXF gave them a birth year
+            # 1+ years earlier (same month and day) so meet-app and Splash keep them
+            # in the category they swam. Same name, same club. The member's real
+            # birthdate is kept (a matched member's birthdate is never overwritten).
+            member = next((
+                m for m in same_name
+                if m.clubsid == club_id and m.birthdate and is_shifted_birthdate(birthdate, _bd(m))
+            ), None)
+            if member:
+                counts["athletes_matched_shifted_birthdate"] = counts.get("athletes_matched_shifted_birthdate", 0) + 1
         if not member:
             member = next((
                 m for m in same_name
@@ -480,6 +492,7 @@ def archive_results_lxf(db: DbSession, content: bytes, *, force: bool = False,
         "sessions_created": 0, "events_created": 0,
         "clubs_matched": 0, "clubs_created": 0,
         "athletes_matched": 0, "athletes_created": 0,
+        "athletes_matched_shifted_birthdate": 0,
         "results_imported": 0, "relays_imported": 0,
     }
     # Running ids (one MAX query per table, not per row: big meets have

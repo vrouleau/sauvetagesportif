@@ -24,7 +24,7 @@ import { inflateRawSync, deflateRawSync } from 'node:zlib'
 import Database from 'better-sqlite3'
 import { saveGeminiKeys } from './ocrGemini'
 import { generateBeachNumbers } from './beachNumber'
-import { parseOleDate, nextId, formatDaytime, parseMeetValues, readMeetValuesRaw, serializeMeetValues, fillHeatAgeGroups, setBeachCourse } from './db'
+import { parseOleDate, nextId, formatDaytime, parseMeetValues, readMeetValuesRaw, serializeMeetValues, fillHeatAgeGroups, setBeachCourse, UPCATEGORY_BIRTHDATES_KEY } from './db'
 import { getSeasonYear, loadAgeGroupRules } from './ageGroupRules'
 import { findSwimstyleIssues, type SwimstyleIssues } from './swimstyleRanges'
 import { readMeetHeader, readMeetValuesDotfile, meetHeaderXml, meetValuesDotfile } from './lenexMeetFields'
@@ -263,6 +263,8 @@ export interface ImportSummary {
   results: number
   errors: string[]
   geminiKeysImported?: boolean
+  /** AGEGROUPs dropped because their event already had one with the same ages */
+  ageGroupsMerged?: number
 }
 
 // ── Swimstyle id pre-check ──────────────────────────────────────────────────────
@@ -315,6 +317,12 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
     if (localNextId === null) localNextId = nextId('swimevent', 'swimeventid', db)
     return localNextId++
   }
+
+  // An AGEGROUP repeating an earlier one's ages on the same event is not created:
+  // Splash places swims by age, so twin brackets list every athlete in both and its
+  // reports print them twice. Its id maps to the kept one for ENTRY/RESULT/RELAY.
+  const agTwinOf = new Map<number, number>()
+  const agRef = (id: number | null): number | null => (id ? agTwinOf.get(id) ?? id : null)
 
   const entries = readZipEntries(filePath)
 
@@ -376,6 +384,21 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
     dotfileMeetValues = {}
   }
   applyMeetLevelFields(db, meet, skipEventStructure, dotfileMeetValues)
+
+  // `.upcategory` dotfile (team-app entries export, #150): up-categorized athletes whose
+  // birth year was shifted so Splash keeps them in the chosen category, keyed by the LXF
+  // athleteid (= our athlete.externalid). Kept as-is in bsglobal so the athlete panel can
+  // flag the shifted date; travels in the .smb with the rest of bsglobal. Absent entry
+  // (not a team-app entries export): leave any earlier list alone.
+  const upCategoryRaw = entries.get('.upcategory')?.toString('utf8')
+  if (upCategoryRaw != null) {
+    try {
+      const parsed = JSON.parse(upCategoryRaw)
+      if (parsed && typeof parsed === 'object') bsglobalStmt.run(UPCATEGORY_BIRTHDATES_KEY, JSON.stringify(parsed))
+    } catch {
+      summary.errors.push('Warning: .upcategory entry present but could not be parsed')
+    }
+  }
 
   // AGEDATE — synced regardless of skipEventStructure: it's a meet-level
   // date, not part of the event/session structure that flag protects, and
@@ -642,11 +665,20 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
       // Age groups
       const agElem = child(event, 'AGEGROUPS')
       let agIdx = 0
+      const agByRange = new Map<string, number>()
       for (const ag of children(agElem ?? event, 'AGEGROUP')) {
         const aa = ag.attrs
         const agId = parseInt(aa.agegroupid ?? '0', 10)
         if (!agId) continue
         const agemax = parseInt(aa.agemax ?? '-1', 10)
+        const range = `${parseInt(aa.agemin ?? '0', 10)}:${agemax < 0 || agemax >= 99 ? -1 : agemax}`
+        const kept = agByRange.get(range)
+        if (kept !== undefined) {
+          agTwinOf.set(agId, kept)
+          summary.ageGroupsMerged = (summary.ageGroupsMerged ?? 0) + 1
+          continue
+        }
+        agByRange.set(range, agId)
         const finalSeedType = aa.finalseedtype ? parseInt(aa.finalseedtype, 10) : null
         try {
           stmts.upsertAgeGroup.run(
@@ -799,7 +831,7 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
         const eventId = parseInt(ea2.eventid ?? '0', 10)
         if (!eventId) continue
         const entrytime = lenexTimeToMs(ea2.entrytime)
-        const agegroupid = parseInt(ea2.agegroupid ?? '0', 10) || null
+        const agegroupid = agRef(parseInt(ea2.agegroupid ?? '0', 10) || null)
         const entrycourse = ea2.entrycourse ? encodeCourse(ea2.entrycourse) : null
         // ENTRY status="EXH" = hors concours (team-app HC checkbox) → resultstatus=4, the
         // same Splash encoding HC already uses everywhere else. Other ENTRY statuses
@@ -826,7 +858,7 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
         const resId = parseInt(ra.resultid ?? '0', 10)
         if (!resId) continue
         const entrytime = lenexTimeToMs(ra.entrytime)
-        const agegroupid = parseInt(ra.agegroupid ?? '0', 10) || null
+        const agegroupid = agRef(parseInt(ra.agegroupid ?? '0', 10) || null)
         const entrycourse = ra.entrycourse ? encodeCourse(ra.entrycourse) : null
         const swimtime = lenexTimeToMs(ra.swimtime)
         const reactiontime = lenexTimeToMs(ra.reactiontime)
@@ -868,7 +900,7 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
         const ea3 = entry.attrs
         const eventId = parseInt(ea3.eventid ?? '0', 10)
         if (!eventId) continue
-        let agegroupid = parseInt(ea3.agegroupid ?? '0', 10) || null
+        let agegroupid = agRef(parseInt(ea3.agegroupid ?? '0', 10) || null)
         const entrytime = lenexTimeToMs(ea3.entrytime)
         const entrycourse = ea3.entrycourse ? encodeCourse(ea3.entrycourse) : null
         const relayStatus = (ea3.status ?? '').toUpperCase() === 'EXH' ? 4 : null  // HC team
@@ -997,6 +1029,12 @@ function escXml(s: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;')
+}
+
+/** RESULT entrytime/entrycourse, as Splash writes them; nothing for no entry time (0 or NULL). */
+function entryTimeAttrs(r: { entrytime: number | null; entrycourse: number | null }): string {
+  if (!r.entrytime) return ''
+  return `${attr('entrytime', msToLenexTime(r.entrytime))}${r.entrycourse != null ? attr('entrycourse', courseToName(r.entrycourse)) : ''}`
 }
 
 function attr(name: string, value: string | number | null | undefined): string {
@@ -1235,7 +1273,7 @@ export function exportLenexResults(filePath: string, db: Database.Database): Exp
   const validatedHeatIds = new Set(heats.filter(h => h.racestatus === 5).map(h => h.heatid))
   const results = (db.prepare(
     `SELECT r.swimresultid, r.athleteid, r.swimeventid, r.agegroupid,
-            r.heatid, r.lane, r.swimtime, r.reactiontime, r.resultstatus,
+            r.heatid, r.lane, r.swimtime, r.reactiontime, r.resultstatus, r.entrytime, r.entrycourse,
             a.firstname, a.lastname, a.birthdate, a.gender AS athgender,
             a.nation AS athnation, a.license, a.clubid
      FROM swimresult r
@@ -1246,6 +1284,7 @@ export function exportLenexResults(filePath: string, db: Database.Database): Exp
     swimresultid: number; athleteid: number; swimeventid: number; agegroupid: number | null
     heatid: number | null; lane: number | null; swimtime: number | null
     reactiontime: number | null; resultstatus: number | null
+    entrytime: number | null; entrycourse: number | null
     firstname: string | null; lastname: string | null; birthdate: string | null
     athgender: number | null; athnation: string | null; license: string | null
     clubid: number | null
@@ -1255,12 +1294,13 @@ export function exportLenexResults(filePath: string, db: Database.Database): Exp
   // team-app archives them (team total + members) as relay history: every member is
   // credited with the team's time, which suggests future relay entry times.
   const relayResults = (db.prepare(
-    `SELECT relayid, swimeventid, heatid, lane, swimtime, reactiontime, resultstatus
+    `SELECT relayid, swimeventid, heatid, lane, swimtime, reactiontime, resultstatus, entrytime, entrycourse
      FROM relay
      WHERE swimtime IS NOT NULL OR resultstatus IS NOT NULL`
   ).all() as Array<{
     relayid: number; swimeventid: number | null; heatid: number | null; lane: number | null
     swimtime: number | null; reactiontime: number | null; resultstatus: number | null
+    entrytime: number | null; entrycourse: number | null
   }>).filter(r => r.heatid != null && validatedHeatIds.has(r.heatid))
   const relayResultById = new Map(relayResults.map(r => [r.relayid, r]))
 
@@ -1431,7 +1471,7 @@ export function exportLenexResults(filePath: string, db: Database.Database): Exp
         const timeStr = msToLenexTime(r.swimtime)
         const status = decodeResultStatus(r.resultstatus)
         const rtStr = r.reactiontime != null ? msToLenexTime(r.reactiontime) : null
-        lines.push(`                <RESULT${attr('resultid', r.swimresultid)}${attr('eventid', r.swimeventid)}${attr('heatid', r.heatid)}${attr('lane', r.lane)}${attr('swimtime', timeStr)}${attr('reactiontime', rtStr)}${attr('status', status)}>`)
+        lines.push(`                <RESULT${attr('resultid', r.swimresultid)}${attr('eventid', r.swimeventid)}${attr('heatid', r.heatid)}${attr('lane', r.lane)}${attr('swimtime', timeStr)}${attr('reactiontime', rtStr)}${attr('status', status)}${entryTimeAttrs(r)}>`)
 
         // Splits
         const resSplits = splitsByResult.get(r.swimresultid)
@@ -1513,7 +1553,7 @@ export function exportLenexResults(filePath: string, db: Database.Database): Exp
           const status = decodeResultStatus(rr.resultstatus)
           const rtStr = rr.reactiontime != null ? msToLenexTime(rr.reactiontime) : null
           lines.push('              <RESULTS>')
-          lines.push(`                <RESULT${attr('resultid', rr.relayid)}${attr('eventid', rr.swimeventid)}${attr('heatid', rr.heatid)}${attr('lane', rr.lane)}${attr('swimtime', timeStr)}${attr('reactiontime', rtStr)}${attr('status', status)}>`)
+          lines.push(`                <RESULT${attr('resultid', rr.relayid)}${attr('eventid', rr.swimeventid)}${attr('heatid', rr.heatid)}${attr('lane', rr.lane)}${attr('swimtime', timeStr)}${attr('reactiontime', rtStr)}${attr('status', status)}${entryTimeAttrs(rr)}>`)
           if (positions.length > 0) {
             lines.push('                  <RELAYPOSITIONS>')
             for (const pos of positions) {

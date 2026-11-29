@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models_team import Meet, Result, Member, TeamClub
-from ..best_times import get_public_best_times
+from ..best_times import get_public_best_times, get_new_best_times_last_meet
 
 router = APIRouter(prefix="/api/results")
 
@@ -47,6 +47,12 @@ def list_meets(db: Session = Depends(get_db)):
         }
         for m in meets
     ]
+
+
+@router.get("/new-best-times")
+def new_best_times_last_meet(db: Session = Depends(get_db)):
+    """Best times beaten at the most recent archived meet (null when none)."""
+    return get_new_best_times_last_meet(db, _BEST_TIME_MAX_AGE_MONTHS)
 
 
 @router.get("/meets/{meet_id}")

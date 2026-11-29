@@ -100,6 +100,7 @@ One resolver (`best_times.py`) feeds registration, the public Best Times page an
 | `GET /api/print/entries?lang=fr&section=all\|individual\|relays` | Printable HTML of individual and/or relay entries, grouped by club (one page per club) — "Print Entries" button on the Invitation page (all) and the Individual / Relay entries pages (own section). Admin/organizer: every club; coach: own club only | Authenticated |
 | `PUT /api/sessions/{id}` | Update session fields (name, date, times, lanes) | Organizer/Admin |
 | `PUT /api/closure-date` | Set registration deadline (syncs to MEETVALUES DEADLINE) | Organizer/Admin |
+| `GET /api/off-category-entries` | Individual registrations outside the athlete's own category — the shared meet editor lists them before "Permettre le surclassement" (MEETVALUES `ALLOWUPCATEGORY`) is turned off. `POST /api/registrations` refuses a new registration outside own + one category up (none when the toggle is off): rulebook §1.4, `allowed_age_codes` in `age_group_rules.py`, #152 — and (409 `relay_category_conflict`) one up while the athlete is on a lower-category relay team (`relay-entry` skill) | Organizer/Admin |
 | `POST /api/admin/restore-db` | Restore database from .db backup | Admin |
 | `GET /api/admin/backup-config` | Get auto-backup config (interval + retention) | Admin |
 | `PUT /api/admin/backup-config` | Update auto-backup config | Admin |
@@ -110,6 +111,7 @@ One resolver (`best_times.py`) feeds registration, the public Best Times page an
 | `GET /api/admin/historical-meets` | List historical meets (Team Manager schema) | Admin |
 | `DELETE /api/admin/historical-meets/{id}` | Delete a historical meet | Admin |
 | `POST /api/import-results-lxf` | Import results .lxf as historical meet; organizer path also resets current meet + PINs + clears organizer. Guards (before any write): 400 `not_results_file` if no RESULT has a time/status; 400 `beach_results_not_archived` if the file uses any beach style (also on `admin/import-historical`; close a beach meet with `admin/close-meet-without-results`); 409 `meet_mismatch` (override `?force_meet=true`, separate from `?force`) if the file's meet name or event ids don't match the open meet being closed — see `lxf_to_team.py` | Organizer/Admin |
+| `GET /api/results/new-best-times` | Best times beaten at the latest archived meet (Historical tab section) — see `best-times` skill | Public |
 | `GET /api/athletes` | Athlete list | Any authenticated |
 | `POST /api/invoices/pdf-zip` | ZIP of invoice PDFs (`{club_ids}`) | Organizer/Admin |
 | `GET /api/invoices/quickbooks-export/options` | The export form's remembered values (defaults until the first export) | Organizer/Admin |
@@ -138,7 +140,7 @@ backend/app/
   routers/serc_print.py — SERC printable judge sheets (bilingual, one page per team per section)
   events.py             — LENEX meet structure parser
   best_times.py         — Best times: one resolver over archived results + coach-entered times (see "Best times storage")
-  export.py             — LENEX export (registrations + Gemini key transport; session names + pause events included; SERC events/relays excluded — meet-app has no notion of them)
+  export.py             — LENEX export (registrations + Gemini key transport; session names + pause events included; SERC events/relays excluded — meet-app has no notion of them). Up-categorized athletes get a shifted birth year in the entries export (#150, see `lxf-roundtrip` skill). Both exports write each age range once per event (`age_codes.distinct_agegroups`: Splash places swims by age, so twin brackets print every athlete twice); the age-group API refuses creating or editing into a twin (409 `duplicate_age_group`)
   invoices.py           — Invoice line items, deterministic invoice numbers (YEAR-MEET-CLUB[-Rn]), PDF renderer
   emailing.py           — Resend transport, shared email footer, invoice + organizer-summary email templates
   i18n.py               — Backend translations: `t(key, lang, **params)` / `tn(key, n, lang)` over `locales/{fr,en}.json` (flat keys, same keys in both — `tests/unit/test_i18n.py` enforces it). New user-facing backend text goes in the catalogues, never in an inline `lang == "en"` branch. Whole blocks (judge sheets, print labels) are read with `Section(prefix)[lang]` / `tree()`; the invitation, invoice and organizer-summary emails are built in `emailing.py`, the QuickBooks README in `quickbooks_export.py` — all from the catalogues. Frontends keep their own catalogues (`i18n.ts`, `i18n.jsx`); nothing is shared with the backend

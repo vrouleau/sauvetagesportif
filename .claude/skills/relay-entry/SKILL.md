@@ -18,6 +18,7 @@ Both apps show two entry tabs: "Individual Entries" (`IndividualEntryPage`, only
 
 ## Team composition rules
 - **Age group**: a team's category = the event it was created under (not computed from members). Members must be that exact category or the single adjacent-younger one (swim-up, never the reverse). At least 2 members must match the exact category — 1-3 and 0-4 splits are invalid. Beyond that any split is valid (4-0, 3-1, 2-2); no majority requirement. No per-team age label in the UI.
+- **Up-categorized athletes** (§1.4, #150): a member's relay category is their individual-registration category (`_resolve_athlete_age_codes`), so an athlete entered one category up counts there on relays too — refused on an own-category team, counted as a real member of the upper one (the entries LXF's shifted birth year makes meet-app and Splash see the same). `POST /api/registrations` refuses (409 `relay_category_conflict`) moving up while already on a lower-category team; relay assignment checks the other order.
 - **Mixed events** (gender=X/Mixed): exactly 2M + 2F (4-person relay).
 - **SERC events** (swimstyle 530): NO gender or age restrictions.
 - **HC (exhibition) teams**: no gender or age restrictions, in both apps.
@@ -49,7 +50,7 @@ Both apps show two entry tabs: "Individual Entries" (`IndividualEntryPage`, only
 ## Relay entry time + HC
 - **Entry time** (pool relays only — beach relays are ranked, SERC is judged): typed by the coach on each team card, exported as relay `ENTRY@entrytime`; meet-app seeds relay heats by `relay.entrytime` like individual entries (NT last).
 - **Suggested time**: each member's *relay best time* = fastest total of any archived team they swam on, per style/course (`best_times.get_relay_best_times`, team-app; 18-month expiry, HC/DSQ/DNS excluded; Lancer de la corde is course-free). Suggestion = **average of members who have one** (`shared-ui/src/logic/relayEntryTime.ts`), filled in and kept in step as members change — until the coach types a time, which is then kept. A "?" bubble (`RelayEntryTimeHelp`) explains the rule and the team breakdown (breakdown is team-app only; meet-app has no relay history).
-- **Relay history**: meet-app's results export writes `RELAY > RESULTS > RESULT` (team total, status, swimmers) and relay-only swimmers as `ATHLETE`s; both team-app results imports archive them into `relays`/`relayspos` under the historical meet (`relay_archive.py`).
+- **Relay history**: meet-app's results export writes `RELAY > RESULTS > RESULT` (team total, status, entry time + course, swimmers — individual RESULTs carry the entry time too, as in Splash's export) and relay-only swimmers as `ATHLETE`s; both team-app results imports archive them into `relays`/`relayspos` under the historical meet (`relay_archive.py`).
 - **HC**: set by the coach in either app; Splash encoding (`resultstatus=4`) on `relay`/`relays` and `swimresult`; travels as LXF `ENTRY status="EXH"` (individual and relay). HC teams skip composition rules; heat seeding puts HC entries in the exhibition group (`SEEDEXHLAST`).
 
 ## LXF / SMB

@@ -153,6 +153,16 @@ def read_meetvalues(db: Session, meetsid: int | None, *, keep_type: bool = False
     return parse_meetvalues(_get_meet_config(db, meetsid, "MEETVALUES"), keep_type=keep_type)
 
 
+ALLOW_UP_CATEGORY_KEY = "ALLOWUPCATEGORY"
+
+
+def up_category_allowed(db: Session, meetsid: int | None) -> bool:
+    """The meet's "allow up-categorization" toggle (MEETVALUES ALLOWUPCATEGORY,
+    rulebook §1.4, #152). Absent = allowed; only an explicit F/0 turns it off."""
+    value = (read_meetvalues(db, meetsid).get(ALLOW_UP_CATEGORY_KEY) or "").strip().upper()
+    return value not in ("F", "0")
+
+
 def write_meetvalues(db: Session, meetsid: int | None, values: dict[str, str], *,
                      drop_empty: bool = False) -> None:
     """Replace the meet's MEETVALUES blob with raw {KEY: "TYPE;VALUE"} entries."""

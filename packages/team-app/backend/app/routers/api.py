@@ -33,8 +33,8 @@ from sqlalchemy.exc import IntegrityError
 from collections import defaultdict
 import time as _time
 
-from ..age_codes import age_group_code, relay_age_code, age_code_to_range
-from ..age_group_rules import resolve_matching_age
+from ..age_codes import age_group_code, relay_age_code, age_code_to_range, age_range_key
+from ..age_group_rules import resolve_matching_age, code_for_age, allowed_age_codes
 from ..swimstyle_names import swimstyle_name_en
 from ..database import get_db
 from ..i18n import t as _t
@@ -48,7 +48,7 @@ from ..models import (
 from ..models_team import TeamClub, Member, Meet as TeamMeet
 from ..meet_config import (
     _get_config, _set_config, read_meetvalues, write_meetvalues,
-    get_active_meetsid, resolve_meetsid, _get_meet_config, _set_meet_config,
+    get_active_meetsid, resolve_meetsid, _get_meet_config, _set_meet_config, up_category_allowed,
     _get_meet_type, _set_meet_type, _update_meetvalue,
     _get_meet_course, _set_meet_course, COURSE_TO_INT, INT_TO_COURSE,
     _get_closure_date, _set_closure_date,
@@ -260,6 +260,32 @@ def _get_event_native_age_code(db: Session, stylesid: int, eventnumb: int | None
     codes = {age_group_code(r.agemin, r.agemax) for r in rows}
     codes.discard(None)
     return next(iter(codes)) if len(codes) == 1 else None
+
+
+def _check_relay_teams_accept_age_code(db: Session, athlete_id: int, age_code: str, meetsid: int) -> None:
+    """409 when the athlete is on a relay team whose own category would not accept
+    them in `age_code` (swim-up only, never down). SERC and HC teams have no age rule."""
+    from ..models_team import Relay, RelayPos
+    teams = (
+        db.query(Relay)
+        .join(RelayPos, RelayPos.relaysid == Relay.relaysid)
+        .filter(Relay.meetsid == meetsid, RelayPos.membersid == athlete_id, Relay.stylesid != 530)
+        .all()
+    )
+    for relay in teams:
+        if relay.resultstatus == 4:
+            continue
+        native_code = _get_event_native_age_code(db, relay.stylesid, relay.eventnumb, relay.gender, meetsid=meetsid)
+        if native_code and not _age_code_allowed_on_team(age_code, native_code):
+            raise HTTPException(409, {
+                "code": "relay_category_conflict",
+                "message": (f"Athlete is on relay team {_team_number_to_letter(relay.teamnumb or 1)} "
+                            f"(event {relay.eventnumb}, {native_code}): remove them from it before "
+                            f"entering {age_code}"),
+                "eventnumb": relay.eventnumb,
+                "team": _team_number_to_letter(relay.teamnumb or 1),
+                "relayAgeCode": native_code,
+            })
 
 
 def _oldest_age_code(codes: list[str]) -> str:
@@ -1006,6 +1032,45 @@ def set_meet_config(entries: dict, request: Request, db: Session = Depends(get_d
     write_meetvalues(db, meetsid, existing)
     db.commit()
     return {"ok": True}
+
+
+@router.get("/off-category-entries", dependencies=[Depends(require_organizer_or_admin)])
+def list_off_category_entries(request: Request, db: Session = Depends(get_db)):
+    """Individual registrations whose category isn't the athlete's own (up-categorized,
+    or breaking rulebook §1.4). The shared meet editor lists them before the organizer
+    turns the meet's "allow up-categorization" toggle off (#152); nothing is changed."""
+    from sqlalchemy import or_
+    meetsid = resolve_meetsid(request, db)
+    rows = (
+        db.query(SwimResult, SwimEvent, SwimStyle)
+        .join(SwimEvent, (SwimResult.swimeventid == SwimEvent.swimeventid) & (SwimResult.meetsid == SwimEvent.meetsid))
+        .join(SwimStyle, SwimEvent.swimstyleid == SwimStyle.swimstyleid)
+        .filter(SwimResult.meetsid == meetsid,
+                or_(SwimStyle.relaycount.is_(None), SwimStyle.relaycount <= 1),
+                SwimResult.age_code.isnot(None), SwimResult.age_code != "")
+        .order_by(SwimEvent.eventnumber)
+        .all()
+    )
+    out = []
+    for sr, ev, style in rows:
+        member = db.get(Member, sr.athleteid)
+        if not member:
+            continue
+        age = _member_matching_age(db, member)
+        if age is None:
+            continue
+        own = code_for_age(age)
+        if sr.age_code == own or (own == "Open" and sr.age_code == "Masters"):
+            continue
+        out.append({
+            "athlete": f"{(member.lastname or '').upper()}, {member.firstname or ''}".strip(),
+            "club": member.club.code or member.club.name if member.club else "",
+            "event": f"{ev.eventnumber or ''}. {style.name or ''}".strip(),
+            "category": sr.age_code,
+            "own": own,
+        })
+    out.sort(key=lambda e: (e["athlete"].lower(), e["event"]))
+    return out
 
 
 @router.put("/closure-date", dependencies=[Depends(require_organizer_or_admin)])
@@ -2038,6 +2103,17 @@ def delete_event(event_id: int, request: Request, db: Session = Depends(get_db))
     return {"ok": True}
 
 
+def _check_no_twin_age_group(db: Session, meetsid: int, event_id: int, agemin, agemax,
+                             exclude_id: int | None = None) -> None:
+    """409 when the event already has an age group with these bounds. Splash places
+    swims by age, so two identical brackets list every athlete twice in its reports."""
+    key = age_range_key(agemin, agemax)
+    for other in db.query(AgeGroup).filter(AgeGroup.meetsid == meetsid, AgeGroup.swimeventid == event_id).all():
+        if other.agegroupid != exclude_id and age_range_key(other.agemin, other.agemax) == key:
+            raise HTTPException(409, {"code": "duplicate_age_group",
+                                      "message": "This event already has an age group with these ages"})
+
+
 @router.post("/age-groups", dependencies=[Depends(require_organizer_or_admin)])
 def create_age_group(request: Request, data: dict = Body(default={}), db: Session = Depends(get_db)):
     """Create an age group for an event."""
@@ -2053,6 +2129,7 @@ def create_age_group(request: Request, data: dict = Body(default={}), db: Sessio
     max_age = data.get("maxAge")
     gender_str = data.get("gender", "X")
     gender_int = LENEX_GENDER.get(gender_str, GENDER_MIXED)
+    _check_no_twin_age_group(db, meetsid, event_id, min_age, max_age if max_age and max_age > 0 else -1)
 
     max_sort = db.query(func.max(AgeGroup.sortcode)).filter(
         AgeGroup.meetsid == meetsid, AgeGroup.swimeventid == event_id
@@ -2079,6 +2156,10 @@ def update_age_group(agegroup_id: int, request: Request, data: dict = Body(defau
     ag = db.get(AgeGroup, (resolve_meetsid(request, db), agegroup_id))
     if not ag:
         raise HTTPException(404, "Age group not found")
+    # Only a range change can create a twin; an existing pair (older data) stays editable.
+    new_min, new_max = data.get("agemin", ag.agemin), data.get("agemax", ag.agemax)
+    if age_range_key(new_min, new_max) != age_range_key(ag.agemin, ag.agemax):
+        _check_no_twin_age_group(db, ag.meetsid, ag.swimeventid, new_min, new_max, exclude_id=ag.agegroupid)
     for key in ("name", "agemin", "agemax", "gender", "heatcount", "sortcode"):
         if key in data:
             setattr(ag, key, data[key])
@@ -2315,20 +2396,9 @@ def get_registration(athlete_id: int, request: Request, db: Session = Depends(ge
             s[f"best_time_{course_key}_source"] = bt.get("source")
         s["course_free"] = s["style_uid"] in course_free
 
-    # Suggested age_code
-    suggested_age_code = "Open"
-    if member.birthdate:
-        age_base_val = _get_config(db, "age_base_date")
-        season_year = int(age_base_val[:4]) if age_base_val else date.today().year
-        age = resolve_matching_age(member.birthdate.date(), _get_meet_type(db), season_year)
-        if age <= 10:
-            suggested_age_code = "10-"
-        elif 11 <= age <= 12:
-            suggested_age_code = "11-12"
-        elif 13 <= age <= 14:
-            suggested_age_code = "13-14"
-        elif 15 <= age <= 18:
-            suggested_age_code = "15-18"
+    # Suggested age_code: the athlete's own category ("Open" when the birthdate is unknown)
+    athlete_age = _member_matching_age(db, member)
+    suggested_age_code = code_for_age(athlete_age) if athlete_age is not None else "Open"
 
     meet_course = _get_meet_course(db, meetsid)
     meet_type = _get_meet_type(db)
@@ -2344,6 +2414,8 @@ def get_registration(athlete_id: int, request: Request, db: Session = Depends(ge
             "handicapex": member.handicapex or "",
         },
         "suggested_age_code": suggested_age_code,
+        "athlete_age": athlete_age,
+        "allow_up_category": up_category_allowed(db, meetsid),
         "meet_course": meet_course,
         "meet_type": meet_type,
         "closure_date": closure,
@@ -2471,6 +2543,16 @@ def get_athlete_history(athlete_id: int, db: Session = Depends(get_db)):
     }
 
 
+def _member_matching_age(db: Session, member: Member) -> int | None:
+    """Age on the meet's age date (rulebook §1.1), or None without a birthdate."""
+    if not member.birthdate:
+        return None
+    age_base_val = _get_config(db, "age_base_date")
+    season_year = int(age_base_val[:4]) if age_base_val else date.today().year
+    bd = member.birthdate.date() if hasattr(member.birthdate, "date") else member.birthdate
+    return resolve_matching_age(bd, _get_meet_type(db), season_year)
+
+
 @router.post("/registrations")
 def create_registration(data: RegistrationCreate, request: Request, db: Session = Depends(get_db)):
     pin = request.headers.get("X-Club-Pin", "")
@@ -2525,6 +2607,22 @@ def create_registration(data: RegistrationCreate, request: Request, db: Session 
         _update_exception(db, athlete_id)
         db.commit()
         return {"id": existing.swimresultid, "updated": True}
+
+    # Category rule (rulebook §1.4, #152): own category, or one category up when the
+    # meet allows it; never down. Checked on new registrations only, so an older one
+    # that breaks the rule can still have its entry time edited (the organizer fixes
+    # those by hand). Unknown birthdate: nothing to judge.
+    allowed = allowed_age_codes(_member_matching_age(db, member), up_category_allowed(db, meetsid))
+    if allowed is not None and age_code not in allowed:
+        raise HTTPException(422, f"age_code '{age_code}' not allowed for this athlete (allowed: {', '.join(allowed)})")
+
+    # An up-categorized athlete counts in the upper category on relays too (#150):
+    # the entries LXF gives them a birth year that makes them that age, which is all
+    # meet-app and Splash see. Moving up individually while already on a team of their
+    # own (lower) category would leave them too old for it, so the coach takes them
+    # off that team first. Assigning to a relay checks the other order.
+    if age_code != "Masters":
+        _check_relay_teams_accept_age_code(db, athlete_id, age_code, meetsid)
 
     result = SwimResult(
         athleteid=athlete_id,

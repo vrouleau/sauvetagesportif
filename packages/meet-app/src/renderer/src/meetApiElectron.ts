@@ -20,7 +20,7 @@
  * MeetAPI adapter for the Electron app (IPC → local SQLite via main process).
  * Implements the MeetAPI interface from shared-ui.
  */
-import type { MeetAPI, Session, SwimStyle, Athlete } from '@shared/data/api'
+import type { MeetAPI, Session, SwimStyle, Athlete, OffCategoryEntry } from '@shared/data/api'
 
 function ipc() {
   return (window as unknown as {
@@ -85,6 +85,9 @@ export const meetApiElectron: MeetAPI = {
   },
   async setMeetConfig(entries) {
     await ipc()?.setMeetConfig(entries)
+  },
+  async listOffCategoryEntries() {
+    return (await ipc()?.listOffCategoryEntries()) as OffCategoryEntry[] ?? []
   },
   async getSwimStyles() {
     return (await ipc()?.getSwimStyles()) as SwimStyle[] ?? []

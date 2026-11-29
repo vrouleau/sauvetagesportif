@@ -121,6 +121,8 @@ const api = {
       ipcRenderer.invoke('db:get-meet-config'),
     setMeetConfig: (entries: Record<string, { type: string; value: string }>) =>
       ipcRenderer.invoke('db:set-meet-config', entries),
+    listOffCategoryEntries: () =>
+      ipcRenderer.invoke('db:list-off-category-entries'),
     getSwimStyles: () =>
       ipcRenderer.invoke('db:get-swim-styles'),
     getMeetType: () =>

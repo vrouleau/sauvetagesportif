@@ -43,7 +43,10 @@ export { filterAthletes, computeVisibleExpansion } from './utils/filterAthletes'
 
 // Logic (pure functions, no React/DOM — safe to import from meet-app's main process too)
 export { msToDisplay, displayToMs, timeToCs, csToTime, parseSingleTime, parseLooseTimeInput, parseLooseTimeToMs, formatEntryTime, parseEntryTime } from './logic/timeFormat'
-export { AGE_CODE_ORDER, ageGroupCodeFor, filterCategoriesAroundSuggestion, computeAvailableCategories } from './logic/ageGroupCode'
+export {
+  AGE_CODE_ORDER, ageGroupCodeFor, computeAvailableCategories, ALLOW_UP_CATEGORY_KEY, isUpCategoryAllowed,
+  naturalAgeCode, upCategoryFor, allowedAgeCodes, registrationCategories,
+} from './logic/ageGroupCode'
 export { REQUIRED_NATIVE_COUNT, isAgeCodeAllowedOnTeam, wouldMissNativeAnchor } from './logic/relayRules'
 
 // i18n

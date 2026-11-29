@@ -169,6 +169,16 @@ describe('results export: relay results', () => {
     }
   })
 
+  it('writes the entry time and course on individual and relay results, as Splash does', () => {
+    // team-app archives RESULT@entrytime with the result (individual results and relay history)
+    db.exec(`UPDATE swimresult SET entrytime=32500, entrycourse=1 WHERE swimresultid=30`)
+    addRelay(41, 2, 121500, null)
+    db.exec(`UPDATE relay SET entrytime=124000, entrycourse=2 WHERE relayid=41`)
+    const xml = exportXml()
+    expect(xml).toMatch(/<RESULT resultid="30" [^>]*swimtime="00:00:31\.00" entrytime="00:00:32\.50" entrycourse="LCM">/)
+    expect(xml).toMatch(/<RESULT resultid="41" [^>]*swimtime="00:02:01\.50" entrytime="00:02:04\.00" entrycourse="SCM">/)
+  })
+
   it('writes the relay status (EXH) with its time', () => {
     addRelay(41, 2, 121500, 4)
     expect(exportXml()).toMatch(/swimtime="00:02:01\.50" status="EXH">/)

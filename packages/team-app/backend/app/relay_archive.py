@@ -109,6 +109,7 @@ def archive_club_relays(
                 name=(relay_el.get("name") or None),
                 stylesid=style_id,
                 totaltime=swimtime,
+                entrytime=_lenex_time_to_ms(res_el.get("entrytime")),
                 eventnumb=event_number.get(eid) or None,
                 eventtyp=0,
                 resulttyp=0,  # official
