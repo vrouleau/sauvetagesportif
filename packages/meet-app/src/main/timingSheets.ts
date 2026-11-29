@@ -151,8 +151,7 @@ const SHEET_STYLES = `
       .status-flags { display: flex; align-items: center; gap: 0.16in; font-size: 9pt; font-weight: bold; color: #111; }
       .flag { display: flex; align-items: center; gap: 4pt; }
       .flag-box { width: 0.2in; height: 0.2in; border: 1.5px solid #000; }
-      .code-boxes { display: flex; gap: 3pt; }
-      .code-box { width: 0.24in; height: 0.26in; border: 1.5px solid #000; }
+      .code-box { width: 0.5in; height: 0.26in; border: 1.5px solid #000; }
       .digit-labels { display: flex; gap: 4pt; margin-left: 0.65in; margin-top: 1pt; }
       .digit-labels span { text-align: center; font-size: 7pt; color: #999; }
       .digit-labels .sep-space { width: 0.14in; }
@@ -208,7 +207,7 @@ const CHRONO_ROWS_HTML = `
     <div class="status-flags">
       <span class="flag"><span class="flag-box"></span>DNS</span>
       <span class="flag"><span class="flag-box"></span>DNF</span>
-      <span class="flag">DSQ<span class="code-boxes"><span class="code-box"></span><span class="code-box"></span></span></span>
+      <span class="flag">DSQ<span class="code-box"></span></span>
     </div>
   </div>
 </div>

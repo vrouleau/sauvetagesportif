@@ -241,14 +241,19 @@ export function updateScanOcrResult(scanId: number, result: {
   ocrConfidence: number
   /** The model's answer exactly as received, kept for auditing misreads. */
   ocrRaw?: string
+  /** DNS/DNF/DSQ read from the sheet: stored as a suggestion the operator confirms in Traitement. */
+  flag?: ScanResultStatus | null
+  dsqCode?: string | null
 }): void {
   const db = getScanDb()
   db.prepare(`
     UPDATE timing_scan
     SET recognized_time1 = ?, recognized_time2 = ?, ocr_engine = ?, ocr_confidence = ?,
-        ocr_raw = ?, status = 'recognized', processed_at = ?
+        ocr_raw = ?, status = 'recognized', processed_at = ?,
+        result_status = ?, dsq_code = ?
     WHERE scan_id = ?
-  `).run(result.recognizedTime1, result.recognizedTime2, result.ocrEngine, result.ocrConfidence, result.ocrRaw ?? null, new Date().toISOString(), scanId)
+  `).run(result.recognizedTime1, result.recognizedTime2, result.ocrEngine, result.ocrConfidence, result.ocrRaw ?? null, new Date().toISOString(),
+    result.flag ?? null, result.flag === 'DSQ' ? (result.dsqCode ?? null) : null, scanId)
 }
 
 /**

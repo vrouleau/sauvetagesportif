@@ -102,7 +102,7 @@ function timingApi() {
     api?: {
       timing?: {
         getScansForProcessing: (filter: ScanStatus | 'all') => Promise<ScanRecord[]>
-        runOcr: (scanId: number, engine: string) => Promise<{ ok: boolean; result?: { time1: string; time2: string; overallConfidence: number }; error?: string }>
+        runOcr: (scanId: number, engine: string) => Promise<{ ok: boolean; result?: { time1: string; time2: string; overallConfidence: number; flag?: ResultFlag | null; dsqCode?: string | null }; error?: string }>
         validateScan: (
           scanId: number, time1: string, timeMs1: number | null, time2: string, timeMs2: number | null,
           target?: { eventNumber: number; swimEventId: number; heatNumber: number; lane: number },
@@ -237,6 +237,14 @@ export default function TimingProcessPage() {
       setTimeout(() => time1InputRef.current?.focus(), 50)
     }
   }, [currentIndex, currentScan?.scanId, currentScan?.recognizedTime1, currentScan?.recognizedTime2])
+
+  // Gemini read a DNS/DNF/DSQ tick or a DSQ code: prefill it (never over what the operator already chose)
+  useEffect(() => {
+    if (currentScan?.status === 'recognized' && currentScan.resultStatus) {
+      setEditFlag((prev) => prev ?? currentScan.resultStatus ?? null)
+      setEditDsqCode((prev) => prev || (currentScan.dsqCode ?? ''))
+    }
+  }, [currentScan?.scanId, currentScan?.status, currentScan?.resultStatus, currentScan?.dsqCode])
 
   // When switching scans, always reset fields
   useEffect(() => {

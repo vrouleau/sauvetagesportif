@@ -88,6 +88,8 @@ export class GeminiOcrEngine implements OcrEngine {
     time1: string
     time2: string
     confidence: number
+    flag: 'DNS' | 'DNF' | 'DSQ' | null
+    dsqCode: string | null
     raw: string
     model: string
   }> {

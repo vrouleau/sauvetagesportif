@@ -117,10 +117,10 @@ describe('applyScanFlag', () => {
 describe('DNS / DNF / DSQ boxes on the printed sheet', () => {
   const check = (html: string, strips: number) => {
     expect((html.match(/class="flag-box"/g) ?? []).length).toBe(strips * 2) // DNS + DNF
-    expect((html.match(/class="code-box"/g) ?? []).length).toBe(strips * 2) // two digits of the DSQ code
+    expect((html.match(/class="code-box"/g) ?? []).length).toBe(strips) // one wide box for the DSQ code
     expect((html.match(/<\/span>DNS</g) ?? []).length).toBe(strips)
     expect((html.match(/<\/span>DNF</g) ?? []).length).toBe(strips)
-    expect((html.match(/>DSQ<span class="code-boxes">/g) ?? []).length).toBe(strips)
+    expect((html.match(/>DSQ<span class="code-box">/g) ?? []).length).toBe(strips)
   }
   it('is on every blank strip', () => check(generateBlankTimingSheetsHtml(), 3))
   it('is on every barcoded strip', () => {

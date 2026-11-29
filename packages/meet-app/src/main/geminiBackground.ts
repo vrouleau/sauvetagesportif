@@ -37,6 +37,7 @@ import { getLocalDb } from './db'
  */
 export async function recognizeScan(engine: GeminiOcrEngine, scan: TimingScan): Promise<{
   time1: string; time2: string; confidence: number
+  flag: 'DNS' | 'DNF' | 'DSQ' | null; dsqCode: string | null
 }> {
   if (!isBlankScan(scan.barcodeRaw)) {
     const result = await engine.recognizeFullImage(scan.imageBlob)
@@ -46,6 +47,8 @@ export async function recognizeScan(engine: GeminiOcrEngine, scan: TimingScan): 
       ocrEngine: `gemini:${result.model}`,
       ocrConfidence: result.confidence,
       ocrRaw: result.raw,
+      flag: result.flag,
+      dsqCode: result.dsqCode,
     })
     return result
   }
@@ -70,6 +73,8 @@ export async function recognizeScan(engine: GeminiOcrEngine, scan: TimingScan): 
     ocrEngine: `gemini:${reading.model}`,
     ocrConfidence: swimEventId ? reading.confidence : Math.min(reading.confidence, 0.3),
     ocrRaw: reading.raw,
+    flag: reading.flag,
+    dsqCode: reading.dsqCode,
   })
   return reading
 }

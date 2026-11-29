@@ -1929,6 +1929,8 @@ ipcMain.handle('timing:run-ocr', async (_event, scanId: number, _engineName: str
         time1: visionResult.time1,
         time2: visionResult.time2,
         overallConfidence: visionResult.confidence,
+        flag: visionResult.flag,
+        dsqCode: visionResult.dsqCode,
       },
     }
   } catch (e) {

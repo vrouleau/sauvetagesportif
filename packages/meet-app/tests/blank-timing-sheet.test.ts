@@ -22,7 +22,7 @@ import { join } from 'node:path'
 import type Database from 'better-sqlite3'
 import { createTestDb, seedMeet } from './helpers'
 import {
-  isBlankScan, makeBlankBarcode, parseChronoTimes, parseBlankSheetResponse,
+  isBlankScan, makeBlankBarcode, parseScanFlag, parseChronoTimes, parseBlankSheetResponse,
   normalizeChronoTime, CHRONO_PROMPT, BLANK_SHEET_PROMPT,
   digitVariants, findBlankSheetAlternatives, listEventLabels,
   findBlankSheetCandidates, pickBlankSheetTarget,
@@ -30,6 +30,20 @@ import {
 } from '../src/main/blankTimingSheet'
 import { generateBlankTimingSheetsHtml, generateTimingSheetsHtml, buildTimingSheetPages } from '../src/main/timingSheets'
 import { decodeBarcode } from '../src/main/timingBarcode'
+
+describe('scan flag reading', () => {
+  it('reads DNS / DNF / DSQ with code', () => {
+    expect(parseScanFlag('C1:|42|38\nC2:|42|40\nF:DNS\nD:')).toMatchObject({ flag: 'DNS', dsqCode: null })
+    expect(parseScanFlag('F:dnf\nD:')).toMatchObject({ flag: 'DNF', dsqCode: null })
+    expect(parseScanFlag('F:DSQ\nD:07')).toEqual({ flag: 'DSQ', dsqCode: '7' })
+  })
+  it('a code alone means DSQ; nothing ticked means no flag; junk code is dropped', () => {
+    expect(parseScanFlag('F:none\nD:12')).toEqual({ flag: 'DSQ', dsqCode: '12' })
+    expect(parseScanFlag('F:none\nD:')).toEqual({ flag: null, dsqCode: null })
+    expect(parseScanFlag('C1:1|2|3')).toEqual({ flag: null, dsqCode: null })
+    expect(parseScanFlag('F:DSQ\nD:abc')).toEqual({ flag: 'DSQ', dsqCode: null })
+  })
+})
 
 describe('Blank scan id', () => {
   it('is recognised and never decodes as a barcode', () => {
@@ -78,7 +92,7 @@ describe('Chrono time validation (learned from real scans)', () => {
     expect(normalizeChronoTime('1|05|30')).toBe('1:05.30')
     expect(normalizeChronoTime('2|7|6')).toBe('2:07.06')
     expect(normalizeChronoTime(' 1 | 05 | 30 ')).toBe('1:05.30')
-    expect(parseChronoTimes('C1:2|40|01\nC2:1|5|6')).toEqual({ time1: '2:40.01', time2: '1:05.06', confidence: 0.95 })
+    expect(parseChronoTimes('C1:2|40|01\nC2:1|5|6')).toEqual({ time1: '2:40.01', time2: '1:05.06', confidence: 0.95, flag: null, dsqCode: null })
   })
 
   it('empty boxes: minutes -> 0, hundredths -> 00', () => {
@@ -100,8 +114,8 @@ describe('Chrono time validation (learned from real scans)', () => {
     expect(normalizeChronoTime('||')).toBe('')
     expect(normalizeChronoTime('unclear')).toBe('')
     expect(normalizeChronoTime('')).toBe('')
-    expect(parseChronoTimes('C1:5|67|89\nC2:1|16|54')).toEqual({ time1: '', time2: '1:16.54', confidence: 0.3 })
-    expect(parseChronoTimes('C1:unclear\nC2:unclear')).toEqual({ time1: '', time2: '', confidence: 0.3 })
+    expect(parseChronoTimes('C1:5|67|89\nC2:1|16|54')).toEqual({ time1: '', time2: '1:16.54', confidence: 0.3, flag: null, dsqCode: null })
+    expect(parseChronoTimes('C1:unclear\nC2:unclear')).toEqual({ time1: '', time2: '', confidence: 0.3, flag: null, dsqCode: null })
   })
 
   it('the plain M:SS.HH form is still understood (same padding rules)', () => {
@@ -112,7 +126,7 @@ describe('Chrono time validation (learned from real scans)', () => {
     expect(normalizeChronoTime('1:05.6')).toBe('1:05.06') // lone hundredths digit = units
     expect(normalizeChronoTime('5:67.89')).toBe('')
     expect(normalizeChronoTime('1:05.123')).toBe('')
-    expect(parseChronoTimes('C1:42.38\nC2:0:12.34')).toEqual({ time1: '0:42.38', time2: '0:12.34', confidence: 0.95 })
+    expect(parseChronoTimes('C1:42.38\nC2:0:12.34')).toEqual({ time1: '0:42.38', time2: '0:12.34', confidence: 0.95, flag: null, dsqCode: null })
   })
 
   it('blank sheets use the same boxes and validation', () => {
@@ -120,7 +134,7 @@ describe('Chrono time validation (learned from real scans)', () => {
     expect(r).toMatchObject({ eventNumber: 2, heatNumber: 7, lane: 2, time1: '', time2: '0:42.38' })
     expect(r.confidence).toBe(0.3)
     expect(parseBlankSheetResponse('E:2\nH:7\nL:2\nC1:1|5|6\nC2:2|40|01')).toEqual({
-      eventNumber: 2, heatNumber: 7, lane: 2, time1: '1:05.06', time2: '2:40.01', confidence: 0.95,
+      eventNumber: 2, heatNumber: 7, lane: 2, time1: '1:05.06', time2: '2:40.01', confidence: 0.95, flag: null, dsqCode: null,
     })
   })
 
@@ -140,14 +154,14 @@ describe('Chrono time validation (learned from real scans)', () => {
 
 describe('Gemini response parsing', () => {
   it('parses chrono times (barcoded strips — unchanged behaviour)', () => {
-    expect(parseChronoTimes('C1:1:23.45\nC2:1:24.02')).toEqual({ time1: '1:23.45', time2: '1:24.02', confidence: 0.95 })
+    expect(parseChronoTimes('C1:1:23.45\nC2:1:24.02')).toEqual({ time1: '1:23.45', time2: '1:24.02', confidence: 0.95, flag: null, dsqCode: null })
     expect(parseChronoTimes('C1:unclear\nC2:1:24.02').confidence).toBe(0.3)
     expect(parseChronoTimes('times are 0:31.10 and 0:31.22')).toMatchObject({ time1: '0:31.10', time2: '0:31.22' })
   })
 
   it('parses a blank sheet reading', () => {
     const r = parseBlankSheetResponse('E:12\nH:3\nL:5\nC1:1:23.45\nC2:1:24.02')
-    expect(r).toEqual({ eventNumber: 12, heatNumber: 3, lane: 5, time1: '1:23.45', time2: '1:24.02', confidence: 0.95 })
+    expect(r).toEqual({ eventNumber: 12, heatNumber: 3, lane: 5, time1: '1:23.45', time2: '1:24.02', confidence: 0.95, flag: null, dsqCode: null })
   })
 
   it('tolerates spacing / case and unreadable identity', () => {
