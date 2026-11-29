@@ -3,6 +3,8 @@
 ' creates heats, and deletes the prelim rows.
 '
 ' Identifies Masters by HANDICAP exception='X' (set during Lenex import).
+' Moves ALL marked rows: timed, DNS/DNF/DSQ (status + DSQ code kept) and no-time.
+' Prelim rows are deleted after the move.
 '
 ' Usage: cscript masters_transfer.vbs "C:\path\to\meet.mdb"
 ' Run AFTER prelim heats have been swum (SWIMTIME populated).
@@ -21,7 +23,7 @@ Dim pEids(100), pStyles(100), pGenders(100), pEnums(100), pCount, pi
 Dim lk, fi, finalEid, finalEnum
 Dim fagIds(50), fagMins(50), fagMaxs(50), fagCount
 Dim maxHeat
-Dim srIds(500), athIds(500), swimtimes(500), entrytimes(500)
+Dim srIds(500), athIds(500), swimtimes(500), entrytimes(500), dsqs(500)
 Dim reactions(500), statuses(500), birthdates(500), srCount
 Dim heatNum, laneNum, currentHeatId, eventCount, si
 Dim athleteAge, bdVal, targetAGID, ki, stVal
@@ -167,15 +169,16 @@ For pi = 0 To pCount - 1
         ' Get Masters athletes with results
         srCount = 0
         If useBonus Then
-            sql = "SELECT sr.SWIMRESULTID, sr.ATHLETEID, sr.SWIMTIME, sr.ENTRYTIME, sr.REACTIONTIME, sr.RESULTSTATUS, ath.BIRTHDATE FROM SWIMRESULT sr INNER JOIN ATHLETE ath ON ath.ATHLETEID = sr.ATHLETEID WHERE sr.SWIMEVENTID = " & pEids(pi) & " AND sr.BONUSENTRY = 'T'"
+            sql = "SELECT sr.SWIMRESULTID, sr.ATHLETEID, sr.SWIMTIME, sr.ENTRYTIME, sr.REACTIONTIME, sr.RESULTSTATUS, sr.DSQITEMID, ath.BIRTHDATE FROM SWIMRESULT sr INNER JOIN ATHLETE ath ON ath.ATHLETEID = sr.ATHLETEID WHERE sr.SWIMEVENTID = " & pEids(pi) & " AND sr.BONUSENTRY = 'T'"
         Else
-            sql = "SELECT sr.SWIMRESULTID, sr.ATHLETEID, sr.SWIMTIME, sr.ENTRYTIME, sr.REACTIONTIME, sr.RESULTSTATUS, ath.BIRTHDATE FROM SWIMRESULT sr INNER JOIN ATHLETE ath ON ath.ATHLETEID = sr.ATHLETEID WHERE sr.SWIMEVENTID = " & pEids(pi) & " AND ath.BIRTHDATE IS NOT NULL"
+            sql = "SELECT sr.SWIMRESULTID, sr.ATHLETEID, sr.SWIMTIME, sr.ENTRYTIME, sr.REACTIONTIME, sr.RESULTSTATUS, sr.DSQITEMID, ath.BIRTHDATE FROM SWIMRESULT sr INNER JOIN ATHLETE ath ON ath.ATHLETEID = sr.ATHLETEID WHERE sr.SWIMEVENTID = " & pEids(pi) & " AND ath.BIRTHDATE IS NOT NULL"
         End If
         Set rs = conn.Execute(sql)
         Do While Not rs.EOF
             stVal = rs("SWIMTIME")
-            If Not IsNull(stVal) Then
-                If CLng(stVal) > 0 Then
+            If IsNull(stVal) Then stVal = 0
+            If True Then
+                If True Then
                     shouldInclude = False
                     If useBonus Then
                         shouldInclude = True
@@ -200,6 +203,7 @@ For pi = 0 To pCount - 1
                         End If
                         If IsNull(rs("REACTIONTIME")) Then reactions(srCount) = -32768 Else reactions(srCount) = CLng(rs("REACTIONTIME"))
                         If IsNull(rs("RESULTSTATUS")) Then statuses(srCount) = 0 Else statuses(srCount) = CInt(rs("RESULTSTATUS"))
+                        If IsNull(rs("DSQITEMID")) Then dsqs(srCount) = "NULL" Else dsqs(srCount) = CStr(CLng(rs("DSQITEMID")))
                         birthdates(srCount) = rs("BIRTHDATE")
                         srCount = srCount + 1
                     End If
@@ -241,7 +245,7 @@ For pi = 0 To pCount - 1
                             totalHeats = totalHeats + 1
                         End If
 
-                        conn.Execute "INSERT INTO SWIMRESULT (SWIMRESULTID, ATHLETEID, SWIMEVENTID, AGEGROUPID, HEATID, LANE, SWIMTIME, ENTRYTIME, ENTRYCOURSE, REACTIONTIME, RESULTSTATUS) VALUES (" & nextUID & ", " & athIds(si) & ", " & finalEid & ", " & targetAGID & ", " & currentHeatId & ", " & laneNum & ", " & swimtimes(si) & ", " & entrytimes(si) & ", 0, " & reactions(si) & ", " & statuses(si) & ")"
+                        conn.Execute "INSERT INTO SWIMRESULT (SWIMRESULTID, ATHLETEID, SWIMEVENTID, AGEGROUPID, HEATID, LANE, SWIMTIME, ENTRYTIME, ENTRYCOURSE, REACTIONTIME, RESULTSTATUS, DSQITEMID) VALUES (" & nextUID & ", " & athIds(si) & ", " & finalEid & ", " & targetAGID & ", " & currentHeatId & ", " & laneNum & ", " & swimtimes(si) & ", " & entrytimes(si) & ", 0, " & reactions(si) & ", " & statuses(si) & ", " & dsqs(si) & ")"
                         nextUID = nextUID + 1
                         laneNum = laneNum + 1
                         totalTransferred = totalTransferred + 1
@@ -277,7 +281,7 @@ Dim rClubIds(500), rAgemaxs(500), rCount, ri
 Dim rMaxHeat, rHeatNum, rLaneNum, rCurrentHeatId, rEventCount
 Dim rTargetAGID, rAge, rStyleRelayCount
 Dim totalRelayTransferred, totalRelayHeats, totalRelayDeleted
-Dim usesAgeSum, stR, newRelayId, rsPos, rpReact, sName, rsName
+Dim rDsqs(500), usesAgeSum, stR, newRelayId, rsPos, rpReact, sName, rsName
 
 totalRelayTransferred = 0 : totalRelayHeats = 0 : totalRelayDeleted = 0
 
@@ -333,11 +337,12 @@ For pi = 0 To rPrelimCount - 1
 
         ' Get Masters relays with results
         rCount = 0
-        Set rs = conn.Execute("SELECT RELAYID, AGETOTAL, AGEMIN, AGEMAX, SWIMTIME, ENTRYTIME, REACTIONTIME, RESULTSTATUS, NAME, GENDER, TEAMNUMBER, CLUBID FROM RELAY WHERE SWIMEVENTID = " & rPrelimEids(pi) & " AND BONUSENTRY = 'T'")
+        Set rs = conn.Execute("SELECT RELAYID, AGETOTAL, AGEMIN, AGEMAX, SWIMTIME, ENTRYTIME, REACTIONTIME, RESULTSTATUS, DSQITEMID, NAME, GENDER, TEAMNUMBER, CLUBID FROM RELAY WHERE SWIMEVENTID = " & rPrelimEids(pi) & " AND BONUSENTRY = 'T'")
         Do While Not rs.EOF
             stR = rs("SWIMTIME")
-            If Not IsNull(stR) Then
-                If CLng(stR) > 0 Then
+            If IsNull(stR) Then stR = 0
+            If True Then
+                If True Then
                     rRelayIds(rCount) = CLng(rs("RELAYID"))
                     rAgeTotals(rCount) = CInt(rs("AGETOTAL"))
                     rAgemins(rCount) = CInt(rs("AGEMIN"))
@@ -346,6 +351,7 @@ For pi = 0 To rPrelimCount - 1
                     If IsNull(rs("ENTRYTIME")) Then rEntrytimes(rCount) = CLng(stR) Else rEntrytimes(rCount) = CLng(rs("ENTRYTIME"))
                     If IsNull(rs("REACTIONTIME")) Then rReactions(rCount) = -32768 Else rReactions(rCount) = CLng(rs("REACTIONTIME"))
                     If IsNull(rs("RESULTSTATUS")) Then rStatuses(rCount) = 0 Else rStatuses(rCount) = CInt(rs("RESULTSTATUS"))
+                    If IsNull(rs("DSQITEMID")) Then rDsqs(rCount) = "NULL" Else rDsqs(rCount) = CStr(CLng(rs("DSQITEMID")))
                     rNames(rCount) = rs("NAME")
                     rGenders(rCount) = CInt(rs("GENDER"))
                     rTeamNums(rCount) = CInt(rs("TEAMNUMBER"))
@@ -393,7 +399,7 @@ For pi = 0 To rPrelimCount - 1
                     End If
 
                     ' Insert relay on final event
-                    conn.Execute "INSERT INTO RELAY (RELAYID, SWIMEVENTID, AGEGROUPID, HEATID, LANE, SWIMTIME, ENTRYTIME, REACTIONTIME, RESULTSTATUS, NAME, GENDER, TEAMNUMBER, CLUBID, AGEMIN, AGEMAX, AGETOTAL, BONUSENTRY, ENTRYCOURSE) VALUES (" & nextUID & ", " & rFinalEid & ", " & rTargetAGID & ", " & rCurrentHeatId & ", " & rLaneNum & ", " & rSwimtimes(ri) & ", " & rEntrytimes(ri) & ", " & rReactions(ri) & ", " & rStatuses(ri) & ", """ & Replace(rNames(ri), """", """""") & """, " & rGenders(ri) & ", " & rTeamNums(ri) & ", " & rClubIds(ri) & ", " & rAgemins(ri) & ", " & rAgemaxs(ri) & ", " & rAgeTotals(ri) & ", 'F', 0)"
+                    conn.Execute "INSERT INTO RELAY (RELAYID, SWIMEVENTID, AGEGROUPID, HEATID, LANE, SWIMTIME, ENTRYTIME, REACTIONTIME, RESULTSTATUS, NAME, GENDER, TEAMNUMBER, CLUBID, AGEMIN, AGEMAX, AGETOTAL, BONUSENTRY, ENTRYCOURSE, DSQITEMID) VALUES (" & nextUID & ", " & rFinalEid & ", " & rTargetAGID & ", " & rCurrentHeatId & ", " & rLaneNum & ", " & rSwimtimes(ri) & ", " & rEntrytimes(ri) & ", " & rReactions(ri) & ", " & rStatuses(ri) & ", """ & Replace(rNames(ri), """", """""") & """, " & rGenders(ri) & ", " & rTeamNums(ri) & ", " & rClubIds(ri) & ", " & rAgemins(ri) & ", " & rAgemaxs(ri) & ", " & rAgeTotals(ri) & ", 'F', 0, " & rDsqs(ri) & ")"
                     newRelayId = nextUID
                     nextUID = nextUID + 1
                     rLaneNum = rLaneNum + 1

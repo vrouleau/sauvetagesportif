@@ -57,7 +57,7 @@ Sister scripts in that repo (not copied; copy if needed): `simulate_results.vbs`
 |---|---|
 | `BONUSENTRY` is overloaded as the "is Masters" marker | Real bonus entries (`seedbonuslast`) on those rows are lost/overwritten; the final row is written without it. Re-running is idempotent only because moved rows are deleted. |
 | Fixed VBScript array sizes | `srIds(500)`, `pEids(100)`, `fagIds(50)`, relays `500`: an event with > 500 Masters, or > 100 prelim events, overflows. Raise or use `Dictionary`/`ArrayList`. |
-| Only entries with `SWIMTIME > 0` move | DNS/DNF/DSQ/NT Masters stay in the prelim (they're "marked" but skipped). Decide if they should move with their status. |
+| ~~Only entries with `SWIMTIME > 0` move~~ | Fixed: all marked rows move with their status (see Decisions). |
 | No `MASTERS='T'` final found for a style/gender → silently skipped | Add a warning line. |
 | Age-group missing for an age (< 25, or hole) → silently skipped, and **not deleted** | Fine, but log it. |
 | Deletes the Masters' prelim result | Prelim ranking/qualification for Open no longer shows them (probably wanted). A "copy, don't delete" mode is an option. |
@@ -135,10 +135,11 @@ confirm every Masters age group has a final, test relays.
 2. **Prelim rows are removed** after the move (no "keep both" mode needed).
 
 Implications:
-- `scripts/splash/masters_transfer.vbs` is still the original: it only moves rows with `SWIMTIME > 0`, so it does **not** yet implement decision 1
-  (the `If CLng(stVal) > 0` gate in the individual loop, and `CLng(stR) > 0` in the relay loop). Needs a patch before use; also carry over `DSQITEMID`.
+- `scripts/splash/masters_transfer.vbs` is **patched** for decision 1: the `SWIMTIME > 0` gate is gone (individuals and relays), a NULL time becomes 0,
+  and `DSQITEMID` is selected and copied to the final (`NULL` when empty). **Untested** (no Splash/Access here): run it on a copy of an `.mdb` first, and confirm
+  `SWIMRESULT.DSQITEMID` / `RELAY.DSQITEMID` exist in the Access file (they do in the Postgres schema).
+- The transitory prelim is only a vehicle to build Masters finals (no reports printed from it); the moved status rows also answer "why isn't X in the final?" (they show DNS/DNF/DSQ there).
 - meet-app design above: set `includeStatuses` default to true and drop the `deletePrelim` option (always delete).
 
-## Still open
-
-- Is the Masters final always a Timed Final (round 1), or could it be a `FIN` after a Masters-only prelim?
+3. **Masters final is always a Timed Final** (round 1, everyone ranked on their one swim). Not a `FIN` after a Masters-only prelim with A/B qualification, so
+   meet-app's existing qualification flow does not apply.
