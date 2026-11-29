@@ -17,7 +17,7 @@
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
 import { assignLateBeachNumber } from './beachNumber'
-import { RS_DSQ, decodeResultStatus, encodeResultStatus } from './resultStatus'
+import { RS_DSQ, RS_EXH, decodeResultStatus, encodeResultStatus } from './resultStatus'
 import { planQualification, FINAL_LETTERS } from './finalQualification'
 import { ROUND, phaseOfRound, roundFromPhase, roundFromRequest } from './rounds'
 import { COURSE, courseFromRequest, courseToName } from './courses'
@@ -3939,7 +3939,7 @@ export interface ResultsListAthlete {
   birthYear: number
   clubName: string
   swimtime: number // ms; for beach meets this is position * 1000
-  dsq?: boolean // disqualified: listed after the ranked results, unranked, with its time
+  status?: 'DSQ' | 'EXH' // listed after the ranked results (EXH, then DSQ), unranked, with its time
 }
 
 export interface ResultsListAgeGroup {
@@ -3952,6 +3952,8 @@ export interface ResultsListAgeGroup {
 export interface ResultsListEvent {
   eventId: number
   ageGroups: ResultsListAgeGroup[]
+  /** Exhibition then disqualified results of every age group, listed after all age groups (like Splash). */
+  unranked: ResultsListAthlete[]
 }
 
 /**
@@ -3973,13 +3975,29 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
   const individualEventIds = selectedEventIds.filter(id => !relayEventIds.includes(id))
 
   const events = new Map<number, Map<number, ResultsListAgeGroup>>()
+  const unrankedByEvent = new Map<number, ResultsListAthlete[]>()
 
   function addRow(r: {
     eventId: number; agegroupId: number | null; ageMin: number | null; ageMax: number | null
     athleteId: number; lastName: string; firstName: string; birthYear: number
-    clubName: string; swimtime: number; dsq?: boolean
+    clubName: string; swimtime: number; status?: 'DSQ' | 'EXH'
   }): void {
     if (r.agegroupId == null) return
+    const athlete: ResultsListAthlete = {
+      athleteId: r.athleteId,
+      lastName: r.lastName,
+      firstName: r.firstName,
+      birthYear: r.birthYear,
+      clubName: r.clubName,
+      swimtime: r.swimtime,
+      ...(r.status ? { status: r.status } : {}),
+    }
+    if (r.status) {
+      const list = unrankedByEvent.get(r.eventId) ?? []
+      list.push(athlete)
+      unrankedByEvent.set(r.eventId, list)
+      return
+    }
     let ageGroups = events.get(r.eventId)
     if (!ageGroups) { ageGroups = new Map(); events.set(r.eventId, ageGroups) }
     let ag = ageGroups.get(r.agegroupId)
@@ -3987,15 +4005,7 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
       ag = { agegroupId: r.agegroupId, ageMin: r.ageMin ?? 0, ageMax: r.ageMax ?? null, athletes: [] }
       ageGroups.set(r.agegroupId, ag)
     }
-    ag.athletes.push({
-      athleteId: r.athleteId,
-      lastName: r.lastName,
-      firstName: r.firstName,
-      birthYear: r.birthYear,
-      clubName: r.clubName,
-      swimtime: r.swimtime,
-      ...(r.dsq ? { dsq: true } : {}),
-    })
+    ag.athletes.push(athlete)
   }
 
   if (individualEventIds.length > 0) {
@@ -4013,10 +4023,10 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
       LEFT JOIN agegroup ag ON ag.agegroupid = r.agegroupid
       WHERE r.swimeventid IN (${clause})
         AND r.swimtime IS NOT NULL AND r.swimtime > 0
-        AND (r.resultstatus IS NULL OR r.resultstatus IN (0, ${RS_DSQ}))
+        AND (r.resultstatus IS NULL OR r.resultstatus IN (0, ${RS_EXH}, ${RS_DSQ}))
         AND h.racestatus = 5
       ORDER BY r.swimeventid, ag.sortcode,
-        CASE WHEN r.resultstatus = ${RS_DSQ} THEN 1 ELSE 0 END,
+        CASE r.resultstatus WHEN ${RS_DSQ} THEN 2 WHEN ${RS_EXH} THEN 1 ELSE 0 END,
         CASE WHEN r.qualcode IS NULL THEN 1 ELSE 0 END, r.qualcode ASC, r.swimtime ASC
     `).all(...params) as Array<{
       eventId: number; agegroupId: number | null; ageMin: number | null; ageMax: number | null; sortcode: number | null
@@ -4028,7 +4038,7 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
         eventId: r.eventId, agegroupId: r.agegroupId, ageMin: r.ageMin, ageMax: r.ageMax,
         athleteId: r.athleteId, lastName: r.lastName ?? '', firstName: r.firstName ?? '',
         birthYear: parseBirthYear(r.birthdate), clubName: r.clubName ?? '', swimtime: r.swimtime,
-        dsq: r.resultstatus === RS_DSQ,
+        status: r.resultstatus === RS_DSQ ? 'DSQ' : r.resultstatus === RS_EXH ? 'EXH' : undefined,
       })
     }
   }
@@ -4047,10 +4057,10 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
       LEFT JOIN agegroup ag ON ag.agegroupid = r.agegroupid
       WHERE r.swimeventid IN (${clause})
         AND r.swimtime IS NOT NULL AND r.swimtime > 0
-        AND (r.resultstatus IS NULL OR r.resultstatus IN (0, ${RS_DSQ}))
+        AND (r.resultstatus IS NULL OR r.resultstatus IN (0, ${RS_EXH}, ${RS_DSQ}))
         AND h.racestatus = 5
       ORDER BY r.swimeventid, ag.sortcode,
-        CASE WHEN r.resultstatus = ${RS_DSQ} THEN 1 ELSE 0 END,
+        CASE r.resultstatus WHEN ${RS_DSQ} THEN 2 WHEN ${RS_EXH} THEN 1 ELSE 0 END,
         CASE WHEN r.qualcode IS NULL THEN 1 ELSE 0 END, r.qualcode ASC, r.swimtime ASC
     `).all(...params) as Array<{
       relayId: number; eventId: number; agegroupId: number | null; ageMin: number | null; ageMax: number | null; sortcode: number | null
@@ -4080,14 +4090,17 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
         eventId: r.eventId, agegroupId: r.agegroupId, ageMin: r.ageMin, ageMax: r.ageMax,
         athleteId: r.relayId, lastName: teamName, firstName: '',
         birthYear: 0, clubName: r.clubName ?? '', swimtime: r.swimtime,
-        dsq: r.resultstatus === RS_DSQ,
+        status: r.resultstatus === RS_DSQ ? 'DSQ' : r.resultstatus === RS_EXH ? 'EXH' : undefined,
       })
     }
   }
 
-  return [...events.entries()].map(([eventId, ageGroups]) => ({
+  const eventIds = new Set([...events.keys(), ...unrankedByEvent.keys()])
+  return [...eventIds].map(eventId => ({
     eventId,
-    ageGroups: [...ageGroups.values()],
+    ageGroups: [...(events.get(eventId)?.values() ?? [])],
+    // EXH before DSQ (stable: age group, then time, as queried)
+    unranked: [...(unrankedByEvent.get(eventId) ?? [])].sort((a, b) => (a.status === 'EXH' ? 0 : 1) - (b.status === 'EXH' ? 0 : 1)),
   }))
 }
 

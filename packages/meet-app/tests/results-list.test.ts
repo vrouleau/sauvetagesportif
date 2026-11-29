@@ -136,17 +136,36 @@ describe('getResultsList age-group scoping', () => {
 })
 
 describe('getResultsList disqualified results', () => {
-  it('lists a DSQ with its time after the ranked results, flagged dsq', () => {
+  it('lists a DSQ with its time in the trailing unranked block', () => {
     const { db, cleanup } = createTestDb()
     try {
       seedSharedEvent(db)
       // Fastest raw time but disqualified (status 3) + a slower valid swimmer in the same group
       db.exec(`INSERT INTO athlete (athleteid, clubid, firstname, lastname, gender, birthdate) VALUES (3, 1, 'Dq', 'Athlete', 2, '2014-01-01')`)
       db.exec(`INSERT INTO swimresult (swimresultid, athleteid, swimeventid, agegroupid, heatid, swimtime, resultstatus) VALUES (3, 3, 1, 10, 1, 20000, 2)`)
-      const ag = getResultsList([1], db)[0].ageGroups.find(a => a.agegroupId === 10)!
-      expect(ag.athletes.map(a => a.athleteId)).toEqual([1, 3])
-      expect(ag.athletes[1]).toMatchObject({ dsq: true, swimtime: 20000 })
-      expect(ag.athletes[0].dsq).toBeFalsy()
+      const ev = getResultsList([1], db)[0]
+      const ag = ev.ageGroups.find(a => a.agegroupId === 10)!
+      expect(ag.athletes.map(a => a.athleteId)).toEqual([1])
+      expect(ev.unranked).toHaveLength(1)
+      expect(ev.unranked[0]).toMatchObject({ athleteId: 3, status: 'DSQ', swimtime: 20000 })
+    } finally {
+      cleanup()
+    }
+  })
+})
+
+describe('getResultsList exhibition results', () => {
+  it('lists EXH then DSQ in a trailing unranked block', () => {
+    const { db, cleanup } = createTestDb()
+    try {
+      seedSharedEvent(db)
+      db.exec(`INSERT INTO athlete (athleteid, clubid, firstname, lastname, gender, birthdate) VALUES (3, 1, 'Dq', 'Athlete', 2, '2014-01-01')`)
+      db.exec(`INSERT INTO athlete (athleteid, clubid, firstname, lastname, gender, birthdate) VALUES (4, 1, 'Ex', 'Athlete', 2, '2014-01-01')`)
+      db.exec(`INSERT INTO swimresult (swimresultid, athleteid, swimeventid, agegroupid, heatid, swimtime, resultstatus) VALUES (3, 3, 1, 10, 1, 20000, 2)`)
+      db.exec(`INSERT INTO swimresult (swimresultid, athleteid, swimeventid, agegroupid, heatid, swimtime, resultstatus) VALUES (4, 4, 1, 10, 1, 25000, 4)`)
+      const ev = getResultsList([1], db)[0]
+      expect(ev.ageGroups.find(a => a.agegroupId === 10)!.athletes.map(a => a.athleteId)).toEqual([1])
+      expect(ev.unranked.map(a => [a.athleteId, a.status])).toEqual([[4, 'EXH'], [3, 'DSQ']])
     } finally {
       cleanup()
     }
