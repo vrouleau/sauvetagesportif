@@ -210,8 +210,8 @@ Check that the headers show the names (15-18, 10-) and that every widened swim h
    through Splash (restored, run on meet day, saved again) still has the key, so restoring that
    file into meet-app brings back the real age groups too. *Confirm on the first real export:
    Splash `.smb` → meet-app restore → groups read 15–18 again.*
-5. **Export dialog.** "N age groups adapted for Splash" plus the entries more than a year too old
-   for their group (to fix before meet day). Restore dialog: "N age groups restored".
+5. **Silent for the user.** No message in the export or restore dialogs: the adaptation is an
+   internal detail of the Splash hand-off.
 
 Not covered, and not in the target flow: a shared PostgreSQL database (Splash reads our rows
 directly, so there is no export step to widen in).
