@@ -1,0 +1,161 @@
+# Splash test session — up-categorized athletes (issue #150)
+
+**Goal:** decide whether meet-app can fix up-categorized (surclassé) swims for Splash by
+**widening the age group in the exported `.smb`** (lower `agemin` / raise `agemax`, keep the
+printed name), instead of faking birthdates. Background: `UPCATEGORIZED_VS_SPLASH.md`.
+
+Target flow: team-app → LXF → meet-app → `.smb` → **Splash (meet day, printed reports, results
+LXF)** → team-app. Everything that matters happens inside Splash, so this session decides the fix.
+
+Time needed: about 1 h 30. Fill in the **Results sheet** at the end as you go.
+
+---
+
+## 0. Preparation
+
+| Item | Detail |
+|---|---|
+| Splash | Same version as the audit (geologix `11.85099`) if possible. Write down the exact version. |
+| Input file | `meet_e2_e6_e7_scanfix.smb`, the meet-app export used in the audit (events 2, 6, 7; groups 15–18 and 19+; `AGEDATE` 2026-12-31; 8 athletes born 2012). |
+| Database | Restore into a **new, empty** Splash database each time a step says "fresh restore". Never use the real meet database. |
+| team-app | A **dev/local** instance (`docker compose up -d`, PIN 314159), not production, for step 6. |
+| Capture | Screenshots or "print to PDF" for every report, plus the files listed in section 8. |
+
+Splash's age for every check below = **age on the meet's age-calculation date (2026-12-31)**.
+First check that this date is still 2026-12-31 in the meet settings. If it is different, recompute the
+birthdates below before starting.
+
+---
+
+## 1. Baseline — when does Splash drop the swims? (T0)
+
+1. Fresh restore of `meet_e2_e6_e7_scanfix.smb`.
+2. **Right after the restore**, before clicking anything else, open event 2 and look at the 8
+   athletes born 2012. Are they under **15–18**, or under "???"/"EXB"/no group?
+3. If they still have their group: open results, run the ranking/places calculation, then print
+   the event 2 results. Note the **first action** after which they lose their group.
+4. Save, close Splash, reopen the database. Look again.
+
+> **Why:** if the swims are already dropped at load, only a `.smb` that is **already widened**
+> gives a real answer to steps 2–4 (editing the group in Splash after the drop may not bring them
+> back). In that case, do steps 2–4 by hand anyway (it still answers the naming and overlap
+> questions), mark the Results sheet, and I will build a tool that writes a pre-widened `.smb`
+> for a second short run.
+
+## 2. Widen + name (T1)
+
+1. Fresh restore.
+2. **Before any other action**, open event 2's age group 15–18 in Splash's editor:
+   - Min age **15 → 14**, max stays 18.
+   - Name/label field (if the editor has one): **`15-18`**. Write down the field's exact label.
+3. Do the same for events 6 and 7.
+4. Check, for event 2:
+   - [ ] The 8 born-2012 athletes are in 15–18 (not "???").
+   - [ ] After the ranking calculation they have a **place** and points, mixed in with the born-2011
+     athletes by time.
+   - [ ] Print the event results: the group header reads **15-18**, not 14-18.
+   - [ ] If the editor has no name field, or the name is ignored, write down what prints.
+5. If T0 showed that the swims are dropped at load and they did **not** come back here, try
+   Splash's own re-assign or recalculation commands (if any), and note which one brings them back.
+
+## 3. Overlap with a younger group (T2) — the step everything else depends on
+
+Same database as T1 (15–18 already widened to 14).
+
+1. In **event 6**, add a real **13–14** age group (same gender as the event). Note where Splash puts it
+   in the group order (before or after 15–18).
+2. Add a test athlete **"TEST Treize"**, born **2012-06-15** (14 on the age date), and enter them
+   in event 6, **13–14**. Enter a time for them.
+3. Check:
+   - [ ] The 8 up-categorized athletes **stay in 15–18**.
+   - [ ] TEST Treize stays in **13–14**.
+   - [ ] Each swim is ranked **once only**: none appears in both groups' results.
+4. Simulate meet-day edits on one up-categorized athlete in event 6:
+   - [ ] Change their time and confirm it. Still in 15–18?
+   - [ ] Set DSQ, then clear it. Still in 15–18?
+   - [ ] Remove them from their heat and put them back (or re-seed the heat). Still in 15–18?
+   - [ ] Run any Splash re-assign, re-sort or recalculation commands. Still in 15–18?
+5. Save, close, reopen. Recheck the boxes above.
+
+## 4. Under-13: season start vs age date (T3)
+
+Our 10-and-under and 11–12 brackets use age at **season start (2026-09-01)**. Splash uses
+2026-12-31. This checks the `agemax` direction of the same fix.
+
+1. In **event 7**, add two age groups: **0–11 named `10-`** (natural 0–10, already widened by
+   one) and **11–12**.
+2. Add **"TEST Dix"**, born **2015-10-15** (10 on Sept 1, 11 on the age date). Enter them in event 7,
+   group **10-**, with a time.
+3. Add **"TEST Onze"**, born **2015-03-01** (11 on both dates). Enter them in event 7, group **11–12**,
+   with a time.
+4. Check:
+   - [ ] TEST Dix stays in **10-** and is ranked there.
+   - [ ] TEST Onze stays in **11–12**.
+   - [ ] Neither is ranked twice.
+   - [ ] Printed header reads **10-** (or whatever the name field shows).
+
+## 5. Printed reports (T4)
+
+Print to PDF, from the same database:
+- [ ] Results of events 2, 6, 7 (all groups)
+- [ ] Medal / podium report, if you use one on meet day
+- [ ] Club points / standings, if you use one on meet day
+
+Check that the headers show the names (15-18, 10-) and that every widened swim has a place.
+
+## 6. Results LXF out of Splash → team-app (T5)
+
+1. Export the results LXF from Splash (the export you normally use after a meet).
+2. Open the LXF in a text editor and find event 2:
+   - [ ] The `AGEGROUP` shows `agemin="14"` and which `name`? Write it down.
+   - [ ] The 8 born-2012 athletes have a `RESULT` **and** a `RANKING` with a place.
+3. In **dev** team-app: Organizer → Importer résultats → that LXF.
+   - [ ] Import succeeds with no error or warning about age groups.
+   - [ ] One born-2012 athlete's history shows the event 2/6/7 results with the right times.
+   - [ ] Their best time was updated, if the time is better.
+
+## 7. Fallback check — DOB shift (T6, only if T2 fails)
+
+1. Fresh restore. Do **not** widen anything.
+2. Change one born-2012 athlete's birthdate to **2011-12-31**.
+3. Check that this athlete keeps their 15–18 group and is ranked (should match the old manual
+   workaround).
+4. Export the results LXF and import it into dev team-app. Check that the result attaches to the
+   **existing** team-app athlete (not a new duplicate), even with the wrong birthdate.
+
+---
+
+## 8. Bring back
+
+- The Splash database after all the tests (`.mdb`, or a Splash `.smb` backup of it)
+- The results LXF from step 6
+- The PDFs from step 5
+- The completed Results sheet below
+- Screenshots of the age-group editor (to see which fields exist: name, min/max, min2/max2, …)
+
+## Results sheet
+
+| # | Question | Result | Notes |
+|---|---|---|---|
+| | Splash version / age date | | |
+| T0 | When are the born-2012 swims dropped? (at load / after action ___ / never) | | |
+| T1 | Widened 14–18 keeps them in the group and ranks them | yes / no | |
+| T1 | Name field exists (label) and prints instead of 14-18 | yes / no | |
+| T2 | Up-categorized stay in 15–18 next to a real 13–14 | yes / no | |
+| T2 | No double ranking | yes / no | |
+| T2 | Survive time edit / DSQ / re-seed / recalculation / reopen | yes / no (which failed) | |
+| T3 | 0–11 "10-" group keeps TEST Dix next to 11–12 | yes / no | |
+| T4 | Reports correct (headers + places) | yes / no | |
+| T5 | Splash LXF has widened AGEGROUP + rankings | yes / no | |
+| T5 | team-app imports it correctly | yes / no | |
+| T6 | DOB shift works and team-app matches the athlete | yes / no / not run | |
+
+## What each outcome means
+
+| Outcome | Implementation |
+|---|---|
+| T1 + T2 + T3 pass | **Export-time widening** in the `.smb` writer only (`smb.ts`, `agegroup` table): widen to the Splash ages of the actual entrants, write the natural name. No change to the meet-app DB. |
+| T1 passes, T2/T3 fail on overlap | Widen only where no other group of the event covers that age. Otherwise **DOB shift at export** for those athletes (T6). |
+| T1 fails (widening ignored or swims not kept) | DOB shift at export for every up-categorized athlete (T6). |
+| Name field missing or ignored | Same plan, but the printed header will read 14-18. Decide whether that is acceptable. |
+| T0: dropped at load and T1 cannot bring them back | Rerun T1–T3 with a pre-widened `.smb` (tool to be built), then decide. |
