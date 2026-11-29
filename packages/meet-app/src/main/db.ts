@@ -1495,12 +1495,18 @@ export async function updateSession(sessionId: number, data: SessionUpdate): Pro
   if (data.roundtotenths !== undefined) { sets.push('roundtotenths=?'); vals.push(data.roundtotenths ? 'T' : 'F') }
 
   if (sets.length === 0) return
+  const yearBefore = competitionYear(db)
   vals.push(sessionId)
   db.prepare(`UPDATE swimsession SET ${sets.join(', ')} WHERE swimsessionid=?`).run(...vals)
+  // AGEDATE follows the competition's year unless set by hand (#157)
+  if (data.startdate !== undefined) followCompetitionYear(db, yearBefore)
 }
 
 export async function deleteSession(sessionId: number): Promise<void> {
-  getLocalDb().prepare(`DELETE FROM swimsession WHERE swimsessionid=?`).run(sessionId)
+  const db = getLocalDb()
+  const yearBefore = competitionYear(db)
+  db.prepare(`DELETE FROM swimsession WHERE swimsessionid=?`).run(sessionId)
+  followCompetitionYear(db, yearBefore)
 }
 
 export async function createBreak(
@@ -2546,8 +2552,9 @@ export async function flushMeet(): Promise<void> {
   const upsert = db.prepare(
     `INSERT INTO bsglobal (name, data) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET data=excluded.data`
   )
-  const year = new Date().getFullYear()
-  const ageDate = `D;${year}1231000000000`
+  // No session left, so this is this year; it follows the first session's
+  // date once one is set (followCompetitionYear, #157).
+  const ageDate = `D;${competitionYear(db)}1231000000000`
   upsert.run('AGEDATE', ageDate)
   // Also into MEETVALUES — bsglobal was fully cleared above, so this is a
   // fresh blob with just this one line. Without it, getMeetValues() (what
@@ -2654,6 +2661,45 @@ export function writeMeetValuesRaw(db: MeetValuesDb, values: MeetValues): void {
   ).run(serializeMeetValues(values))
 }
 
+// ── AGEDATE: Dec 31 of the competition's year ──────────────────────────────────
+// Rulebook §1.1 (Octobre 2026): an athlete's age is the one they have on Dec 31
+// of the year the competition is held in. A meet's default AGEDATE is Dec 31 of
+// its first session's year, not of the year the meet was created (#157): a meet
+// set up in December for a January competition would otherwise put every
+// athlete one category too young. Same rule as team-app's competition_year.
+
+/** Year of the meet's first dated session, else this year. */
+export function competitionYear(db: MeetValuesDb): number {
+  const rows = db.prepare(`SELECT startdate FROM swimsession WHERE startdate IS NOT NULL`).all() as
+    Array<{ startdate: string | number | Date | null }>
+  const dates = rows.map(r => parseOleDate(r.startdate)).filter((d): d is string => !!d).sort()
+  return dates.length ? parseInt(dates[0].slice(0, 4), 10) : new Date().getFullYear()
+}
+
+/** AGEDATE = Dec 31 of `year`: the bsglobal row getSeasonYear reads, and MEETVALUES (the meet editor's field). */
+export function setDefaultAgeDate(db: MeetValuesDb, year: number): void {
+  const ageDate = `D;${year}1231000000000`
+  db.prepare(
+    `INSERT INTO bsglobal (name, data) VALUES ('AGEDATE', ?) ON CONFLICT(name) DO UPDATE SET data=excluded.data`
+  ).run(ageDate)
+  const mv = readMeetValuesRaw(db)
+  mv['AGEDATE'] = ageDate
+  writeMeetValuesRaw(db, mv)
+}
+
+/**
+ * After a session date changes: move AGEDATE to Dec 31 of the new competition
+ * year, unless the organizer set it by hand (anything but empty or Dec 31 of
+ * the year it followed until now).
+ */
+export function followCompetitionYear(db: MeetValuesDb, yearBefore: number): void {
+  const yearAfter = competitionYear(db)
+  if (yearAfter === yearBefore) return
+  const raw = readMeetValues(db)['AGEDATE'] ?? ''
+  const current = raw.slice(0, 8)
+  if (current === '' || current === `${yearBefore}1231`) setDefaultAgeDate(db, yearAfter)
+}
+
 export function getMeetValues(): MeetValues {
   return readMeetValues(getLocalDb())
 }
@@ -2676,6 +2722,9 @@ export function setMeetValues(
   if (updates.NAME) syncStmt.run('MeetName', updates.NAME.value)
   if (updates.CITY) syncStmt.run('MeetCity', updates.CITY.value)
   if (updates.NATION) syncStmt.run('MeetNation', updates.NATION.value)
+  // The organizer's age date is the one categories use (getSeasonYear) and the
+  // LXF exports write — not only the editor's MEETVALUES copy.
+  if (updates.AGEDATE) syncStmt.run('AGEDATE', `D;${updates.AGEDATE.value}`)
   if (updates.COURSE) {
     // The shared editor sends a LENEX name ('LCM'/'SCM'/'SCY'); stored as Splash's code (courses.ts)
     const course = courseFromRequest(updates.COURSE.value)

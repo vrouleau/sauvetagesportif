@@ -55,6 +55,7 @@ from ..meet_config import (
     _get_organizer_club_id, _set_organizer_club_id,
     session_date_conflict,
     increment_club_invite_send_count,
+    competition_year, set_default_age_date, follow_competition_year,
 )
 from ..seed import seed_from_lxf
 from ..best_times import (
@@ -589,6 +590,9 @@ def _replace_current_meet_structure(db: Session, meet, content: bytes, filename:
                      ("meet_fees_json", _json.dumps(meet.meet_fees))]:
         _set_meet_config(db, replace_meetsid, key, val)
     _set_config(db, "age_base_date", meet.age_base_date)
+    if not meet.age_base_date:
+        # A file without <AGEDATE>: Dec 31 of its first session's year (#157)
+        set_default_age_date(db, replace_meetsid, competition_year(db, replace_meetsid))
 
     # Auto-detect meet type from swim style IDs used in *this* upload (>= 600 = beach).
     # Must look at the parsed meet, not the global SwimStyle table — that table now
@@ -695,8 +699,9 @@ def _init_meet_from_template(db: Session, meetsid: int, meet, filename: str) -> 
     AGEDATE, no meet_course, which hid every relay entry-time suggestion.
     """
     import json as _json
-    from datetime import date as _date
-    year = _date.today().year
+    # Dec 31 of the competition's year (rulebook §1.1, #157): the first
+    # session's date when the template carries one, else this year.
+    year = competition_year(db, meetsid)
     for key, val in [("meet_filename", filename),
                      ("meet_uploaded_at", datetime.utcnow().isoformat()),
                      ("meet_name", meet.meet_name),
@@ -1747,6 +1752,7 @@ def update_session(session_id: int, data: dict = Body(default={}), db: Session =
     session = db.get(SwimSession, session_id)
     if not session:
         raise HTTPException(404, "Session not found")
+    year_before = competition_year(db, session.meetsid)
 
     field_map = {
         "name": "name",
@@ -1790,6 +1796,10 @@ def update_session(session_id: int, data: dict = Body(default={}), db: Session =
                     val = datetime(2000, 1, 1, *[int(x) for x in str(val).split(":")[:2]])
             setattr(session, col, val if val != "" else None)
 
+    if "startdate" in data:
+        # AGEDATE follows the competition's year unless set by hand (#157)
+        db.flush()
+        follow_competition_year(db, session.meetsid, year_before)
     db.commit()
     return {"ok": True}
 
@@ -1872,7 +1882,11 @@ def delete_session(session_id: int, db: Session = Depends(get_db)):
         )
     ).delete(synchronize_session=False)
     db.query(SwimEvent).filter(SwimEvent.swimsessionid == session_id).delete()
+    meetsid = session.meetsid
+    year_before = competition_year(db, meetsid)
     db.delete(session)
+    db.flush()
+    follow_competition_year(db, meetsid, year_before)
     db.commit()
     return {"ok": True}
 

@@ -89,4 +89,6 @@ Black zip-tie requirement removed; informational only.
 
 ## 4. Open question for the owner
 
-The new edition does not state an explicit effective date or transition for athletes registered under the old rule mid-season. If a pool season spans Sept 2026 → spring 2027, `getSeasonYear` (AGEDATE year) already anchors to the season's start year, so brackets are stable within a season either way.
+The new edition does not state an explicit effective date or transition for athletes registered under the old rule mid-season.
+
+Brackets are **not** anchored to the season's start year. §1.1 takes the age on Dec 31 of the year *the competition is held in*, so a pool season spanning Sept 2026 → spring 2027 puts an athlete in one category at the fall meets and possibly the next one up from January. That's by rule; coaches who want an athlete to stay with the same group use surclassement (§1.4, #150, #152). Each meet's `AGEDATE` (read by `getSeasonYear` / `age_base_date`) defaults to Dec 31 of its first session's year and follows that date while the organizer hasn't typed one by hand; with no session date yet it falls back to the creation year (#157). The meet editor warns when `AGEDATE`'s year differs from the first session's.

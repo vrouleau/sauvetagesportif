@@ -40,7 +40,7 @@ import {
   pickAgeGroupForAthlete, athleteMatchingAge, upCategoryAllowed, listOffCategoryEntries,
   saveRelayResult, removeRelayFromHeat, assignRelayToHeatLane, swapRelayLanes,
   getAvailableAthletesForEvent, getAvailableRelayTeamsForEvent,
-  createSession, deleteSession, updateSession,
+  createSession, deleteSession, updateSession, competitionYear, setDefaultAgeDate,
   createBreak,
   createEvent, deleteEvent, updateEvent,
   createAgeGroup, deleteAgeGroup, updateAgeGroup, moveAgeGroup,
@@ -1645,6 +1645,9 @@ ipcMain.handle('file:new-meet', async (event, meetType?: string, lang?: string) 
     summary.sessions = 0
     summary.events = 0
     summary.ageGroups = 0
+    // The template's own <AGEDATE> is a stale year: a new meet takes Dec 31 of
+    // this year until its first session gets a date (#157, followCompetitionYear)
+    setDefaultAgeDate(db, competitionYear(db))
 
     // Set MEET_TYPE in BSGLOBAL
     db.prepare(

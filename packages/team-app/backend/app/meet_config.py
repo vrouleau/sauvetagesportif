@@ -196,6 +196,49 @@ def _update_meetvalue(db: Session, key: str, typed_value: str, meetsid: int | No
     write_meetvalues(db, meetsid, existing, drop_empty=True)
 
 
+# ── Age date (AGEDATE) ───────────────────────────────────────────────────────
+# Rulebook §1.1 (Octobre 2026): an athlete's age is the one they have on Dec 31
+# of the year *the competition is held in*. A meet's default AGEDATE is Dec 31
+# of its first session's year, not of the year the meet was created (#157): a
+# meet set up in December for a January competition would otherwise compute
+# every category one year too young.
+
+def competition_year(db: Session, meetsid: int | None) -> int:
+    """Year of the meet's first dated session, else this year."""
+    from datetime import date as _date
+    dates = []
+    if meetsid is not None:
+        for (d,) in db.query(SwimSession.startdate).filter(
+                SwimSession.meetsid == meetsid, SwimSession.startdate.isnot(None)):
+            iso = d.isoformat() if hasattr(d, "isoformat") else str(d)
+            if iso[:4].isdigit():
+                dates.append(iso[:10])
+    if dates:
+        return int(min(dates)[:4])
+    return _date.today().year
+
+
+def set_default_age_date(db: Session, meetsid: int | None, year: int) -> None:
+    """AGEDATE = Dec 31 of `year`: MEETVALUES plus the app-level age_base_date."""
+    _set_config(db, "age_base_date", f"{year}-12-31")
+    if meetsid:
+        _update_meetvalue(db, "AGEDATE", f"D;{year}1231000000000", meetsid=meetsid)
+
+
+def follow_competition_year(db: Session, meetsid: int | None, year_before: int) -> None:
+    """After a session date changes: move AGEDATE to Dec 31 of the new
+    competition year, unless the organizer set AGEDATE by hand (anything but
+    empty or Dec 31 of the year it followed until now)."""
+    if meetsid is None:
+        return
+    year_after = competition_year(db, meetsid)
+    if year_after == year_before:
+        return
+    current = (read_meetvalues(db, meetsid).get("AGEDATE") or "")[:8]
+    if current in ("", f"{year_before}1231"):
+        set_default_age_date(db, meetsid, year_after)
+
+
 # ── Meet course (pool length) ────────────────────────────────────────────────
 # One meet's course lives in three places: meet_config `meet_course` (LENEX
 # string, the canonical value every reader uses), `meets.course` (Splash int,
