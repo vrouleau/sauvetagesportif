@@ -606,6 +606,7 @@ function HistoricalView() {
   }
 
   return (
+    <div className="h-full overflow-y-auto">
     <div className="p-4 max-w-2xl mx-auto">
       <h2 className="text-lg font-medium mb-4">
         {lang === 'fr' ? 'Compétitions passées' : 'Past Competitions'}
@@ -619,6 +620,78 @@ function HistoricalView() {
           </div>
         ))}
       </div>
+      <NewBestTimesSection />
+    </div>
+    </div>
+  )
+}
+
+/** Best times beaten at the most recent archived meet (GET /api/results/new-best-times). */
+function NewBestTimesSection() {
+  const { lang } = useLang()
+  const fr = lang === 'fr'
+  const [data, setData] = useState(null)
+
+  useEffect(() => {
+    fetch('/api/results/new-best-times')
+      .then(r => (r.ok ? r.json() : null))
+      .then(setData)
+      .catch(() => setData(null))
+  }, [])
+
+  if (!data?.meet) return null
+  const { meet, rows } = data
+
+  return (
+    <div className="mt-6">
+      <h2 className="text-lg font-medium">
+        {fr ? 'Nouveaux meilleurs temps de la dernière compétition' : 'New Best Times from Last Meet'}
+      </h2>
+      <p className="text-xs text-gray-500 mb-2">
+        {meet.name} · {meet.date} · {meet.course === 'SCM' ? '25 m' : '50 m'}
+        {' · '}
+        {fr ? `${rows.length} meilleurs temps battus` : `${rows.length} best times beaten`}
+      </p>
+      {rows.length === 0 ? (
+        <p className="text-sm text-gray-500">
+          {fr ? 'Aucun meilleur temps battu.' : 'No best time was beaten.'}
+        </p>
+      ) : (
+        <div className="bg-white rounded-lg border overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 text-xs text-gray-600">
+              <tr>
+                <th className="text-left px-2 py-1.5">{fr ? 'Athlète' : 'Athlete'}</th>
+                <th className="text-left px-2 py-1.5">Club</th>
+                <th className="text-right px-2 py-1.5">{fr ? 'Ancien MT' : 'Previous BT'}</th>
+                <th className="text-right px-2 py-1.5">{fr ? 'Nouveau' : 'New'}</th>
+                <th className="text-right px-2 py-1.5">{fr ? 'Gain' : 'Gain'}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <Fragment key={`${r.style_id}-${r.athlete}`}>
+                  {(i === 0 || rows[i - 1].style_id !== r.style_id) && (
+                    <tr className="bg-blue-50">
+                      <td colSpan={5} className="px-2 py-1 font-medium text-blue-800">{r.style_name}</td>
+                    </tr>
+                  )}
+                  <tr className="border-t">
+                    <td className="px-2 py-1">{r.athlete}</td>
+                    <td className="px-2 py-1 text-gray-500">{r.club}</td>
+                    <td className="px-2 py-1 text-right font-mono">
+                      {formatTime(r.previous_ms)}
+                      {r.previous_date && <span className="block text-[10px] text-gray-400 font-sans">{r.previous_date}</span>}
+                    </td>
+                    <td className="px-2 py-1 text-right font-mono font-medium">{formatTime(r.new_ms)}</td>
+                    <td className="px-2 py-1 text-right font-mono text-green-700">−{(r.gain_ms / 1000).toFixed(2)}</td>
+                  </tr>
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   )
 }

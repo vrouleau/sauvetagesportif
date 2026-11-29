@@ -111,6 +111,7 @@ One resolver (`best_times.py`) feeds registration, the public Best Times page an
 | `GET /api/admin/historical-meets` | List historical meets (Team Manager schema) | Admin |
 | `DELETE /api/admin/historical-meets/{id}` | Delete a historical meet | Admin |
 | `POST /api/import-results-lxf` | Import results .lxf as historical meet; organizer path also resets current meet + PINs + clears organizer. Guards (before any write): 400 `not_results_file` if no RESULT has a time/status; 400 `beach_results_not_archived` if the file uses any beach style (also on `admin/import-historical`; close a beach meet with `admin/close-meet-without-results`); 409 `meet_mismatch` (override `?force_meet=true`, separate from `?force`) if the file's meet name or event ids don't match the open meet being closed — see `lxf_to_team.py` | Organizer/Admin |
+| `GET /api/results/new-best-times` | Best times beaten at the latest archived meet (Historical tab section) — see `best-times` skill | Public |
 | `GET /api/athletes` | Athlete list | Any authenticated |
 | `POST /api/invoices/pdf-zip` | ZIP of invoice PDFs (`{club_ids}`) | Organizer/Admin |
 | `GET /api/invoices/quickbooks-export/options` | The export form's remembered values (defaults until the first export) | Organizer/Admin |

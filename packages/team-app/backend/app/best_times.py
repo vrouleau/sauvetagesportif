@@ -282,6 +282,87 @@ def get_public_best_times(db: Session, max_age_months: int = 18) -> dict:
     return {"styles": styles, "clubs": clubs, "course": course}
 
 
+def get_new_best_times_last_meet(db: Session, max_age_months: int = 18) -> dict | None:
+    """Best times beaten at the most recent archived pool meet.
+
+    Powers the "New best times from last meet" section of the public
+    Historical tab. For each official, non-HC result of that meet, the
+    athlete's previous best time is what the resolver would have given just
+    before the meet: results from other meets and coach rows entered before
+    the meet's start, with the expiry window measured from the meet's start.
+    Rows are the results faster than that previous best; a first time in an
+    event (no previous best) isn't listed.
+
+    Limitation: when refresh_best_times_from_meet lowered a pre-meet coach
+    row to this meet's result, the coach's old value is gone (the row now
+    carries the meet's date) and the previous best falls back to results.
+
+    Returns None when no meet is archived, else {"meet": {...}, "rows": [...]}
+    with rows sorted by style name, then athlete.
+    """
+    meet = (db.query(Meet).filter(Meet.meetstate == 3)
+            .order_by(Meet.mindate.desc(), Meet.meetsid.desc()).first())
+    if not meet:
+        return None
+    start = meet.mindate.date() if isinstance(meet.mindate, datetime) else (meet.mindate or date.today())
+    cutoff = _cutoff_date(max_age_months, start)
+    course_free = course_free_style_ids(db)
+    team_styles = team_style_ids(db)
+    previous = _resolve(
+        _eligible_results(db, cutoff).filter(
+            or_(Result.meetsid.is_(None), Result.meetsid != meet.meetsid),
+            # nothing swum after this meet started counts as "previous"
+            func.coalesce(Result.eventdate, Meet.mindate, type_=DateTime)
+            < datetime.combine(start, datetime.min.time()),
+        ).all(),
+        _valid_coach_rows(db, cutoff).filter(
+            AthleteBestTime.entered_date < datetime.combine(start, datetime.min.time()),
+        ).all(),
+        course_free,
+        team_styles,
+    )
+
+    # Fastest official result per (member, style) at this meet.
+    swum: dict[tuple[int, int], int] = {}
+    for r in _eligible_results(db, cutoff).filter(Result.meetsid == meet.meetsid).all():
+        key = (r.membersid, r.stylesid)
+        if r.stylesid in team_styles:
+            continue
+        if key not in swum or r.totaltime < swum[key]:
+            swum[key] = r.totaltime
+
+    course = _course_str(meet.course) or "LCM"
+    rows = []
+    for (member_id, style_id), new_ms in swum.items():
+        prev = pick_course(previous.get(member_id, {}).get(str(style_id), {}),
+                           course, style_id in course_free)
+        if not prev or new_ms >= prev["time_ms"]:
+            continue
+        member = db.get(Member, member_id)
+        style = db.get(SwimStyle, style_id)
+        club = member.club if member else None
+        rows.append({
+            "style_id": style_id,
+            "style_name": style.name if style else f"ID{style_id}",
+            "athlete": f"{member.lastname}, {member.firstname}" if member else "?",
+            "club": (club.code or club.name) if club else "",
+            "previous_ms": prev["time_ms"],
+            "previous_date": prev["date"],
+            "new_ms": new_ms,
+            "gain_ms": prev["time_ms"] - new_ms,
+        })
+    rows.sort(key=lambda r: (r["style_name"], r["athlete"]))
+    return {
+        "meet": {
+            "id": meet.meetsid,
+            "name": meet.name,
+            "date": start.isoformat(),
+            "course": course,
+        },
+        "rows": rows,
+    }
+
+
 def get_best_time(
     db: Session,
     member_id: int,
@@ -511,9 +592,9 @@ def refresh_best_times_from_meet(db: Session, meetsid: int) -> int:
 # --- Internal helpers ---
 
 
-def _cutoff_date(max_age_months: int) -> date:
-    """Calculate the cutoff date for expiry."""
-    today = date.today()
+def _cutoff_date(max_age_months: int, today: date | None = None) -> date:
+    """Calculate the cutoff date for expiry (relative to `today`, default now)."""
+    today = today or date.today()
     year = today.year
     month = today.month - max_age_months
     while month <= 0:
