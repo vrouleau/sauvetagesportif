@@ -182,7 +182,7 @@ def test_prelim_final_follows_the_heat_count(tmp_path):
         if rnd == ROUND_FIN:
             continue
         heats = math.ceil(entries.get(eventid, 0) / lanes)
-        if heats > 8:
+        if heats > 6:
             assert rnd == ROUND_PRE and number in finals_by_number, f"event {number}: {heats} heats"
             saw_split = True
         else:

@@ -38,7 +38,7 @@ What it generates:
     Open — see config/age-group-rules.json / ageGroupRules.ts; "Masters" is
     a display-only bracket with no canonical age threshold in this app's
     rule engine, so it's intentionally not generated here).
-  - An individual (relaycount=1) event whose entries need more than 8 heats
+  - An individual (relaycount=1) event whose entries need more than 6 heats
     (ceil(entries / --lanes), all age groups together) becomes a Prelim+Final
     pair (round PRE/FIN, linked via preveventid); every other one stays a
     Finale directe (round TIM).
@@ -103,7 +103,7 @@ REQUIRED_NATIVE_COUNT = 2  # packages/shared-ui/src/logic/relayRules.ts
 
 # An individual event needing more heats than this is run as Prelim -> Final
 # instead of a Finale directe (timed final).
-MAX_TIMED_FINAL_HEATS = 8
+MAX_TIMED_FINAL_HEATS = 6
 DEFAULT_LANES = 8
 
 

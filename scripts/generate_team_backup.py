@@ -46,7 +46,7 @@ Options:
   --serc none|setup|scored   none (default): no SERC teams. setup: SERC relay teams (pool only),
                          config and draw orders. scored: setup + judges' scores + a few
                          disqualifications.
-  --lanes N              Lanes per heat; an individual event needing more than 8 heats
+  --lanes N              Lanes per heat; an individual event needing more than 6 heats
                          (ceil(entries / lanes)) is a Prelim -> Final, else a Finale directe.
 """
 

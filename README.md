@@ -117,7 +117,7 @@ npm run gen:team-backup -- --clubs 8 --athletes 150 --type pool --allow-upcat of
 - `--type pool|beach`, `--seed N` (reproducible), `--season-year Y`
 - `--allow-upcat on|off` — "Permettre le surclassement" (`ALLOWUPCATEGORY`); *on* (default) enters about 20 % of the athletes who may be up-categorized one category up
 - `--serc none|setup|scored` — SERC teams, draws and judges' scores (pool only)
-- `--lanes N` — an individual event needing more than 8 heats (`ceil(entries / lanes)`) is a Prelim → Final, otherwise a Finale directe
+- `--lanes N` — an individual event needing more than 6 heats (`ceil(entries / lanes)`) is a Prelim → Final, otherwise a Finale directe
 
 To load it: Admin → *Restore DB* in SauvetageTeam. To get it into SauvetageMeet, use the normal round trip: Organizer → *Télécharger LXF*, then File → *Importer LENEX* in the meet app (needs the Python packages of `packages/team-app/backend/requirements.txt`).
 

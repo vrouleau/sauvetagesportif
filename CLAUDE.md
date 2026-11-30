@@ -100,7 +100,7 @@ scripts/
                              --type pool|beach --output FILE.lxf [--seed N]
                              Pairs with packages/meet-app/scripts/generate_results.py (see
                              packages/meet-app/CLAUDE.md) to fill in realistic results afterward.
-                             An individual event needing more than 8 heats (ceil(entries / --lanes,
+                             An individual event needing more than 6 heats (ceil(entries / --lanes,
                              default 8)) becomes a Prelim+Final, else a Finale directe.
   generate_team_backup.py  — Testing tool: generates a complete team-app SQLite backup (structure,
                              clubs, athletes, registrations, relay teams, optional SERC data) —
