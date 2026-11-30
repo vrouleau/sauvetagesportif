@@ -1064,7 +1064,9 @@ function generateResultsListPdfHtml(
     }
 
     for (const ag of ageGroups) {
-      html += `<div class="ag-hdr">${esc(formatAgeRange(ag.ageMin, ag.ageMax))}</div>
+      // Final rounds read "Finale, 15 - 18 ans" like Splash; other rounds just the age range
+      const agTitle = (s.phase === 'Finale' ? tx('Finale', 'Final') + ', ' : '') + formatAgeRange(ag.ageMin, ag.ageMax)
+      html += `<div class="ag-hdr">${esc(agTitle)}</div>
 <table width="100%" cellspacing="0" cellpadding="1" border="0" class="res-table">
 ${(() => { let rank = 0; return ag.athletes.map((a) => resultRow(a, `${++rank}.`)).join('\n') })()}
 </table>
