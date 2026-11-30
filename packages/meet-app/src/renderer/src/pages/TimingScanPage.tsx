@@ -46,7 +46,9 @@ const SCAN_DEBUG = (() => {
   if (import.meta.env.VITE_SCAN_DEBUG === '1') return true
   try { return localStorage.getItem('timing-scan-debug') === '1' } catch { return false }
 })()
-const BARCODE_RE = /^E(\d+)-U(\d+)-H(\d+)-L(\d+)$/
+/** localStorage key remembering the camera chosen for scanning. */
+const CAMERA_ID_KEY = 'timing-scan-camera-id'
+const BARCODE_RE =/^E(\d+)-U(\d+)-H(\d+)-L(\d+)$/
 /** Printed on blank strips: `FV-<batch>-<nn>` (see blankTimingSheet.ts). */
 const BLANK_CODE_RE = /^FV-([2-9A-HJ-NP-Z]{4}-\d{2,3})$/
 
@@ -118,6 +120,10 @@ export default function TimingScanPage() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const [cameraActive, setCameraActive] = useState(false)
   const [cameraError, setCameraError] = useState<string | null>(null)
+  const [cameras, setCameras] = useState<MediaDeviceInfo[]>([])
+  const [cameraId, setCameraId] = useState<string>(() => {
+    try { return localStorage.getItem(CAMERA_ID_KEY) || '' } catch { return '' }
+  })
   const [scanCount, setScanCount] = useState(0)
   const [lastBarcode, setLastBarcode] = useState<string | null>(null)
   const [flash, setFlash] = useState(false)
@@ -140,15 +146,36 @@ export default function TimingScanPage() {
     })
   }, [scanCount])
 
+  // Camera choice (remembered between sessions). Labels are only exposed once permission is granted,
+  // so the list is refreshed after each start and whenever a device is plugged/unplugged.
+  const refreshCameras = useCallback(async () => {
+    try {
+      const all = await navigator.mediaDevices.enumerateDevices()
+      setCameras(all.filter((d) => d.kind === 'videoinput'))
+    } catch { /* keep the previous list */ }
+  }, [])
+
+  useEffect(() => {
+    void refreshCameras()
+    const md = navigator.mediaDevices
+    md?.addEventListener?.('devicechange', refreshCameras)
+    return () => md?.removeEventListener?.('devicechange', refreshCameras)
+  }, [refreshCameras])
+
   // Start camera
-  const startCamera = useCallback(async () => {
+  const startCamera = useCallback(async (deviceId?: string) => {
     try {
       setCameraError(null)
       // Ask for Full HD: handwritten digits need more pixels than the barcode does.
+      // `ideal` (not `exact`) so a remembered camera that is unplugged falls back to the default.
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+        video: {
+          ...(deviceId ? { deviceId: { ideal: deviceId } } : {}),
+          width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 },
+        },
       })
       streamRef.current = stream
+      void refreshCameras()
       await tuneTrack(stream.getVideoTracks()[0])
       if (videoRef.current) {
         videoRef.current.srcObject = stream
@@ -163,7 +190,7 @@ export default function TimingScanPage() {
     } catch (err) {
       setCameraError(err instanceof Error ? err.message : 'Impossible d\'accéder à la caméra')
     }
-  }, [])
+  }, [refreshCameras])
 
   // Stop camera
   const stopCamera = useCallback(() => {
@@ -179,6 +206,28 @@ export default function TimingScanPage() {
   }, [])
 
   useEffect(() => { return () => { stopCamera() } }, [stopCamera])
+
+  const cameraPicker = (
+    <select
+      value={cameras.some((c) => c.deviceId === cameraId) ? cameraId : ''}
+      onChange={(e) => {
+        const id = e.target.value
+        setCameraId(id)
+        try { localStorage.setItem(CAMERA_ID_KEY, id) } catch { /* ignore */ }
+        if (cameraActive) {
+          stopCamera()
+          void startCamera(id || undefined)
+        }
+      }}
+      className="px-2 py-1 text-xs border border-gray-300 rounded bg-white text-gray-900 max-w-xs"
+      title="Caméra"
+    >
+      <option value="">Caméra par défaut</option>
+      {cameras.map((c, i) => (
+        <option key={c.deviceId || i} value={c.deviceId}>{c.label || `Caméra ${i + 1}`}</option>
+      ))}
+    </select>
+  )
 
   // Barcode scanning loop
   useEffect(() => {
@@ -400,9 +449,10 @@ export default function TimingScanPage() {
 
         {/* Inactive overlay */}
         {!cameraActive && (
-          <div className="absolute inset-0 flex items-center justify-center bg-gray-900">
+          <div className="absolute inset-0 flex flex-col gap-3 items-center justify-center bg-gray-900">
+            {cameraPicker}
             <button
-              onClick={startCamera}
+              onClick={() => startCamera(cameraId || undefined)}
               className="px-6 py-3 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm font-medium"
             >
               Activer la caméra
@@ -465,7 +515,8 @@ ERR commit=${dbg.commitErr || '-'}`}
 
       {/* Controls */}
       {cameraActive && (
-        <div className="flex justify-center gap-3">
+        <div className="flex justify-center items-center gap-3">
+          {cameraPicker}
           <button
             onClick={stopCamera}
             className="px-4 py-1 bg-gray-600 text-white text-xs rounded hover:bg-gray-700"
