@@ -44,6 +44,20 @@ export interface TimingSheetLane {
   clubCode?: string
   /** Printed instead of "Série N" — final heats read "Finale A, 15-18" like Splash */
   heatLabel?: string
+  /** Simulated hand-written content (test sheets only — scripts/generate_results.py --sheets-pdf) */
+  handwriting?: SheetHandwriting
+}
+
+/** What a lane judge could have written on a strip. Times are "M:SS.HH". */
+export interface SheetHandwriting {
+  chrono1?: string
+  chrono2?: string
+  initials?: [string, string]
+  /** A ticked DNS / DNF box, or DSQ with its code in the code box */
+  flag?: 'DNS' | 'DNF' | 'DSQ'
+  dsqCode?: string
+  /** Seeds the pen jitter, so the same input always draws the same sheet */
+  seed?: number
 }
 
 export interface TimingSheetPage {
@@ -155,6 +169,14 @@ const SHEET_STYLES = `
       .digit-labels { display: flex; gap: 4pt; margin-left: 0.65in; margin-top: 1pt; }
       .digit-labels span { text-align: center; font-size: 7pt; color: #999; }
       .digit-labels .sep-space { width: 0.14in; }
+      /* Simulated handwriting (SheetHandwriting): a pen font, jittered per mark */
+      .ink { font-family: 'Ink Free', 'Segoe Print', 'Bradley Hand', 'Comic Sans MS', cursive; color: #1a2a8a; display: inline-block; line-height: 1; }
+      .time-line, .sig-line, .code-box, .flag-box { position: relative; }
+      .time-line .ink { position: absolute; left: 0; right: 0; bottom: 2pt; text-align: center; font-size: 24pt; }
+      .sig-line .ink { position: absolute; left: 0.2in; bottom: 3pt; font-size: 18pt; }
+      .code-box .ink { position: absolute; left: 0; right: 0; top: 0; text-align: center; font-size: 15pt; }
+      .flag-box .ink { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+      .flag-box { font-size: 17pt; line-height: 1; }
       .reg-mark { position: absolute; width: 6pt; height: 6pt; background: #000; }
       .reg-tl { top: 3pt; left: 3pt; }
       .reg-tr { top: 3pt; right: 3pt; }
@@ -174,28 +196,52 @@ const SHEET_STYLES = `
     </style>
 `
 
-/** One chrono row: M : SS . HH on underlines. */
-const chronoRowHtml = (label: string): string => `
+/** Deterministic pen jitter in [-1, 1) for the n-th mark of a sheet. */
+const jitter = (seed: number, n: number): number => {
+  const x = Math.sin(seed * 12.9898 + n * 78.233) * 43758.5453
+  return (x - Math.floor(x)) * 2 - 1
+}
+
+/** A hand-written mark: slightly rotated, shifted and resized. */
+const ink = (text: string, seed: number, n: number, amp = 1): string =>
+  `<span class="ink" style="transform: translate(${(jitter(seed, n) * 3 * amp).toFixed(1)}pt, ${(jitter(seed, n + 50) * 2 * amp).toFixed(1)}pt) rotate(${(jitter(seed, n + 99) * 4).toFixed(1)}deg); font-size: ${(100 + jitter(seed, n + 7) * 8).toFixed(0)}%">${escHtml(text)}</span>`
+
+/** "1:05.32" → its three hand-written groups. */
+const splitTime = (t?: string): [string, string, string] | null => {
+  const m = t?.match(/^(\d+):(\d{2})\.(\d{2})$/)
+  return m ? [m[1], m[2], m[3]] : null
+}
+
+/** One chrono row: M : SS . HH on underlines (hand-filled when `time` is given). */
+const chronoRowHtml = (label: string, time?: string, initials?: string, seed = 0, n = 0): string => {
+  const g = splitTime(time)
+  const mark = (v: string | undefined, k: number): string => (v ? ink(v, seed, n + k) : '')
+  return `
   <div class="judge-row">
     <div class="judge-label">${label}</div>
     <div class="digit-row">
-      <div class="time-line time-m"></div>
+      <div class="time-line time-m">${mark(g?.[0], 0)}</div>
       <div class="separator">:</div>
-      <div class="time-line time-ss"></div>
+      <div class="time-line time-ss">${mark(g?.[1], 1)}</div>
       <div class="separator">.</div>
-      <div class="time-line time-hh"></div>
+      <div class="time-line time-hh">${mark(g?.[2], 2)}</div>
     </div>
     <div class="sig">
       <span class="sig-label">Initiales</span>
-      <span class="sig-line"></span>
+      <span class="sig-line">${mark(initials, 3)}</span>
     </div>
   </div>`
+}
 
 /** Chrono 1 / Chrono 2 rows (M:SS.HH) — shared by barcoded and blank strips. */
-const CHRONO_ROWS_HTML = `
+const chronoRowsHtml = (hw?: SheetHandwriting): string => {
+  const seed = hw?.seed ?? 0
+  const tick = (flag: 'DNS' | 'DNF'): string => (hw?.flag === flag ? ink('X', seed, 20 + flag.length + (flag === 'DNS' ? 0 : 5), 0.3) : '')
+  const code = hw?.flag === 'DSQ' && hw.dsqCode ? ink(hw.dsqCode, seed, 40) : ''
+  return `
 <div class="judges-section">
-  ${chronoRowHtml('Chrono 1')}
-  ${chronoRowHtml('Chrono 2')}
+  ${chronoRowHtml('Chrono 1', hw?.chrono1, hw?.initials?.[0], seed, 0)}
+  ${chronoRowHtml('Chrono 2', hw?.chrono2, hw?.initials?.[1], seed, 10)}
   <div class="labels-row">
     <div class="digit-labels">
       <span class="time-m">min</span>
@@ -205,13 +251,15 @@ const CHRONO_ROWS_HTML = `
       <span class="time-hh">1/100</span>
     </div>
     <div class="status-flags">
-      <span class="flag"><span class="flag-box"></span>DNS</span>
-      <span class="flag"><span class="flag-box"></span>DNF</span>
-      <span class="flag">DSQ<span class="code-box"></span></span>
+      <span class="flag"><span class="flag-box">${tick('DNS')}</span>DNS</span>
+      <span class="flag"><span class="flag-box">${tick('DNF')}</span>DNF</span>
+      <span class="flag">DSQ<span class="code-box">${code}</span></span>
     </div>
   </div>
 </div>
 `
+}
+const CHRONO_ROWS_HTML = chronoRowsHtml()
 
 /**
  * Generate the HTML content for timing sheets (portrait, 3 strips/page).
@@ -246,7 +294,7 @@ export function generateTimingSheetsHtml(heatPages: TimingSheetPage[]): string {
             ${barcodeSvg}
             <div class="barcode-text">${barcodeValue}</div>
           </div>
-          ${CHRONO_ROWS_HTML}
+          ${chronoRowsHtml(strip.handwriting)}
         </div>
       `
     }).join('<div class="cut-line"></div>')

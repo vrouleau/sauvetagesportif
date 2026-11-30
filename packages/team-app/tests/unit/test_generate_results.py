@@ -4,22 +4,30 @@
 from __future__ import annotations
 
 import sqlite3
+import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 SCRIPT = Path(__file__).resolve().parents[4] / "packages" / "meet-app" / "scripts" / "generate_results.py"
 
 DDL = """
 CREATE TABLE bsglobal (name TEXT, data TEXT);
-CREATE TABLE swimstyle (swimstyleid INTEGER PRIMARY KEY, distance INTEGER, relaycount INTEGER);
-CREATE TABLE swimevent (swimeventid INTEGER PRIMARY KEY, swimstyleid INTEGER, internalevent TEXT);
-CREATE TABLE heat (heatid INTEGER PRIMARY KEY, racestatus INTEGER);
-CREATE TABLE dsqitem (dsqitemid INTEGER PRIMARY KEY, appliesto TEXT);
+CREATE TABLE swimstyle (swimstyleid INTEGER PRIMARY KEY, distance INTEGER, relaycount INTEGER, name TEXT);
+CREATE TABLE swimevent (swimeventid INTEGER PRIMARY KEY, swimstyleid INTEGER, internalevent TEXT,
+  eventnumber INTEGER, roundname TEXT);
+CREATE TABLE athlete (athleteid INTEGER PRIMARY KEY, clubid INTEGER, firstname TEXT, lastname TEXT);
+CREATE TABLE club (clubid INTEGER PRIMARY KEY, code TEXT, name TEXT);
+CREATE TABLE heat (heatid INTEGER PRIMARY KEY, racestatus INTEGER, heatnumber INTEGER, name TEXT);
+CREATE TABLE dsqitem (dsqitemid INTEGER PRIMARY KEY, code TEXT, appliesto TEXT);
 CREATE TABLE swimresult (swimresultid INTEGER PRIMARY KEY, swimeventid INTEGER, heatid INTEGER,
-  entrytime INTEGER, swimtime INTEGER, resultstatus INTEGER, dsqitemid INTEGER, reactiontime INTEGER);
+  entrytime INTEGER, swimtime INTEGER, resultstatus INTEGER, dsqitemid INTEGER, reactiontime INTEGER,
+  athleteid INTEGER, lane INTEGER);
 CREATE TABLE relay (relayid INTEGER PRIMARY KEY, swimeventid INTEGER, heatid INTEGER,
-  entrytime INTEGER, swimtime INTEGER, resultstatus INTEGER, dsqitemid INTEGER);
+  entrytime INTEGER, swimtime INTEGER, resultstatus INTEGER, dsqitemid INTEGER, lane INTEGER, name TEXT, clubid INTEGER);
 CREATE TABLE split (swimresultid INTEGER, distance INTEGER, swimtime INTEGER);
 CREATE TABLE relaysplit (relayid INTEGER, distance INTEGER, swimtime INTEGER);
 """
@@ -30,18 +38,20 @@ def _db(tmp_path, meet_type="POOL"):
     con = sqlite3.connect(path)
     con.executescript(DDL)
     con.execute("INSERT INTO bsglobal VALUES ('MEET_TYPE', ?)", (meet_type,))
-    con.executemany("INSERT INTO swimstyle VALUES (?,?,?)", [(1, 200, 1), (2, 50, 4)])
-    con.executemany("INSERT INTO swimevent VALUES (?,?,'F')", [(10, 1), (20, 2)])
-    con.executemany("INSERT INTO heat VALUES (?,?)", [(100, 2), (200, 2), (300, 5)])
-    con.execute("INSERT INTO dsqitem VALUES (1,'I'), (2,'R')")
+    con.executemany("INSERT INTO swimstyle VALUES (?,?,?,?)", [(1, 200, 1, "200m Obstacles"), (2, 50, 4, "4x50m Relais")])
+    con.executemany("INSERT INTO swimevent VALUES (?,?,'F',?,NULL)", [(10, 1, 1), (20, 2, 2)])
+    con.executemany("INSERT INTO heat VALUES (?,?,?,NULL)", [(100, 2, 1), (200, 2, 1), (300, 5, 2)])
+    con.execute("INSERT INTO dsqitem VALUES (1,'7','I'), (2,'9','R')")
     rows = [(i, 10, 100, 120000, None, None) for i in range(1, 41)]
     rows += [(41, 10, 100, 120000, 0, 4),      # exhibition: keeps status 4
              (42, 10, 100, 120000, 0, 3),      # already DNS: untouched
              (43, 10, 300, 120000, 0, None)]   # validated heat: untouched
-    con.executemany("INSERT INTO swimresult (swimresultid, swimeventid, heatid, entrytime, swimtime, resultstatus) "
-                    "VALUES (?,?,?,?,?,?)", rows)
-    con.executemany("INSERT INTO relay (relayid, swimeventid, heatid, entrytime) VALUES (?,20,200,90000)",
-                    [(i,) for i in range(1, 6)])
+    con.executemany("INSERT INTO swimresult (swimresultid, swimeventid, heatid, entrytime, swimtime, resultstatus, "
+                    "lane, athleteid) VALUES (?,?,?,?,?,?,?,?)", [r + (i + 1, 1) for i, r in enumerate(rows)])
+    con.execute("INSERT INTO club VALUES (1, 'CNQ', 'Club Un')")
+    con.execute("INSERT INTO athlete VALUES (1, 1, 'Alice', 'Test')")
+    con.executemany("INSERT INTO relay (relayid, swimeventid, heatid, entrytime, lane, clubid) VALUES (?,20,200,90000,?,1)",
+                    [(i, i) for i in range(1, 6)])
     con.commit()
     con.close()
     return path
@@ -94,3 +104,23 @@ def test_rerun_is_idempotent_for_beach(tmp_path):
     heat = [t for (t,) in _q(db, "SELECT swimtime FROM swimresult WHERE heatid=100 AND resultstatus IN (0,4) "
                                  "ORDER BY swimtime")]
     assert heat == [i * 1000 for i in range(1, len(heat) + 1)], "positions sequential and gap-free"
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_sheets_pdf_leaves_the_db_untouched_and_lists_the_expected_values(tmp_path):
+    db = _db(tmp_path)
+    before = _q(db, "SELECT * FROM swimresult ORDER BY 1") + _q(db, "SELECT * FROM relay ORDER BY 1")
+    pdf = tmp_path / "sheets.pdf"
+    res = subprocess.run([sys.executable, str(SCRIPT), str(db), "--seed", "3", "--sheets-pdf", str(pdf),
+                          "--dsq-pct", "30", "--dns-pct", "10", "--dnf-pct", "10"],
+                         capture_output=True, text=True)
+    if "No Edge/Chrome" in res.stderr:
+        pytest.skip("no headless browser")
+    assert res.returncode == 0, res.stderr
+    assert pdf.read_bytes()[:4] == b"%PDF"
+    assert _q(db, "SELECT * FROM swimresult ORDER BY 1") + _q(db, "SELECT * FROM relay ORDER BY 1") == before
+    truth = json.loads((tmp_path / "sheets.truth.json").read_text(encoding="utf-8"))
+    assert len(truth) == 41 + 5  # every unresulted seeded lane (not the DNS row, not the validated heat)
+    assert {t["status"] for t in truth} >= {"OK", "DNS", "DNF", "DSQ"}
+    assert all(t["dsqCode"] in ("7", "9") for t in truth if t["status"] == "DSQ")
+    assert all("chrono1" not in t for t in truth if t["status"] in ("DNS", "DNF"))

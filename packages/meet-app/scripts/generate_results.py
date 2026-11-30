@@ -56,6 +56,12 @@ For each swimresult/relay row with a real heatid and no result yet:
     (HC, status 4) rows keep that status and just get a time/position.
   - Every heat that received results is marked validated (racestatus=5); validated heats are skipped on a re-run.
 
+Hand-filled sheets instead of DB results (--sheets-pdf FILE.pdf, pool only): the database is
+left untouched; the heats already seeded are printed as timing-sheet strips (the app's own
+layout, rendered by scripts/render-timing-sheets.mjs through a headless Edge/Chrome) with
+simulated hand-written chrono times, initials, ticked DNS/DNF boxes and DSQ codes, for testing
+the scan -> OCR -> validate flow. FILE.truth.json lists what was "written" on each strip.
+
 Usage (from the repo root; or `npm run gen:results -w @meetmgr/meet-app -- ...`):
     npm run gen:results -- [path_to_meet.db] [--dsq-pct 5] [--dns-pct 2] [--dnf-pct 1] [--seed 42]
     python packages/meet-app/scripts/generate_results.py [same arguments]
@@ -69,10 +75,13 @@ a real "0 results, nothing to fill" run.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import random
 import sqlite3
+import subprocess
 import sys
+import tempfile
 from collections import defaultdict
 
 
@@ -103,6 +112,92 @@ def _splits(total_ms: int, count: int, rng: random.Random) -> list[int]:
         out.append(int(acc))
     out.append(total_ms)
     return out
+
+
+def _fmt_time(ms: int) -> str:
+    """ms -> 'M:SS.HH' as written on a sheet."""
+    cs = round(ms / 10)
+    return f"{cs // 6000}:{cs // 100 % 60:02d}.{cs % 100:02d}"
+
+
+_SHEET_SQL = """
+    SELECT {id} AS rowid_, '{kind}' AS kind, t.heatid, t.lane, t.entrytime, e.eventnumber, e.swimeventid,
+           COALESCE(NULLIF(e.roundname, ''), st.name) AS eventname, h.heatnumber, h.name AS heatname,
+           {who}
+    FROM {table} t
+    JOIN swimevent e ON e.swimeventid = t.swimeventid
+    JOIN heat h ON h.heatid = t.heatid
+    LEFT JOIN swimstyle st ON st.swimstyleid = e.swimstyleid
+    {joins}
+    WHERE t.heatid IS NOT NULL AND t.heatid != 0 AND t.lane IS NOT NULL
+      AND (t.swimtime IS NULL OR t.swimtime = 0)
+      AND (t.resultstatus IS NULL OR t.resultstatus IN (0, 4))
+      AND e.internalevent = 'F'
+      AND COALESCE(h.racestatus, 0) != 5
+"""
+
+
+def _sheet_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    ind = _SHEET_SQL.format(
+        id="t.swimresultid", kind="I", table="swimresult", who="a.lastname || ', ' || a.firstname AS who, c.code AS clubcode",
+        joins="LEFT JOIN athlete a ON a.athleteid = t.athleteid LEFT JOIN club c ON c.clubid = a.clubid")
+    rel = _SHEET_SQL.format(
+        id="t.relayid", kind="R", table="relay", who="COALESCE(NULLIF(t.name, ''), c.name) AS who, c.code AS clubcode",
+        joins="LEFT JOIN club c ON c.clubid = t.clubid")
+    rows = conn.execute(f"{ind} UNION ALL {rel}").fetchall()
+    return sorted(rows, key=lambda r: (r["eventnumber"], r["heatnumber"], r["lane"]))
+
+
+def _dsq_codes(conn: sqlite3.Connection, want: str) -> list[str]:
+    return [str(int(c)) for c, applies in conn.execute("SELECT code, appliesto FROM dsqitem")
+            if c and str(c).isdigit() and applies and want in applies]
+
+
+def _make_sheets(conn: sqlite3.Connection, out_pdf: str, pcts, rng: random.Random) -> None:
+    """Write the strips (with simulated handwriting) to a PDF; the DB is not modified."""
+    codes = {"I": _dsq_codes(conn, "I"), "R": _dsq_codes(conn, "R")}
+    rows = _sheet_rows(conn)
+    if not rows:
+        print("No seeded lane without a result: generate heats in meet-app first.")
+        sys.exit(1)
+    strips, truth = [], []
+    for n, row in enumerate(rows):
+        kind = row["kind"]
+        status = _draw_status(rng, *pcts)
+        hw: dict = {"seed": n + 1}
+        entry = {"event": row["eventnumber"], "heat": row["heatnumber"], "lane": row["lane"],
+                 "swimeventid": row["swimeventid"], "athlete": row["who"], "status": "OK"}
+        if status in (RS_DNS, RS_DNF):
+            hw["flag"] = entry["status"] = "DNS" if status == RS_DNS else "DNF"
+        else:
+            t1 = _pool_time_ms(row["entrytime"], rng)
+            t2 = max(t1 + rng.randint(-5, 5) * 10, 1000)  # chronos differ by up to 50 ms
+            hw.update(chrono1=_fmt_time(t1), chrono2=_fmt_time(t2),
+                      initials=["".join(rng.choices("ABCDEFGHJKLMNPRST", k=2)) for _ in range(2)])
+            entry.update(chrono1=hw["chrono1"], chrono2=hw["chrono2"])
+            if status == RS_DSQ and codes[kind]:
+                hw["flag"] = entry["status"] = "DSQ"
+                hw["dsqCode"] = entry["dsqCode"] = rng.choice(codes[kind])
+        strips.append({"eventNumber": row["eventnumber"], "swimEventId": row["swimeventid"],
+                       "eventName": row["eventname"] or "", "heatNumber": row["heatnumber"],
+                       "lane": row["lane"], "athleteName": row["who"], "clubCode": row["clubcode"],
+                       "heatLabel": row["heatname"] or None, "handwriting": hw})
+        truth.append(entry)
+
+    renderer = os.path.join(os.path.dirname(os.path.abspath(__file__)), "render-timing-sheets.mjs")
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, "strips.json")
+        with open(src, "w", encoding="utf-8") as f:
+            json.dump({"strips": strips}, f)
+        run = subprocess.run(["node", renderer, src, os.path.abspath(out_pdf)])
+    if run.returncode != 0:
+        sys.exit(run.returncode)
+    truth_path = os.path.splitext(out_pdf)[0] + ".truth.json"
+    with open(truth_path, "w", encoding="utf-8") as f:
+        json.dump(truth, f, ensure_ascii=False, indent=1)
+    counts = {k: sum(e["status"] == k for e in truth) for k in ("OK", "DNS", "DNF", "DSQ")}
+    print(f"  {len(strips)} strips ({counts['OK']} timed, {counts['DSQ']} DSQ, {counts['DNS']} DNS, "
+          f"{counts['DNF']} DNF); expected values: {truth_path}")
 
 
 def _default_db_path() -> str:
@@ -223,6 +318,8 @@ def main() -> None:
     parser.add_argument("--dsq-pct", type=float, default=5.0, help="Percent chance of DSQ per result (default 5)")
     parser.add_argument("--dns-pct", type=float, default=2.0, help="Percent chance of DNS per result (default 2)")
     parser.add_argument("--dnf-pct", type=float, default=1.0, help="Percent chance of DNF per result (default 1)")
+    parser.add_argument("--sheets-pdf", metavar="FILE", default=None,
+                        help="Instead of filling the DB, write hand-filled timing sheets (pool only) to FILE.pdf")
     parser.add_argument("--seed", type=int, default=None, help="Random seed (reproducible output)")
     args = parser.parse_args()
 
@@ -240,6 +337,16 @@ def main() -> None:
 
     print(f"Database: {db_path}")
     rng = random.Random(args.seed)
+
+    if args.sheets_pdf:
+        conn = sqlite3.connect(f"file:{os.path.abspath(db_path)}?mode=ro", uri=True)  # never written
+        conn.row_factory = sqlite3.Row
+        if _get_meet_type(conn) == "BEACH":
+            print("ERROR: --sheets-pdf is pool only (beach meets use position sheets).")
+            sys.exit(1)
+        _make_sheets(conn, args.sheets_pdf, pcts, rng)
+        conn.close()
+        return
 
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row

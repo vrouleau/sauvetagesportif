@@ -150,6 +150,8 @@ python scripts/generate_entries_lxf.py --clubs 12 --athletes 300 --type pool --o
 # ── 6. Fill results into every heat that now exists ──
 #     --dsq-pct sets the DSQ rate (default 5). --seed for reproducible output.
 npm run gen:results -- --dsq-pct 5
+#     Or, to test the scan/OCR flow instead: hand-filled timing sheets, DB untouched
+#     npm run gen:results -- --sheets-pdf sheets.pdf
 #     If both dev and packaged DBs exist, pass the path explicitly:
 #     npm run gen:results -- "%APPDATA%\SauvetageMeet-Dev\meet.db"
 ```
