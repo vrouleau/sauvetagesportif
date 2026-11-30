@@ -375,8 +375,11 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL' }: { refre
       const state: HeatState = {}
       sess.forEach((s) => s.events.forEach((ev) => ev.heats.forEach((h) => { state[h.id] = h.entries.map((e) => ({ ...e })) })))
       setHeatData(state)
-      // Start with all sessions collapsed by default
-      setExpandedSessions(new Set())
+      // Keep the restored cascade (expanded nodes + selection) — only drop ids that no longer exist
+      const sessionIds = new Set(sess.map((s) => s.id))
+      const eventIds = new Set(sess.flatMap((s) => s.events.map((ev) => ev.id)))
+      setExpandedSessions((prev) => new Set([...prev].filter((id) => sessionIds.has(id))))
+      setExpandedEvents((prev) => new Set([...prev].filter((id) => eventIds.has(id))))
       setLoading(false)
     }).catch(() => setLoading(false))
     // Load DSQ catalog

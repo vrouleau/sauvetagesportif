@@ -48,6 +48,33 @@ type SelectedItem =
   | { type: 'event'; event: CompetitionEvent; session: Session }
   | { type: 'agegroup'; group: AgeGroup; event: CompetitionEvent }
 
+// Selected tree node survives leaving and re-entering the tab (the page unmounts on tab switch).
+// Stored as ids and rehydrated from freshly loaded sessions.
+let savedSelection: { type: SelectedItem['type']; sessionId?: number; eventId?: number; groupId?: number } = { type: 'competition' }
+
+function selectionToSaved(s: SelectedItem): typeof savedSelection {
+  switch (s.type) {
+    case 'session': return { type: 'session', sessionId: s.session.id }
+    case 'event': return { type: 'event', sessionId: s.session.id, eventId: s.event.id }
+    case 'agegroup': return { type: 'agegroup', eventId: s.event.id, groupId: s.group.id }
+    default: return { type: 'competition' }
+  }
+}
+
+function restoreSelection(saved: typeof savedSelection, sessions: Session[]): SelectedItem | null {
+  if (saved.type === 'competition') return null
+  for (const session of sessions) {
+    if (saved.type === 'session' && session.id === saved.sessionId) return { type: 'session', session }
+    for (const event of session.events) {
+      if (event.id !== saved.eventId) continue
+      if (saved.type === 'event') return { type: 'event', event, session }
+      const group = event.ageGroups?.find((g) => g.id === saved.groupId)
+      if (saved.type === 'agegroup' && group) return { type: 'agegroup', group, event }
+    }
+  }
+  return null
+}
+
 interface ContextMenuState {
   x: number
   y: number
@@ -144,6 +171,7 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
   const [expandedSessions, setExpandedSessions] = useState<Set<number>>(new Set())
   const [expandedEvents, setExpandedEvents] = useState<Set<number>>(new Set())
   const [selected, setSelected] = useState<SelectedItem>({ type: 'competition' })
+  useEffect(() => { savedSelection = selectionToSaved(selected) }, [selected])
   const [multiSelectedGroups, setMultiSelectedGroups] = useState<Set<number>>(new Set())
 
   // Clear multi-selection when selecting non-agegroup items
@@ -293,6 +321,10 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
     setLoading(true)
     api.getSessions().then((sessions) => {
       setLocalSessions(sessions)
+
+      // Restore the selected node (kept across tab switches / refreshes)
+      const restored = restoreSelection(savedSelection, sessions)
+      if (restored) setSelected(restored)
 
       // Restore expanded state from sessionStorage, or start collapsed on first load
       const storedSessions = sessionStorage.getItem('eventsPage_expandedSessions')
@@ -806,6 +838,7 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
       setExpandedEvents(new Set())
       sessionStorage.removeItem('eventsPage_expandedSessions')
       sessionStorage.removeItem('eventsPage_expandedEvents')
+      savedSelection = { type: 'competition' }
       setMeetName(cfg?.NAME ?? '')
       const course = cfg?.COURSE
       setPoolSize((course === 'SCM' || course === 'SCY') ? 25 : 50)
