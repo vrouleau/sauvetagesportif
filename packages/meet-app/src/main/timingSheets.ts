@@ -177,7 +177,8 @@ const SHEET_STYLES = `
       .code-box .ink { position: absolute; left: 0; right: 0; top: 0; text-align: center; font-size: 15pt; }
       .flag-box .ink { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
       .flag-box { font-size: 17pt; line-height: 1; }
-      .reg-mark { position: absolute; width: 6pt; height: 6pt; background: #000; }
+      /* Backgrounds are dropped when printing (the app prints with printBackground: false): force the marks */
+      .reg-mark { position: absolute; width: 6pt; height: 6pt; background: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       .reg-tl { top: 3pt; left: 3pt; }
       .reg-tr { top: 3pt; right: 3pt; }
       .reg-bl { bottom: 3pt; left: 3pt; }
