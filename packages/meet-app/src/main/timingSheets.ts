@@ -46,6 +46,8 @@ export interface TimingSheetLane {
   heatLabel?: string
   /** Simulated hand-written content (test sheets only — scripts/generate_results.py --sheets-pdf) */
   handwriting?: SheetHandwriting
+  /** Print this lane on a "Fiche vierge" (no printed identity, hand-identified) — test sheets only */
+  blank?: boolean
 }
 
 /** What a lane judge could have written on a strip. Times are "M:SS.HH". */
@@ -58,6 +60,8 @@ export interface SheetHandwriting {
   dsqCode?: string
   /** Seeds the pen jitter, so the same input always draws the same sheet */
   seed?: number
+  /** Blank strips only: the hand-written Épreuve / Série / Couloir and swimmer line */
+  identity?: { eventNumber: number; heatNumber: number; lane: number; name?: string }
 }
 
 export interface TimingSheetPage {
@@ -178,6 +182,9 @@ const SHEET_STYLES = `
       .flag-box .ink { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
       .flag-box { font-size: 17pt; line-height: 1; }
       /* Backgrounds are dropped when printing (the app prints with printBackground: false): force the marks */
+      .id-line, .name-line { position: relative; }
+      .id-line .ink { position: absolute; left: 0.1in; right: 0; bottom: 2pt; font-size: 24pt; }
+      .name-line .ink { position: absolute; left: 0.1in; bottom: 1pt; font-size: 15pt; }
       .reg-mark { position: absolute; width: 6pt; height: 6pt; background: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       .reg-tl { top: 3pt; left: 3pt; }
       .reg-tr { top: 3pt; right: 3pt; }
@@ -260,7 +267,32 @@ const chronoRowsHtml = (hw?: SheetHandwriting): string => {
 </div>
 `
 }
-const CHRONO_ROWS_HTML = chronoRowsHtml()
+
+/** One "Fiche vierge" strip: own barcode, Épreuve / Série / Couloir on underlines (hand-filled when `hw.identity`). */
+const blankStripHtml = (code: string, hw?: SheetHandwriting): string => {
+  const seed = hw?.seed ?? 0
+  const id = hw?.identity
+  const field = (v: number | undefined, k: number): string => (v != null ? ink(String(v), seed, 60 + k) : '')
+  return `
+        <div class="strip">
+          <div class="reg-mark reg-tl"></div>
+          <div class="reg-mark reg-tr"></div>
+          <div class="reg-mark reg-bl"></div>
+          <div class="reg-mark reg-br"></div>
+          <div class="barcode-area blank-barcode">
+            ${generateCode128Svg(code)}
+            <div class="barcode-text">FICHE VIERGE &nbsp;·&nbsp; ${code}</div>
+          </div>
+          <div class="id-row">
+            <div class="id-field"><span class="id-label">Épreuve</span><span class="id-line">${field(id?.eventNumber, 0)}</span></div>
+            <div class="id-field"><span class="id-label">Série</span><span class="id-line">${field(id?.heatNumber, 1)}</span></div>
+            <div class="id-field"><span class="id-label">Couloir</span><span class="id-line">${field(id?.lane, 2)}</span></div>
+          </div>
+          <div class="name-row"><span class="name-label">Nageur / équipe (club)</span><span class="name-line">${id?.name ? ink(id.name, seed, 70) : ''}</span></div>
+          ${chronoRowsHtml(hw)}
+        </div>
+      `
+}
 
 /**
  * Generate the HTML content for timing sheets (portrait, 3 strips/page).
@@ -273,8 +305,11 @@ export function generateTimingSheetsHtml(heatPages: TimingSheetPage[]): string {
   const pages: TimingSheetPage[] = []
   for (let i = 0; i < allStrips.length; i += 3) pages.push({ strips: allStrips.slice(i, i + 3) })
 
+  const batchId = newBlankBatchId()
+  let blankCount = 0
   const pagesHtml = pages.map((page) => {
     const stripsHtml = page.strips.map((strip) => {
+      if (strip.blank) return blankStripHtml(makeBlankSheetCode(batchId, ++blankCount), strip.handwriting)
       // Barcode encodes lane with judge=1 (the strip covers both judges, barcode identifies the lane)
       const barcodeValue = encodeBarcode(strip.eventNumber, strip.swimEventId, strip.heatNumber, strip.lane, 1)
       const barcodeSvg = generateCode128Svg(barcodeValue)
@@ -317,28 +352,7 @@ export function generateBlankTimingSheetsHtml(pageCount = 1): string {
   let n = 0
   // Each strip gets its own Code128 `FV-<batch>-<nn>` so the scanner triggers on it
   // (hands-free) and two blank strips are never mistaken for one another.
-  const strip = () => {
-    const code = makeBlankSheetCode(batchId, ++n)
-    return `
-        <div class="strip">
-          <div class="reg-mark reg-tl"></div>
-          <div class="reg-mark reg-tr"></div>
-          <div class="reg-mark reg-bl"></div>
-          <div class="reg-mark reg-br"></div>
-          <div class="barcode-area blank-barcode">
-            ${generateCode128Svg(code)}
-            <div class="barcode-text">FICHE VIERGE &nbsp;·&nbsp; ${code}</div>
-          </div>
-          <div class="id-row">
-            <div class="id-field"><span class="id-label">Épreuve</span><span class="id-line"></span></div>
-            <div class="id-field"><span class="id-label">Série</span><span class="id-line"></span></div>
-            <div class="id-field"><span class="id-label">Couloir</span><span class="id-line"></span></div>
-          </div>
-          <div class="name-row"><span class="name-label">Nageur / équipe (club)</span><span class="name-line"></span></div>
-          ${CHRONO_ROWS_HTML}
-        </div>
-      `
-  }
+  const strip = () => blankStripHtml(makeBlankSheetCode(batchId, ++n))
   const page = () => `<div class="page">${[strip(), strip(), strip()].join('<div class="cut-line"></div>')}</div>`
   return wrapSheetsHtml(Array.from({ length: pages }, page).join(''))
 }

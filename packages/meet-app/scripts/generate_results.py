@@ -157,7 +157,8 @@ def _dsq_codes(conn: sqlite3.Connection, want: str) -> list[str]:
 STRIPS_PER_PAGE = 3
 
 
-def _make_sheets(conn: sqlite3.Connection, out_pdf: str, pcts, rng: random.Random, max_pages: int) -> None:
+def _make_sheets(conn: sqlite3.Connection, out_pdf: str, pcts, rng: random.Random, max_pages: int,
+                 blank_pct: float) -> None:
     """Write the strips (with simulated handwriting) to a PDF; the DB is not modified.
     At most `max_pages` pages (0 = all): the lanes are drawn at random, then put back in order."""
     codes = {"I": _dsq_codes(conn, "I"), "R": _dsq_codes(conn, "R")}
@@ -170,6 +171,9 @@ def _make_sheets(conn: sqlite3.Connection, out_pdf: str, pcts, rng: random.Rando
         rows = sorted(rng.sample(rows, max_pages * STRIPS_PER_PAGE),
                       key=lambda r: (r["eventnumber"], r["heatnumber"], r["lane"]))
     print(f"  {len(rows)} of {total} seeded lanes drawn at random" if len(rows) < total else f"  all {total} seeded lanes")
+    # A share of the strips are "Fiche vierge" (no printed identity: event/heat/lane written by hand).
+    n_blank = min(len(rows), max(1, round(len(rows) * blank_pct / 100))) if blank_pct > 0 else 0
+    blank_idx = set(rng.sample(range(len(rows)), n_blank))
     strips, truth = [], []
     for n, row in enumerate(rows):
         kind = row["kind"]
@@ -188,7 +192,13 @@ def _make_sheets(conn: sqlite3.Connection, out_pdf: str, pcts, rng: random.Rando
             if status == RS_DSQ and codes[kind]:
                 hw["flag"] = entry["status"] = "DSQ"
                 hw["dsqCode"] = entry["dsqCode"] = rng.choice(codes[kind])
-        strips.append({"eventNumber": row["eventnumber"], "swimEventId": row["swimeventid"],
+        blank = n in blank_idx
+        if blank:
+            hw["identity"] = {"eventNumber": row["eventnumber"], "heatNumber": row["heatnumber"],
+                              "lane": row["lane"],
+                              "name": f"{row['who'] or ''} ({row['clubcode']})" if row["clubcode"] else row["who"] or ""}
+            entry["blank"] = True
+        strips.append({"blank": blank, "eventNumber": row["eventnumber"], "swimEventId": row["swimeventid"],
                        "eventName": row["eventname"] or "", "heatNumber": row["heatnumber"],
                        "lane": row["lane"], "athleteName": row["who"], "clubCode": row["clubcode"],
                        "heatLabel": row["heatname"] or None, "handwriting": hw})
@@ -206,7 +216,7 @@ def _make_sheets(conn: sqlite3.Connection, out_pdf: str, pcts, rng: random.Rando
     with open(truth_path, "w", encoding="utf-8") as f:
         json.dump(truth, f, ensure_ascii=False, indent=1)
     counts = {k: sum(e["status"] == k for e in truth) for k in ("OK", "DNS", "DNF", "DSQ")}
-    print(f"  {len(strips)} strips ({counts['OK']} timed, {counts['DSQ']} DSQ, {counts['DNS']} DNS, "
+    print(f"  {len(strips)} strips ({len(blank_idx)} fiches vierges; {counts['OK']} timed, {counts['DSQ']} DSQ, {counts['DNS']} DNS, "
           f"{counts['DNF']} DNF); expected values: {truth_path}")
 
 
@@ -333,6 +343,8 @@ def main() -> None:
     parser.add_argument("--max-pages", type=int, default=5,
                         help="With --sheets-pdf: at most this many pages (3 lanes each), lanes drawn at random "
                              "(default 5; 0 = every seeded lane)")
+    parser.add_argument("--blank-pct", type=float, default=10.0,
+                        help="With --sheets-pdf: share of the sheets printed as hand-identified 'Fiche vierge' (default 10)")
     parser.add_argument("--seed", type=int, default=None, help="Random seed (reproducible output)")
     args = parser.parse_args()
 
@@ -341,6 +353,8 @@ def main() -> None:
             parser.error(f"--{name.replace('_', '-')} must be between 0 and 100")
     if args.dsq_pct + args.dns_pct + args.dnf_pct > 100:
         parser.error("--dsq-pct + --dns-pct + --dnf-pct must not exceed 100")
+    if not (0 <= args.blank_pct <= 100):
+        parser.error("--blank-pct must be between 0 and 100")
     if args.max_pages < 0:
         parser.error("--max-pages must be 0 or more")
     pcts = (args.dsq_pct, args.dns_pct, args.dnf_pct)
@@ -359,7 +373,7 @@ def main() -> None:
         if _get_meet_type(conn) == "BEACH":
             print("ERROR: --sheets-pdf is pool only (beach meets use position sheets).")
             sys.exit(1)
-        _make_sheets(conn, args.sheets_pdf, pcts, rng, args.max_pages)
+        _make_sheets(conn, args.sheets_pdf, pcts, rng, args.max_pages, args.blank_pct)
         conn.close()
         return
 

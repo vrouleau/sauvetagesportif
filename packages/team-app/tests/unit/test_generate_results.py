@@ -145,3 +145,20 @@ def test_sheets_pdf_draws_a_random_sample_of_at_most_max_pages(tmp_path):
     assert run(1, "--max-pages", "2") == a, "same seed, same draw"
     assert len(run(3)) == 15, "default is 5 pages"
     assert len(run(4, "--max-pages", "0")) == 46, "0 = every seeded lane"
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_sheets_pdf_prints_a_share_as_fiches_vierges(tmp_path):
+    db = _db(tmp_path)
+    pdf = tmp_path / "s.pdf"
+    res = subprocess.run([sys.executable, str(SCRIPT), str(db), "--seed", "5", "--sheets-pdf", str(pdf),
+                          "--max-pages", "0", "--blank-pct", "10"], capture_output=True, text=True)
+    if "No Edge/Chrome" in res.stderr:
+        pytest.skip("no headless browser")
+    assert res.returncode == 0, res.stderr
+    truth = json.loads((tmp_path / "s.truth.json").read_text(encoding="utf-8"))
+    assert sum(1 for t in truth if t.get("blank")) == round(len(truth) * 0.10)
+    off = subprocess.run([sys.executable, str(SCRIPT), str(db), "--seed", "5", "--sheets-pdf", str(pdf),
+                          "--max-pages", "0", "--blank-pct", "0"], capture_output=True, text=True)
+    assert off.returncode == 0, off.stderr
+    assert not any(t.get("blank") for t in json.loads((tmp_path / "s.truth.json").read_text(encoding="utf-8")))

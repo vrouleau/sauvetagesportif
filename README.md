@@ -161,7 +161,8 @@ npm run gen:entries -- --clubs 12 --athletes 300 --type pool --output entries.lx
 #     --dsq-pct sets the DSQ rate (default 5). --seed for reproducible output.
 npm run gen:results -- --dsq-pct 5
 #     Or, to test the scan/OCR flow instead: hand-filled timing sheets, DB untouched
-#     (random sample, 5 pages by default: --max-pages N, 0 = every lane)
+#     (random sample, 5 pages by default: --max-pages N, 0 = every lane;
+#      --blank-pct N = share printed as "Fiche vierge", default 10)
 #     npm run gen:results -- --sheets-pdf sheets.pdf
 #     If both dev and packaged DBs exist, pass the path explicitly:
 #     npm run gen:results -- "%APPDATA%\SauvetageMeet-Dev\meet.db"
