@@ -252,7 +252,8 @@ const savedNav: {
   heatId: number | null
   eventId: number | null
   sessionId: number | null
-} = { sessions: new Set(), events: new Set(), heatId: null, eventId: null, sessionId: null }
+  lane: number | null
+} = { sessions: new Set(), events: new Set(), heatId: null, eventId: null, sessionId: null, lane: null }
 
 export default function HeatsPage({ refreshKey = 0, meetType = 'POOL' }: { refreshKey?: number; meetType?: string }) {
   const { t, lang } = useLang()
@@ -267,16 +268,17 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL' }: { refre
   const [selectedHeatId, setSelectedHeatId] = useState<number | null>(savedNav.heatId)
   const [selectedEventId, setSelectedEventId] = useState<number | null>(savedNav.eventId)
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(savedNav.sessionId)
+  const [editingLane, setEditingLane] = useState<number | null>(null)
+  const [editValue, setEditValue] = useState('')
+  const [selectedLane, setSelectedLane] = useState<number | null>(savedNav.lane)
   useEffect(() => {
     savedNav.sessions = expandedSessions
     savedNav.events = expandedEvents
     savedNav.heatId = selectedHeatId
     savedNav.eventId = selectedEventId
     savedNav.sessionId = selectedSessionId
-  }, [expandedSessions, expandedEvents, selectedHeatId, selectedEventId, selectedSessionId])
-  const [editingLane, setEditingLane] = useState<number | null>(null)
-  const [editValue, setEditValue] = useState('')
-  const [selectedLane, setSelectedLane] = useState<number | null>(null)
+    savedNav.lane = selectedLane
+  }, [expandedSessions, expandedEvents, selectedHeatId, selectedEventId, selectedSessionId, selectedLane])
   const [, setDsqCode] = useState('')
   const [dsqReason, setDsqReason] = useState('')
   const [dsqItems, setDsqItems] = useState<Array<{ dsqitemid: number; code: string; name: string; options?: string }>>([])
@@ -375,8 +377,11 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL' }: { refre
       const state: HeatState = {}
       sess.forEach((s) => s.events.forEach((ev) => ev.heats.forEach((h) => { state[h.id] = h.entries.map((e) => ({ ...e })) })))
       setHeatData(state)
-      // Start with all sessions collapsed by default
-      setExpandedSessions(new Set())
+      // Keep the restored cascade (expanded nodes + selection) — only drop ids that no longer exist
+      const sessionIds = new Set(sess.map((s) => s.id))
+      const eventIds = new Set(sess.flatMap((s) => s.events.map((ev) => ev.id)))
+      setExpandedSessions((prev) => new Set([...prev].filter((id) => sessionIds.has(id))))
+      setExpandedEvents((prev) => new Set([...prev].filter((id) => eventIds.has(id))))
       setLoading(false)
     }).catch(() => setLoading(false))
     // Load DSQ catalog
