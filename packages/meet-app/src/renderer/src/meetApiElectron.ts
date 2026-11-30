@@ -107,9 +107,9 @@ export const meetApiElectron: MeetAPI = {
     return { ok: false, error: result.error }
   },
   async exportMeet() {
-    const fileApi = (window as unknown as { api?: { file?: { exportLenexResults: () => Promise<{ ok: boolean; canceled?: boolean; error?: string }> } } }).api?.file
+    const fileApi = (window as unknown as { api?: { file?: { exportMeetLenex: () => Promise<{ ok: boolean; canceled?: boolean; error?: string }> } } }).api?.file
     if (!fileApi) return { ok: false, error: 'File API not available' }
-    const result = await fileApi.exportLenexResults()
+    const result = await fileApi.exportMeetLenex()
     if (result.canceled) return { ok: false }
     if (result.ok) return { ok: true }
     return { ok: false, error: result.error }

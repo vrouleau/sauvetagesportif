@@ -255,7 +255,7 @@ const savedNav: {
   lane: number | null
 } = { sessions: new Set(), events: new Set(), heatId: null, eventId: null, sessionId: null, lane: null }
 
-export default function HeatsPage({ refreshKey = 0, meetType = 'POOL' }: { refreshKey?: number; meetType?: string }) {
+export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportResults }: { refreshKey?: number; meetType?: string; onExportResults?: () => void }) {
   const { t, lang } = useLang()
   const isBeach = meetType === 'BEACH'
 
@@ -1221,6 +1221,15 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL' }: { refre
             </svg>
             Invalider
           </button>
+          {onExportResults && (
+            <button
+              onClick={onExportResults}
+              className="border border-gray-400 bg-white hover:bg-gray-50 px-2 py-0.5 text-xs font-medium"
+              title={lang === 'fr' ? 'Exporter les résultats (.lxf) pour SauvetageTeam' : 'Export results (.lxf) for SauvetageTeam'}
+            >
+              {lang === 'fr' ? 'Exporter résultats' : 'Export results'}
+            </button>
+          )}
           <div className="w-px h-4 bg-gray-300" />
           <div className="relative">
             <button

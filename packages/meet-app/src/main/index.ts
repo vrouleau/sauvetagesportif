@@ -2287,15 +2287,6 @@ function createWindow(): void {
       label: 'Fichier',
       submenu: [
         {
-          label: 'Exporter la structure du meet LENEX…',
-          click: () => mainWindow.webContents.send('menu:export-meet-lenex'),
-        },
-        {
-          label: 'Exporter les résultats LENEX…',
-          click: () => mainWindow.webContents.send('menu:export-lenex-results'),
-        },
-        { type: 'separator' },
-        {
           label: 'Sauvegarder le meet (.smb)…',
           click: () => mainWindow.webContents.send('menu:save-smb'),
         },

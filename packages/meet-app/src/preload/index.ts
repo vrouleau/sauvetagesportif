@@ -25,14 +25,6 @@ const api = {
       ipcRenderer.on('menu:import-lenex', cb)
       return () => { ipcRenderer.removeListener('menu:import-lenex', cb) }
     },
-    onExportMeetLenex: (cb: () => void) => {
-      ipcRenderer.on('menu:export-meet-lenex', cb)
-      return () => { ipcRenderer.removeListener('menu:export-meet-lenex', cb) }
-    },
-    onExportLenexResults: (cb: () => void) => {
-      ipcRenderer.on('menu:export-lenex-results', cb)
-      return () => { ipcRenderer.removeListener('menu:export-lenex-results', cb) }
-    },
     onSaveSMB: (cb: () => void) => {
       ipcRenderer.on('menu:save-smb', cb)
       return () => { ipcRenderer.removeListener('menu:save-smb', cb) }

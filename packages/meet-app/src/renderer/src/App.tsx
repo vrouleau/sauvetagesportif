@@ -94,8 +94,6 @@ function menuApi() {
         onConfigureGemini: (cb: () => void) => () => void
         onOpenGuide: (cb: (guideType: string) => void) => () => void
         onImportLenex: (cb: () => void) => () => void
-        onExportMeetLenex: (cb: () => void) => () => void
-        onExportLenexResults: (cb: () => void) => () => void
         onSaveSMB: (cb: () => void) => () => void
         onRestoreSMB: (cb: () => void) => () => void
       }
@@ -327,8 +325,6 @@ function AppInner() {
       m.onConfigureGemini(() => setShowGeminiConfig(true)),
       m.onOpenGuide((guideType) => setShowGuide(guideType as 'pool' | 'beach')),
       m.onImportLenex(() => handleImportLenex()),
-      m.onExportMeetLenex(() => handleExportMeetLenex()),
-      m.onExportLenexResults(() => handleExportLenexResults()),
       m.onSaveSMB(() => handleSaveSMB()),
       m.onRestoreSMB(() => handleRestoreSMB()),
       // Main process pushes the detected meetType after import completes
@@ -358,16 +354,6 @@ function AppInner() {
       setImportState({ status: 'error', error: result.error ?? 'Unknown error' })
     }
     handleRefresh()
-  }
-
-  async function handleExportMeetLenex() {
-    const f = fileApi()
-    if (!f) return
-    const result = await f.exportMeetLenex()
-    if (result.canceled) return
-    if (!result.ok) {
-      alert(result.error ?? 'Export failed')
-    }
   }
 
   async function handleExportLenexResults() {
@@ -530,7 +516,7 @@ function AppInner() {
         {page === 'individualEntries' && <IndividualEntryPageWrapper refreshKey={refreshKey} onImportLxf={handleImportLenex} onExportLxf={handleExportMeetLenex} />}
         {page === 'relayEntries' && <RelayEntryPageWrapper refreshKey={refreshKey} />}
         {page === 'finals' && <FinalsPage refreshKey={refreshKey} meetType={meetType} />}
-        {page === 'heats' && <HeatsPage refreshKey={refreshKey} meetType={meetType} />}
+        {page === 'heats' && <HeatsPage refreshKey={refreshKey} meetType={meetType} onExportResults={handleExportLenexResults} />}
         {page === 'report' && <ReportPage refreshKey={refreshKey} meetType={meetType} />}
         {page === 'scan' && <TimingScanPage />}
         {page === 'process' && <TimingProcessPage />}
