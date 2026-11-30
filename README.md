@@ -106,20 +106,20 @@ Options:
 
 The output is Windows-1252 encoded XML matching Splash's `<DSQITEMS>` import format.
 
-### Fixture data (meet-app)
+### Sample data (team-app backup)
 
-Generate sample `.smb` files for testing or documentation screenshots:
+Generate a complete SauvetageTeam test meet — random structure, clubs, athletes, registrations, relay teams and optionally SERC data — as a SQLite backup:
 
 ```bash
-cd packages/meet-app
-npx tsx scripts/generate-fixture-smb.ts
+npm run gen:team-backup -- --clubs 8 --athletes 150 --type pool --allow-upcat off --serc scored --output team.db
 ```
 
-This produces two files in `scripts/`:
-- `fixture_pool.smb` — Pool meet (11 events, 2 sessions, 10 clubs, 150 athletes, ~450 registrations with entry times)
-- `fixture_beach.smb` — Beach meet (5 events, 2 sessions, 10 clubs, 150 athletes, ~450 registrations without times)
+- `--type pool|beach`, `--seed N` (reproducible), `--season-year Y`
+- `--allow-upcat on|off` — "Permettre le surclassement" (`ALLOWUPCATEGORY`); *on* (default) enters about 20 % of the athletes who may be up-categorized one category up
+- `--serc none|setup|scored` — SERC teams, draws and judges' scores (pool only)
+- `--lanes N` — an individual event needing more than 8 heats (`ceil(entries / lanes)`) is a Prelim → Final, otherwise a Finale directe
 
-To load: File → *Restaurer un meet (.smb)…* and select the desired fixture. Heats are not pre-generated — use *Générer séries* in the app to create them.
+To load it: Admin → *Restore DB* in SauvetageTeam. To get it into SauvetageMeet, use the normal round trip: Organizer → *Télécharger LXF*, then File → *Importer LENEX* in the meet app (needs the Python packages of `packages/team-app/backend/requirements.txt`).
 
 ### End-to-end test with a large meet (entries → heats → results → finals)
 

@@ -27,6 +27,6 @@ scripts\generate_results.bat
 
 ## Fixture data
 
-- Generator: `scripts/generate-fixture-smb.ts`
-- Output: `fixture_pool.smb`, `fixture_beach.smb` (10 clubs, 150 athletes, events, registrations)
-- Usage: File → Restaurer un meet (.smb)
+- Generator: `npm run gen:team-backup -- --clubs N --athletes N --type pool|beach --output team.db [--allow-upcat on|off] [--serc none|setup|scored] [--seed N]` (`scripts/generate_team_backup.py`; the meet-app `.smb` fixture generator was removed)
+- Output: a team-app SQLite backup (structure, clubs, athletes, registrations, relays, optional SERC) — Admin → Restore DB
+- To get it into meet-app: Organizer → Télécharger LXF, then File → Importer LENEX (or `scripts/generate_entries_lxf.py` for an LXF directly)

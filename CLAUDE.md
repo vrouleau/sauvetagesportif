@@ -100,6 +100,16 @@ scripts/
                              --type pool|beach --output FILE.lxf [--seed N]
                              Pairs with packages/meet-app/scripts/generate_results.py (see
                              packages/meet-app/CLAUDE.md) to fill in realistic results afterward.
+                             An individual event needing more than 8 heats (ceil(entries / --lanes,
+                             default 8)) becomes a Prelim+Final, else a Finale directe.
+  generate_team_backup.py  — Testing tool: generates a complete team-app SQLite backup (structure,
+                             clubs, athletes, registrations, relay teams, optional SERC data) —
+                             restore via Admin → Restore DB. Built on generate_entries_lxf.py and
+                             the team-app backend. Options: --allow-upcat on|off ("Permettre le
+                             surclassement", MEETVALUES ALLOWUPCATEGORY), --serc none|setup|scored,
+                             --lanes, --seed. Run: npm run gen:team-backup -- --clubs N --athletes N
+                             --type pool|beach --output FILE.db   (scripts/run-python.js picks the
+                             Python interpreter). The meet-app .smb fixture generator is gone.
   audit_duplicate_athletes.py — Read-only audit of duplicate team-app members (same name +
                              birthdate, same license, similar names, blank names) with what
                              references each copy. Usage: python scripts/audit_duplicate_athletes.py
