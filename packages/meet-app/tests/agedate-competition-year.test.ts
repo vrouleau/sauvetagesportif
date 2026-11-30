@@ -17,8 +17,8 @@
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
 // Default AGEDATE = Dec 31 of the competition's year (rulebook §1.1, #157):
-// it follows the first session's date while it still holds a default, and a
-// date the organizer typed is kept (and is the one getSeasonYear uses).
+// it follows the first session's date's year always; only the month-day the
+// organizer typed is kept (and is the one getSeasonYear uses).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createTestDb } from './helpers'
@@ -81,11 +81,13 @@ describe('AGEDATE follows the competition year', () => {
     expect(ageDate()).toBe(`${THIS_YEAR}1231000000000`)
   })
 
-  it('keeps an AGEDATE the organizer typed', async () => {
+  it('keeps the organizer month-day but follows the session year', async () => {
     const id = await createSession('A', 1)
     setMeetValues({ AGEDATE: { type: 'D', value: `${THIS_YEAR}0901000000000` } })
     expect(getSeasonYear(db)).toBe(THIS_YEAR)  // the edit reaches bsglobal.AGEDATE
     await updateSession(id, { startdate: `${THIS_YEAR + 1}-01-23` })
+    expect(ageDate()).toBe(`${THIS_YEAR + 1}0901000000000`)
+    await updateSession(id, { startdate: null })
     expect(ageDate()).toBe(`${THIS_YEAR}0901000000000`)
   })
 
