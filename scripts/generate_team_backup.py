@@ -47,6 +47,19 @@ Options:
   --serc none|setup|scored   none (default): no SERC teams. setup: SERC relay teams (pool only),
                          config and draw orders. scored: setup + judges' scores + a few
                          disqualifications.
+  --from-backup FILE.db  Take the clubs and athletes (ids, names, birthdates, licenses, club
+                         PINs/emails) from an existing team-app backup instead of drawing
+                         them; --clubs / --athletes are then not allowed. Athletes age with
+                         --season-year (their category is recomputed); skill and the
+                         "no entry time" flag stay the same per athlete from one meet to the next.
+  --turnover PCT         Share (0-100, default 0) of the athletes who leave a carried-over
+                         roster; each is replaced in the same club by a new, mostly young one.
+  --meets N              Simulate N successive meets: meet 1 is built from --from-backup (or
+                         from scratch), meet k+1 from meet k's clubs and athletes, one season
+                         later (--season-year + k), --turnover applied between meets.
+                         Writes <output stem>-1.db ... -N.db (restore the last one for the
+                         "current" state). Entries, relays and SERC are redrawn for every
+                         meet; results / best times are not carried over.
   --lanes N              Lanes per heat; an individual event needing more than 6 heats
                          (ceil(entries / lanes)) is a Prelim -> Final, else a Finale directe.
 """
@@ -140,6 +153,40 @@ def plan_entries(gen, allow_up: bool, up_rng: random.Random, up_share: float = U
     return EntryPlan(kept + new_pairs, entry_bracket, up_athletes)
 
 
+# ── Roster from an existing backup ───────────────────────────────────────────
+
+def load_roster(path: Path) -> list:
+    """Clubs + athletes of a team-app backup (read-only) as generate_entries_lxf Club/Athlete
+    objects, keeping ids, licenses, club PINs and emails. Only active members of clubs that
+    have some are kept; bracket and skill are filled in by the generator for its season."""
+    if not path.exists():
+        raise SystemExit(f"--from-backup: {path} not found")
+    con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    try:
+        clubs = {}
+        for cid, name, code, pin, email in con.execute(
+                "SELECT clubsid, name, code, pin, email FROM clubs ORDER BY clubsid"):
+            clubs[cid] = gel.Club(clubid=cid, name=name or f"Club {cid}", code=code or f"C{cid}",
+                                  pin=pin, email=email)
+        for mid, last, first, bd, gender, lic, cid, active in con.execute(
+                "SELECT membersid, lastname, firstname, birthdate, gender, license, clubsid, active "
+                "FROM members ORDER BY membersid"):
+            if cid not in clubs or active == "F" or not bd or gender not in (1, 2):
+                continue
+            clubs[cid].athletes.append(gel.Athlete(
+                athleteid=mid, clubid=cid, firstname=first or "", lastname=last or "",
+                gender="M" if gender == 1 else "F", birthdate=date.fromisoformat(str(bd)[:10]),
+                bracket="Open", skill=1.0, license=lic))
+    except sqlite3.DatabaseError as exc:
+        raise SystemExit(f"--from-backup: {path} is not a team-app backup ({exc})")
+    finally:
+        con.close()
+    roster = [c for c in clubs.values() if c.athletes]
+    if not roster:
+        raise SystemExit(f"--from-backup: {path} has no club with athletes")
+    return roster
+
+
 # ── Database ─────────────────────────────────────────────────────────────────
 
 def _make_engine(path: Path):
@@ -183,15 +230,18 @@ def init_meet(db, meet, meetsid: int, meet_type: str, season_year: int, meet_nam
 
 def add_clubs_and_members(db, gen, rng: random.Random) -> None:
     pins: set[str] = set()
+    pins.update(c.pin for c in gen.clubs if c.pin)
     for club in gen.clubs:
-        pin = f"{rng.randint(100000, 999999)}"
-        while pin in pins:
+        pin = club.pin
+        if not pin:
             pin = f"{rng.randint(100000, 999999)}"
-        pins.add(pin)
+            while pin in pins:
+                pin = f"{rng.randint(100000, 999999)}"
+            pins.add(pin)
         db.add(TeamClub(
             clubsid=club.clubid, name=club.name, shortname=club.code, code=club.code,
             nation="CAN", nameen=club.name, shortnameen=club.code, teamnumb=0,
-            pin=pin, email=f"{club.code.lower()}@example.com",
+            pin=pin, email=club.email or f"{club.code.lower()}@example.com",
         ))
     db.flush()
     for club in gen.clubs:
@@ -200,7 +250,7 @@ def add_clubs_and_members(db, gen, rng: random.Random) -> None:
                 membersid=a.athleteid, lastname=a.lastname, firstname=a.firstname,
                 birthdate=datetime(a.birthdate.year, a.birthdate.month, a.birthdate.day),
                 gender=1 if a.gender == "M" else 2, nation="CAN",
-                license=f"{club.code}{a.athleteid:05d}", clubsid=club.clubid, active="T",
+                license=a.license or f"{club.code}{a.athleteid:05d}", clubsid=club.clubid, active="T",
             ))
     db.flush()
 
@@ -370,7 +420,8 @@ def check_entries(db, meetsid: int, allow_up: bool, meet_type: str, season_year:
 
 def generate(clubs: int, athletes: int, meet_type: str, output: Path, *, seed: int | None = None,
              season_year: int | None = None, allow_up: bool = True, serc: str = "none",
-             lanes: int = gel.DEFAULT_LANES, force: bool = False) -> dict:
+             lanes: int = gel.DEFAULT_LANES, force: bool = False,
+             roster: list | None = None, turnover: float = 0.0) -> dict:
     """Build the backup at `output`; returns a stats dict (also used by the unit tests)."""
     meet_type = meet_type.upper()
     season_year = season_year or date.today().year
@@ -382,7 +433,10 @@ def generate(clubs: int, athletes: int, meet_type: str, output: Path, *, seed: i
         seed = random.randrange(1 << 30)
 
     rng = random.Random(seed)
-    gen = gel.EntriesGenerator(meet_type, clubs, athletes, season_year, rng, include_serc_event=True)
+    gen = gel.EntriesGenerator(meet_type, clubs, athletes, season_year, rng, include_serc_event=True,
+                               roster=roster, turnover=turnover)
+    clubs = len(gen.clubs)
+    athletes = sum(len(c.athletes) for c in gen.clubs)
     plan = plan_entries(gen, allow_up, random.Random(f"upcat-{seed}"))
 
     meet_name = f"Meet de test généré ({clubs} clubs / {athletes} athlètes)"
@@ -447,8 +501,15 @@ def generate(clubs: int, athletes: int, meet_type: str, output: Path, *, seed: i
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Generate a synthetic SauvetageTeam SQLite backup.")
-    p.add_argument("--clubs", type=int, required=True, help="Number of clubs")
-    p.add_argument("--athletes", type=int, required=True, help="Total number of athletes")
+    p.add_argument("--clubs", type=int, default=None, help="Number of clubs (not with --from-backup)")
+    p.add_argument("--athletes", type=int, default=None,
+                   help="Total number of athletes (not with --from-backup)")
+    p.add_argument("--from-backup", type=Path, default=None, metavar="FILE.db",
+                   help="Use the clubs and athletes of this team-app backup instead of random ones")
+    p.add_argument("--turnover", type=float, default=0.0, metavar="PCT",
+                   help="%% of athletes replaced by new ones when a roster is carried over (default 0)")
+    p.add_argument("--meets", type=int, default=1,
+                   help="Simulate N successive meets (season year +1 each); writes <stem>-1.db .. -N.db")
     p.add_argument("--type", choices=["pool", "beach"], required=True, help="Meet type")
     p.add_argument("--output", type=Path, required=True, help="Output .db path")
     p.add_argument("--seed", type=int, default=None, help="Random seed (reproducible output)")
@@ -462,25 +523,49 @@ def main() -> None:
                    help=f"Lanes per heat for the Prelim+Final rule (default {gel.DEFAULT_LANES})")
     p.add_argument("--force", action="store_true", help="Overwrite an existing output file")
     a = p.parse_args()
-    if a.clubs < 1:
-        p.error("--clubs must be >= 1")
-    if a.athletes < a.clubs:
-        p.error("--athletes must be >= --clubs")
+    if a.from_backup is None:
+        if a.clubs is None or a.athletes is None:
+            p.error("--clubs and --athletes are required without --from-backup")
+        if a.clubs < 1:
+            p.error("--clubs must be >= 1")
+        if a.athletes < a.clubs:
+            p.error("--athletes must be >= --clubs")
+    elif a.clubs is not None or a.athletes is not None:
+        p.error("--clubs / --athletes cannot be combined with --from-backup")
     if a.lanes < 1:
         p.error("--lanes must be >= 1")
+    if a.meets < 1:
+        p.error("--meets must be >= 1")
+    if not 0 <= a.turnover <= 100:
+        p.error("--turnover must be between 0 and 100")
+    if a.turnover and a.from_backup is None and a.meets == 1:
+        p.error("--turnover needs --from-backup or --meets > 1")
 
-    s = generate(a.clubs, a.athletes, a.type, a.output, seed=a.seed, season_year=a.season_year,
-                 allow_up=(a.allow_upcat == "on"), serc=a.serc, lanes=a.lanes, force=a.force)
-    print(f"Wrote {a.output}  (seed {s['seed']})")
-    print(f"  {s['clubs']} clubs, {s['athletes']} athletes, {s['entries']} individual entries, "
-          f"{s['relay_teams']} relay teams")
-    print(f"  Permettre le surclassement: {'oui' if s['allow_upcategory'] == 'T' else 'non'} -- "
-          f"{s['up_categorized_athletes']} up-categorized athletes ({s['up_categorized_entries']} entries)")
-    if a.serc != "none":
-        print(f"  SERC ({a.serc}): {s['serc_teams']} teams, {s['serc_scores']} scores, {s['serc_dsq']} DSQ")
-        if not s["serc_teams"]:
-            print("  warning: no SERC team could be built (needs a club with at least 4 athletes)")
-    print(s["round_summary"])
+    roster = load_roster(a.from_backup) if a.from_backup else None
+    seed = a.seed if a.seed is not None else random.randrange(1 << 30)
+    prev: Path | None = None
+    for k in range(a.meets):
+        out = a.output if a.meets == 1 else a.output.with_name(f"{a.output.stem}-{k + 1}{a.output.suffix}")
+        if k > 0:
+            roster = load_roster(prev)   # the previous meet's clubs + athletes, one season later
+        # Meet 1 of a plain --from-backup run is only re-aged; turnover applies to every carry-over.
+        s = generate(a.clubs or 0, a.athletes or 0, a.type, out, seed=seed + k,
+                     season_year=a.season_year + k, allow_up=(a.allow_upcat == "on"), serc=a.serc,
+                     lanes=a.lanes, force=a.force, roster=roster,
+                     turnover=a.turnover / 100 if roster is not None else 0.0)
+        prev = out
+        if a.meets > 1:
+            print(f"Meet {k + 1}/{a.meets} (season {a.season_year + k})")
+        print(f"Wrote {out}  (seed {s['seed']})")
+        print(f"  {s['clubs']} clubs, {s['athletes']} athletes, {s['entries']} individual entries, "
+              f"{s['relay_teams']} relay teams")
+        print(f"  Permettre le surclassement: {'oui' if s['allow_upcategory'] == 'T' else 'non'} -- "
+              f"{s['up_categorized_athletes']} up-categorized athletes ({s['up_categorized_entries']} entries)")
+        if a.serc != "none":
+            print(f"  SERC ({a.serc}): {s['serc_teams']} teams, {s['serc_scores']} scores, {s['serc_dsq']} DSQ")
+            if not s["serc_teams"]:
+                print("  warning: no SERC team could be built (needs a club with at least 4 athletes)")
+        print(s["round_summary"])
 
 
 if __name__ == "__main__":

@@ -318,6 +318,7 @@ class Athlete:
     bracket: str
     skill: float  # 0.85 (fast) .. 1.20 (slow) multiplier on estimated times
     no_entry_time: bool = False  # ~10% of athletes: no seed time on any individual entry (NT)
+    license: str | None = None  # kept when the athlete comes from an existing backup (--from-backup)
 
 
 @dataclass
@@ -326,6 +327,8 @@ class Club:
     name: str
     code: str
     athletes: list[Athlete] = field(default_factory=list)
+    pin: str | None = None      # kept when the club comes from an existing backup
+    email: str | None = None
 
 
 @dataclass
@@ -422,7 +425,11 @@ def pick_mixed_team(native_m: list[Athlete], swimup_m: list[Athlete],
 
 class EntriesGenerator:
     def __init__(self, meet_type: str, num_clubs: int, num_athletes: int,
-                 season_year: int, rng: random.Random, include_serc_event: bool = False):
+                 season_year: int, rng: random.Random, include_serc_event: bool = False,
+                 roster: list[Club] | None = None, turnover: float = 0.0):
+        """`roster` (optional): clubs + athletes to use instead of random ones (num_clubs /
+        num_athletes are then ignored). Each athlete's bracket is recomputed for `season_year`
+        (they age), and `turnover` (0..1) is the share replaced by new random athletes."""
         self.meet_type = meet_type
         self.include_serc_event = include_serc_event and meet_type == "POOL"
         self.season_year = season_year
@@ -432,8 +439,11 @@ class EntriesGenerator:
         self._next_agegroup_id = AGEGROUP_ID_BASE[meet_type]
         self._next_final_eventid = FINAL_EVENTID_BASE[meet_type]
         self.events: list[BuiltEvent] = []
-        self._build_clubs(num_clubs)
-        self._build_athletes(num_athletes)
+        if roster is not None:
+            self._use_roster(roster, turnover)
+        else:
+            self._build_clubs(num_clubs)
+            self._build_athletes(num_athletes)
         self._build_events()
 
     # -- clubs / athletes --------------------------------------------------
@@ -466,24 +476,51 @@ class EntriesGenerator:
             for i in range(count):
                 bracket = AGE_CODE_ORDER[bracket_cycle % len(AGE_CODE_ORDER)]
                 bracket_cycle += 1
-                gender = "M" if (self._next_athlete_id % 2 == 0) else "F"
-                names = FIRST_NAMES_M if gender == "M" else FIRST_NAMES_F
-                firstname = self.rng.choice(names)
-                lastname = self.rng.choice(LAST_NAMES)
-                birthdate = birthdate_for_bracket(bracket, self.meet_type, self.season_year, self.rng)
-                athlete = Athlete(
-                    athleteid=self._next_athlete_id,
-                    clubid=club.clubid,
-                    firstname=firstname,
-                    lastname=lastname,
-                    gender=gender,
-                    birthdate=birthdate,
-                    bracket=bracket,
-                    skill=self.rng.uniform(0.85, 1.20),
-                    no_entry_time=self.rng.random() < 0.10,
-                )
-                self._next_athlete_id += 1
-                club.athletes.append(athlete)
+                self._new_athlete(club, bracket)
+
+    def _new_athlete(self, club: Club, bracket: str) -> Athlete:
+        gender = "M" if (self._next_athlete_id % 2 == 0) else "F"
+        names = FIRST_NAMES_M if gender == "M" else FIRST_NAMES_F
+        athlete = Athlete(
+            athleteid=self._next_athlete_id,
+            clubid=club.clubid,
+            firstname=self.rng.choice(names),
+            lastname=self.rng.choice(LAST_NAMES),
+            gender=gender,
+            birthdate=birthdate_for_bracket(bracket, self.meet_type, self.season_year, self.rng),
+            bracket=bracket,
+            skill=self.rng.uniform(0.85, 1.20),
+            no_entry_time=self.rng.random() < 0.10,
+        )
+        self._next_athlete_id += 1
+        club.athletes.append(athlete)
+        return athlete
+
+    def _use_roster(self, roster: list[Club], turnover: float) -> None:
+        """Adopts an existing roster for this season: brackets follow the athletes' age on
+        Dec 31 of the season year; skill / no-time flag are derived from the athlete's identity
+        so they stay the same from one meet to the next; `turnover` of the athletes leave and
+        are replaced, in the same club, by new ones (mostly young -- the usual intake)."""
+        from app.age_group_rules import natural_age_code  # backend is on sys.path (see generate_team_backup)
+        self._next_athlete_id = 1 + max((a.athleteid for c in roster for a in c.athletes), default=0)
+        rng_t = random.Random(f"turnover-{self.season_year}-{self.rng.random()}")
+        for club in roster:
+            kept: list[Athlete] = []
+            leaving = 0
+            for a in club.athletes:
+                if turnover > 0 and rng_t.random() < turnover:
+                    leaving += 1
+                    continue
+                code = natural_age_code(a.birthdate, self.meet_type, self.season_year)
+                a.bracket = code if code in AGE_CODE_ORDER else "Open"
+                ident = random.Random(f"athlete-{a.license or a.athleteid}-{a.lastname}-{a.firstname}")
+                a.skill = ident.uniform(0.85, 1.20)
+                a.no_entry_time = ident.random() < 0.10
+                kept.append(a)
+            club.athletes = kept
+            self.clubs.append(club)
+            for _ in range(leaving):
+                self._new_athlete(club, rng_t.choice(["10-", "10-", "11-12", "11-12", "13-14", "15-18", "Open"]))
 
     # -- event structure -----------------------------------------------------
 

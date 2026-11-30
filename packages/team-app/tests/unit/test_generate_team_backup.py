@@ -217,3 +217,29 @@ def test_senior_only_events_have_no_junior_entries(tmp_path):
         groups = _rows(db, "SELECT DISTINCT g.agemin FROM agegroup g JOIN swimevent e "
                            "ON e.swimeventid = g.swimeventid WHERE e.swimstyleid IN (509, 515)")
         assert all(a >= 15 for (a,) in groups)
+
+
+def test_successive_meets_reuse_roster(tmp_path):
+    """--from-backup / --meets: same clubs, PINs and athlete ids, categories recomputed per
+    season, turnover replaces athletes with new ids."""
+    first = tmp_path / "m1.db"
+    gtb.generate(3, 40, "pool", first, seed=7, season_year=YEAR, serc="none")
+    roster = gtb.load_roster(first)
+    second = tmp_path / "m2.db"
+    stats = gtb.generate(0, 0, "pool", second, seed=8, season_year=YEAR + 1, roster=roster, turnover=0.25)
+
+    def rows(path, sql):
+        con = sqlite3.connect(path)
+        try:
+            return con.execute(sql).fetchall()
+        finally:
+            con.close()
+
+    assert rows(first, "select clubsid, pin from clubs order by 1") == rows(second, "select clubsid, pin from clubs order by 1")
+    ids1 = {r[0] for r in rows(first, "select membersid from members")}
+    ids2 = {r[0] for r in rows(second, "select membersid from members")}
+    assert len(ids2) == stats["athletes"] and 0 < len(ids1 - ids2) < len(ids1)
+    assert min(ids2 - ids1) > max(ids1)          # replacements get fresh ids
+    # kept athletes keep their birthdate (so their category moves with the season)
+    bd = lambda p: dict(rows(p, "select membersid, birthdate from members"))
+    assert all(bd(first)[i] == bd(second)[i] for i in ids1 & ids2)
