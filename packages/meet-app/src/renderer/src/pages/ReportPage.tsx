@@ -19,6 +19,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { msToDisplay as msToDisplayShared } from '@shared/logic/timeFormat'
 import { useLang } from '@shared/context/LangContext'
+import { translations } from '@shared/i18n'
 import { eventDisplayName } from '@shared/logic/eventName'
 import type { HeatListSession, HeatListEvent, Session, AgeGroup } from '../data/mockData'
 
@@ -132,9 +133,10 @@ function esc(s: string): string {
     .replace(/ /g, '&nbsp;')
 }
 
+/** Same wording as the meet tab (shared i18n); a negative bound means open ("10 ans et moins"). */
 function formatAgeRange(minAge: number, maxAge: number | null): string {
-  if (maxAge == null || maxAge < 0) return tx(`${minAge} ans et plus`, `${minAge} years and over`)
-  return tx(`${minAge} - ${maxAge} ans`, `${minAge} - ${maxAge} years`)
+  return translations[reportLang].events.ageRangeLabel(
+    minAge < 0 ? null : minAge, maxAge == null || maxAge < 0 ? null : maxAge, '')
 }
 
 function genderPrefix(gender: 'M' | 'F' | 'X' | 'ALL', minAge: number): string {
