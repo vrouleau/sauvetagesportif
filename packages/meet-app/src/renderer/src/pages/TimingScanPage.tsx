@@ -48,7 +48,7 @@ const SCAN_DEBUG = (() => {
 })()
 /** localStorage key remembering the camera chosen for scanning. */
 const CAMERA_ID_KEY = 'timing-scan-camera-id'
-const BARCODE_RE =/^E(\d+)-U(\d+)-H(\d+)-L(\d+)$/
+const BARCODE_RE = /^E(\d+)-U(\d+)-H(\d+)-L(\d+)$/
 /** Printed on blank strips: `FV-<batch>-<nn>` (see blankTimingSheet.ts). */
 const BLANK_CODE_RE = /^FV-([2-9A-HJ-NP-Z]{4}-\d{2,3})$/
 
