@@ -15,6 +15,7 @@
     "dev:meet": "npm run dev -w @meetmgr/meet-app",
     "dev:team": "npm run dev -w @meetmgr/team-app",
     "build": "npm run build -w @meetmgr/shared-ui && npm run build -w @meetmgr/meet-app && npm run build -w @meetmgr/team-app",
+    "gen:entries": "node scripts/run-python.js scripts/generate_entries_lxf.py",
     "gen:team-backup": "node scripts/run-python.js scripts/generate_team_backup.py",
     "gen:results": "npm run gen:results -w @meetmgr/meet-app --",
     "release": "node scripts/release.js"

@@ -1,0 +1,38 @@
+---
+name: test-data-generators
+description: The synthetic test-data generators (npm run gen:team-backup / gen:entries / gen:results) — team-app SQLite backup, LENEX entries file, results or hand-filled timing-sheet PDFs. Options, what each writes, the rules they follow (age categories, up-categorization, SERC, Prelim/Final by heat count) and the pitfalls. Use when you need test data, touch scripts/generate_*.py, generate_results.py or render-timing-sheets.mjs, or when a generator's output looks wrong.
+---
+
+# Test-data generators
+
+Run from the **repo root**; `scripts/run-python.js` picks `python3` / `python` / `py -3`. Each takes `--help`. Never invent test data by hand-editing a DB when one of these fits. The end-to-end procedure (entries → heats → results → finals) is the `roundtrip-test` skill; this one is about the generators themselves.
+
+| Need | Command | Script |
+|---|---|---|
+| A whole team-app meet (clubs, athletes, registrations, relays, SERC) | `npm run gen:team-backup -- --clubs 8 --athletes 150 --type pool --output team.db` | `scripts/generate_team_backup.py` (built on the entries generator + the team-app backend) |
+| A LENEX entries file for meet-app | `npm run gen:entries -- --clubs 12 --athletes 300 --type pool --output entries.lxf` | `scripts/generate_entries_lxf.py` |
+| Results in a meet-app DB | `npm run gen:results -- [meet.db] [--dsq-pct 5 --dns-pct 2 --dnf-pct 1 --seed N]` | `packages/meet-app/scripts/generate_results.py` |
+| Hand-filled timing sheets (to test scan → OCR → validate) | `npm run gen:results -- [meet.db] --sheets-pdf sheets.pdf` | same + `packages/meet-app/scripts/render-timing-sheets.mjs` |
+
+`--seed N` makes every generator reproducible. The meet-app `.smb` fixture generator no longer exists; to get data into meet-app use team-app (Restore DB → Télécharger LXF → File → Importer LENEX) or `gen:entries` directly.
+
+## Team backup (`gen:team-backup`)
+- `--type pool|beach`, `--season-year`, `--seed`, `--lanes N`, `--force` (otherwise it refuses to overwrite).
+- `--allow-upcat on|off` = "Permettre le surclassement" (MEETVALUES `ALLOWUPCATEGORY`, always written explicitly). On: ~20 % of eligible athletes are entered one category up; up-categorized athletes are kept off relay teams (`age-groups`, `relay-entry` skills). The run aborts if any entry would be refused by the app.
+- `--serc none|setup|scored` (pool only): SERC relay teams (swimstyle 530), config, draw order, scores, disqualifications.
+- Restore with Admin → Restore DB. The file has **no `admin_pin`**: the app falls back to the stack's env `ADMIN_PIN` (dev stack 314159, `000000` if unset); club PINs are random 6 digits (`select code, name, pin from clubs`), club 1 is the organizer.
+- It uses the real backend (`_load_from_parsed`, models), so a schema change is picked up automatically; the restore runs `upgrade_schema`.
+
+## Structure rules shared by `gen:entries` and `gen:team-backup`
+- Events and their age groups come from the rulebook table `POOL_EVENT_BRACKETS` / `BEACH_EVENT_BRACKETS` in `generate_entries_lxf.py`: **fix that table when a rule changes** (e.g. 100m Portage mannequin plein + palmes and 200m Sauveteur d'acier are 15-18 / 19+ only). Entries only go to age groups the event has.
+- **Prelim → Final by heat count**: an individual event needing more than 6 heats (`ceil(entries / --lanes)`, `MAX_TIMED_FINAL_HEATS`, lanes default 8) becomes a Prelim + Final; otherwise a Finale directe. Relays are never split.
+- Age = age on Dec 31 of the competition year (`age-groups` skill).
+
+## Results (`gen:results`)
+- Fills rows that have a heat and no result; idempotent. Pool: time = entry ± 5 %, reaction time, splits (50 m for 100 m+, one per relay leg). Beach: sequential gap-free positions × 1000.
+- **Status encoding is Splash's** (`resultStatus.ts`): DSQ = 2 (keeps its time + `dsqitemid`), DNS = 3, DNF = 5, EXH/HC = 4. Rows already carrying a status, and validated heats (`racestatus` 5), are never touched. (An earlier version wrote DSQ as 3 = DNS — don't reintroduce.)
+- Exit meet-app first (the DB is written directly). Default DB: dev `%APPDATA%\SauvetageMeet-Dev\meet.db` vs packaged `%APPDATA%\SauvetageMeet\meet.db`; both present → it refuses, pass the path.
+- `--sheets-pdf` (pool only, DB read-only, works with the app open): a random sample of the unresulted seeded lanes — at most `--max-pages` pages of 3 strips (default 5, `0` = all; same `--seed` = same draw) — each with simulated handwriting (two chrono times differing by up to 50 ms, initials, ticked DNS/DNF, DSQ + 2-digit code); writes `<pdf>.truth.json` with what was "written". **The layout is not duplicated**: `render-timing-sheets.mjs` calls `generateTimingSheetsHtml` (`src/main/timingSheets.ts`, optional `handwriting` per strip) and prints it with headless Edge/Chrome (`BROWSER=<path>` to choose). Change the sheet format in `timingSheets.ts` and the PDF follows. No scanner noise is simulated.
+
+## Tests
+`packages/team-app/tests/unit/test_generate_team_backup.py` (up-categorization on/off, SERC, determinism, Prelim/Final, senior-only events) and `test_generate_results.py` (statuses, idempotence, splits, sheets PDF; needs `node`, skips without a browser). Run: `cd packages/team-app && python -m pytest tests/unit/test_generate_team_backup.py tests/unit/test_generate_results.py -q`. Sheet layout: `npx vitest run tests/blank-timing-sheet.test.ts tests/scan-result-flag.test.ts` in `packages/meet-app`.

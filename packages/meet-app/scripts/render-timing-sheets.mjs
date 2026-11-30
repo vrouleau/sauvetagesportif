@@ -7,7 +7,9 @@
 // `npm run gen:results -- --sheets-pdf FILE.pdf`; works without Electron by printing
 // the HTML with a headless Edge/Chrome (set BROWSER=<path> to choose one).
 //
-//   node scripts/render-timing-sheets.mjs strips.json out.pdf [--keep-html]
+//   node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/render-timing-sheets.mjs strips.json out.pdf [--keep-html]
+//   (the flag silences Node's notice that src/main/*.ts has no "type" in package.json; adding "type": "module"
+//   there would break the Electron (CommonJS) build)
 
 import { register } from 'node:module'
 import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'

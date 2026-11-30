@@ -111,7 +111,7 @@ def test_sheets_pdf_leaves_the_db_untouched_and_lists_the_expected_values(tmp_pa
     db = _db(tmp_path)
     before = _q(db, "SELECT * FROM swimresult ORDER BY 1") + _q(db, "SELECT * FROM relay ORDER BY 1")
     pdf = tmp_path / "sheets.pdf"
-    res = subprocess.run([sys.executable, str(SCRIPT), str(db), "--seed", "3", "--sheets-pdf", str(pdf),
+    res = subprocess.run([sys.executable, str(SCRIPT), str(db), "--seed", "3", "--sheets-pdf", str(pdf), "--max-pages", "0",
                           "--dsq-pct", "30", "--dns-pct", "10", "--dnf-pct", "10"],
                          capture_output=True, text=True)
     if "No Edge/Chrome" in res.stderr:
@@ -124,3 +124,24 @@ def test_sheets_pdf_leaves_the_db_untouched_and_lists_the_expected_values(tmp_pa
     assert {t["status"] for t in truth} >= {"OK", "DNS", "DNF", "DSQ"}
     assert all(t["dsqCode"] in ("7", "9") for t in truth if t["status"] == "DSQ")
     assert all("chrono1" not in t for t in truth if t["status"] in ("DNS", "DNF"))
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_sheets_pdf_draws_a_random_sample_of_at_most_max_pages(tmp_path):
+    db = _db(tmp_path)
+
+    def run(seed, *extra):
+        pdf = tmp_path / f"s{seed}.pdf"
+        res = subprocess.run([sys.executable, str(SCRIPT), str(db), "--seed", str(seed), "--sheets-pdf", str(pdf), *extra],
+                             capture_output=True, text=True)
+        if "No Edge/Chrome" in res.stderr:
+            pytest.skip("no headless browser")
+        assert res.returncode == 0, res.stderr
+        truth = json.loads((tmp_path / f"s{seed}.truth.json").read_text(encoding="utf-8"))
+        return {(t["event"], t["heat"], t["lane"]) for t in truth}
+
+    a, b = run(1, "--max-pages", "2"), run(2, "--max-pages", "2")
+    assert len(a) == len(b) == 6 and a != b, "6 lanes, a different draw per seed"
+    assert run(1, "--max-pages", "2") == a, "same seed, same draw"
+    assert len(run(3)) == 15, "default is 5 pages"
+    assert len(run(4, "--max-pages", "0")) == 46, "0 = every seeded lane"

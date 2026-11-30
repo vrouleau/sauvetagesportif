@@ -57,7 +57,8 @@ For each swimresult/relay row with a real heatid and no result yet:
   - Every heat that received results is marked validated (racestatus=5); validated heats are skipped on a re-run.
 
 Hand-filled sheets instead of DB results (--sheets-pdf FILE.pdf, pool only): the database is
-left untouched; the heats already seeded are printed as timing-sheet strips (the app's own
+left untouched; a random sample of the lanes already seeded (--max-pages, default 5 pages of 3)
+is printed as timing-sheet strips (the app's own
 layout, rendered by scripts/render-timing-sheets.mjs through a headless Edge/Chrome) with
 simulated hand-written chrono times, initials, ticked DNS/DNF boxes and DSQ codes, for testing
 the scan -> OCR -> validate flow. FILE.truth.json lists what was "written" on each strip.
@@ -153,13 +154,22 @@ def _dsq_codes(conn: sqlite3.Connection, want: str) -> list[str]:
             if c and str(c).isdigit() and applies and want in applies]
 
 
-def _make_sheets(conn: sqlite3.Connection, out_pdf: str, pcts, rng: random.Random) -> None:
-    """Write the strips (with simulated handwriting) to a PDF; the DB is not modified."""
+STRIPS_PER_PAGE = 3
+
+
+def _make_sheets(conn: sqlite3.Connection, out_pdf: str, pcts, rng: random.Random, max_pages: int) -> None:
+    """Write the strips (with simulated handwriting) to a PDF; the DB is not modified.
+    At most `max_pages` pages (0 = all): the lanes are drawn at random, then put back in order."""
     codes = {"I": _dsq_codes(conn, "I"), "R": _dsq_codes(conn, "R")}
     rows = _sheet_rows(conn)
     if not rows:
         print("No seeded lane without a result: generate heats in meet-app first.")
         sys.exit(1)
+    total = len(rows)
+    if max_pages > 0 and total > max_pages * STRIPS_PER_PAGE:
+        rows = sorted(rng.sample(rows, max_pages * STRIPS_PER_PAGE),
+                      key=lambda r: (r["eventnumber"], r["heatnumber"], r["lane"]))
+    print(f"  {len(rows)} of {total} seeded lanes drawn at random" if len(rows) < total else f"  all {total} seeded lanes")
     strips, truth = [], []
     for n, row in enumerate(rows):
         kind = row["kind"]
@@ -189,7 +199,7 @@ def _make_sheets(conn: sqlite3.Connection, out_pdf: str, pcts, rng: random.Rando
         src = os.path.join(tmp, "strips.json")
         with open(src, "w", encoding="utf-8") as f:
             json.dump({"strips": strips}, f)
-        run = subprocess.run(["node", renderer, src, os.path.abspath(out_pdf)])
+        run = subprocess.run(["node", "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", renderer, src, os.path.abspath(out_pdf)])
     if run.returncode != 0:
         sys.exit(run.returncode)
     truth_path = os.path.splitext(out_pdf)[0] + ".truth.json"
@@ -320,6 +330,9 @@ def main() -> None:
     parser.add_argument("--dnf-pct", type=float, default=1.0, help="Percent chance of DNF per result (default 1)")
     parser.add_argument("--sheets-pdf", metavar="FILE", default=None,
                         help="Instead of filling the DB, write hand-filled timing sheets (pool only) to FILE.pdf")
+    parser.add_argument("--max-pages", type=int, default=5,
+                        help="With --sheets-pdf: at most this many pages (3 lanes each), lanes drawn at random "
+                             "(default 5; 0 = every seeded lane)")
     parser.add_argument("--seed", type=int, default=None, help="Random seed (reproducible output)")
     args = parser.parse_args()
 
@@ -328,6 +341,8 @@ def main() -> None:
             parser.error(f"--{name.replace('_', '-')} must be between 0 and 100")
     if args.dsq_pct + args.dns_pct + args.dnf_pct > 100:
         parser.error("--dsq-pct + --dns-pct + --dnf-pct must not exceed 100")
+    if args.max_pages < 0:
+        parser.error("--max-pages must be 0 or more")
     pcts = (args.dsq_pct, args.dns_pct, args.dnf_pct)
 
     db_path = args.db_path or _default_db_path()
@@ -344,7 +359,7 @@ def main() -> None:
         if _get_meet_type(conn) == "BEACH":
             print("ERROR: --sheets-pdf is pool only (beach meets use position sheets).")
             sys.exit(1)
-        _make_sheets(conn, args.sheets_pdf, pcts, rng)
+        _make_sheets(conn, args.sheets_pdf, pcts, rng, args.max_pages)
         conn.close()
         return
 
