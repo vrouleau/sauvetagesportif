@@ -2202,22 +2202,39 @@ function DateFieldRow({ label, fieldKey }: { label: string; fieldKey: string }) 
 }
 
 /**
- * Rulebook §1.1: age is taken on Dec 31 of the competition's year (#157). Warn
- * when AGEDATE's year isn't the first session's year — e.g. an AGEDATE typed
- * by hand before the competition moved to January.
+ * Rulebook §1.1: age is taken on a day of the competition's year (default Dec
+ * 31, #157). Only the month-day is the organizer's choice: the year is the first
+ * session's year (this year while none is dated), shown here and applied by the
+ * backends whenever a session date changes.
  */
-function AgeDateYearHint({ sessions }: { sessions: Session[] }) {
+function AgeDateRow({ label, sessions }: { label: string; sessions: Session[] }) {
   const { t } = useLang()
-  const { meetValues } = useContext(MeetConfigContext)
-  const ageYear = toDateInput(meetValues.AGEDATE ?? '').slice(0, 4)
+  const { meetValues, saveField } = useContext(MeetConfigContext)
   const firstDate = sessions.map((s) => s.date).filter((d): d is string => !!d).sort()[0]
-  const compYear = firstDate?.slice(0, 4)
-  if (!ageYear || !compYear || ageYear === compYear) return null
+  const year = firstDate?.slice(0, 4) || String(new Date().getFullYear())
+  const stored = toDateInput(meetValues.AGEDATE ?? '')
+  const mmdd = /^\d{4}-\d{2}-\d{2}$/.test(stored) ? stored.slice(5) : '12-31'
+  const [val, setVal] = useState(`${year}-${mmdd}`)
+  useEffect(() => { setVal(`${year}-${mmdd}`) }, [year, mmdd])
   return (
-    <tr className="border-b border-gray-100">
-      <td />
-      <td className="px-2 py-0.5 text-amber-700">
-        {t.events.meetPanel.ageDateYearMismatch.replace('{ageYear}', ageYear).replace('{year}', compYear)}
+    <tr className="border-b border-gray-100 hover:bg-gray-50">
+      <td className="px-4 py-0.5 text-gray-600 w-64">{label}</td>
+      <td className="px-2 py-0.5">
+        <input
+          type="date"
+          className="w-40 border border-gray-200 rounded px-1 py-0 text-xs focus:border-blue-400 focus:outline-none"
+          min={`${year}-01-01`}
+          max={`${year}-12-31`}
+          value={val}
+          onChange={(e) => setVal(e.target.value)}
+          onBlur={() => {
+            // keep the competition year whatever was typed; only month-day counts
+            const md = /^\d{4}-(\d{2}-\d{2})$/.exec(val)?.[1]
+            if (md && md !== mmdd) saveField('AGEDATE', toSplashDate(`${year}-${md}`), 'D')
+            else setVal(`${year}-${mmdd}`)
+          }}
+        />
+        <span className="ml-2 text-gray-500">{t.events.meetPanel.ageDateYearNote.replace('{year}', year)}</span>
       </td>
     </tr>
   )
@@ -2421,8 +2438,7 @@ function CompetitionPropertiesPanel({ sessions, onMeetNameChange }: { sessions: 
           {!collapsed.has(t.events.meetPanel.ageCalc) && (
             <>
               <SelectFieldRow label={t.events.meetPanel.ageCalcType} fieldKey="AGECALCTYPE" options={ageCalcOptions} />
-              <DateFieldRow label={t.events.meetPanel.ageDate} fieldKey="AGEDATE" />
-              <AgeDateYearHint sessions={sessions} />
+              <AgeDateRow label={t.events.meetPanel.ageDate} sessions={sessions} />
               <TextFieldRow label={t.events.meetPanel.ageDisplay} fieldKey="AGEDISPLAY" />
               <UpCategoryFieldRow />
             </>

@@ -21,7 +21,7 @@
 
 A meet created in December 2026 for a January 2027 competition must get
 2027-12-31, not 2026-12-31. AGEDATE follows the first session's date while it
-still holds a default; a date the organizer typed is left alone.
+the year always; only the organizer's month-day (default Dec 31) is kept.
 In-memory SQLite, no Docker required.
 """
 from __future__ import annotations
@@ -96,11 +96,11 @@ def test_empty_agedate_takes_competition_year(db):
     assert _agedate(db) == f"{THIS_YEAR + 1}1231000000000"
 
 
-def test_hand_edited_agedate_is_kept(db):
+def test_organizer_month_day_kept_year_follows_session(db):
     _update_meetvalue(db, "AGEDATE", f"D;{THIS_YEAR}0901000000000", meetsid=1)
     db.commit()
     update_session(1, {"startdate": f"{THIS_YEAR + 1}-01-23"}, db)
-    assert _agedate(db) == f"{THIS_YEAR}0901000000000"
+    assert _agedate(db) == f"{THIS_YEAR + 1}0901000000000"
 
 
 def test_other_fields_leave_agedate_alone(db):

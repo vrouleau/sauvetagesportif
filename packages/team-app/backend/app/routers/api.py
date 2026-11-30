@@ -1800,7 +1800,6 @@ def update_session(session_id: int, data: dict = Body(default={}), db: Session =
     session = db.get(SwimSession, session_id)
     if not session:
         raise HTTPException(404, "Session not found")
-    year_before = competition_year(db, session.meetsid)
 
     field_map = {
         "name": "name",
@@ -1845,9 +1844,9 @@ def update_session(session_id: int, data: dict = Body(default={}), db: Session =
             setattr(session, col, val if val != "" else None)
 
     if "startdate" in data:
-        # AGEDATE follows the competition's year unless set by hand (#157)
+        # AGEDATE's year follows the competition's year (#157)
         db.flush()
-        follow_competition_year(db, session.meetsid, year_before)
+        follow_competition_year(db, session.meetsid)
     db.commit()
     return {"ok": True}
 
@@ -1931,10 +1930,9 @@ def delete_session(session_id: int, db: Session = Depends(get_db)):
     ).delete(synchronize_session=False)
     db.query(SwimEvent).filter(SwimEvent.swimsessionid == session_id).delete()
     meetsid = session.meetsid
-    year_before = competition_year(db, meetsid)
     db.delete(session)
     db.flush()
-    follow_competition_year(db, meetsid, year_before)
+    follow_competition_year(db, meetsid)
     db.commit()
     return {"ok": True}
 

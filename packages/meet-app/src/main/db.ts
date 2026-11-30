@@ -1495,18 +1495,16 @@ export async function updateSession(sessionId: number, data: SessionUpdate): Pro
   if (data.roundtotenths !== undefined) { sets.push('roundtotenths=?'); vals.push(data.roundtotenths ? 'T' : 'F') }
 
   if (sets.length === 0) return
-  const yearBefore = competitionYear(db)
   vals.push(sessionId)
   db.prepare(`UPDATE swimsession SET ${sets.join(', ')} WHERE swimsessionid=?`).run(...vals)
-  // AGEDATE follows the competition's year unless set by hand (#157)
-  if (data.startdate !== undefined) followCompetitionYear(db, yearBefore)
+  // AGEDATE's year follows the competition's year (#157)
+  if (data.startdate !== undefined) followCompetitionYear(db)
 }
 
 export async function deleteSession(sessionId: number): Promise<void> {
   const db = getLocalDb()
-  const yearBefore = competitionYear(db)
   db.prepare(`DELETE FROM swimsession WHERE swimsessionid=?`).run(sessionId)
-  followCompetitionYear(db, yearBefore)
+  followCompetitionYear(db)
 }
 
 export async function createBreak(
@@ -2676,9 +2674,9 @@ export function competitionYear(db: MeetValuesDb): number {
   return dates.length ? parseInt(dates[0].slice(0, 4), 10) : new Date().getFullYear()
 }
 
-/** AGEDATE = Dec 31 of `year`: the bsglobal row getSeasonYear reads, and MEETVALUES (the meet editor's field). */
-export function setDefaultAgeDate(db: MeetValuesDb, year: number): void {
-  const ageDate = `D;${year}1231000000000`
+/** AGEDATE = `year` + `mmdd` (default Dec 31): the bsglobal row getSeasonYear reads, and MEETVALUES (the meet editor's field). */
+export function setDefaultAgeDate(db: MeetValuesDb, year: number, mmdd = '1231'): void {
+  const ageDate = `D;${year}${mmdd}000000000`
   db.prepare(
     `INSERT INTO bsglobal (name, data) VALUES ('AGEDATE', ?) ON CONFLICT(name) DO UPDATE SET data=excluded.data`
   ).run(ageDate)
@@ -2688,16 +2686,16 @@ export function setDefaultAgeDate(db: MeetValuesDb, year: number): void {
 }
 
 /**
- * After a session date changes: move AGEDATE to Dec 31 of the new competition
- * year, unless the organizer set it by hand (anything but empty or Dec 31 of
- * the year it followed until now).
+ * Only AGEDATE's month-day is the organizer's choice (default Dec 31); its
+ * year is always the competition year, so a meet created before any session
+ * exists still gets the right year once one is dated. Called after any session
+ * date change or removal.
  */
-export function followCompetitionYear(db: MeetValuesDb, yearBefore: number): void {
-  const yearAfter = competitionYear(db)
-  if (yearAfter === yearBefore) return
-  const raw = readMeetValues(db)['AGEDATE'] ?? ''
-  const current = raw.slice(0, 8)
-  if (current === '' || current === `${yearBefore}1231`) setDefaultAgeDate(db, yearAfter)
+export function followCompetitionYear(db: MeetValuesDb): void {
+  const year = competitionYear(db)
+  const current = (readMeetValues(db)['AGEDATE'] ?? '').replace(/^D;/, '')
+  const mmdd = /^\d{8}/.test(current) ? current.slice(4, 8) : '1231'
+  if (current.slice(0, 4) !== String(year) || current.length < 8) setDefaultAgeDate(db, year, mmdd)
 }
 
 export function getMeetValues(): MeetValues {

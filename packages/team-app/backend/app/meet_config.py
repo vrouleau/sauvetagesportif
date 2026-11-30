@@ -218,25 +218,24 @@ def competition_year(db: Session, meetsid: int | None) -> int:
     return _date.today().year
 
 
-def set_default_age_date(db: Session, meetsid: int | None, year: int) -> None:
-    """AGEDATE = Dec 31 of `year`: MEETVALUES plus the app-level age_base_date."""
-    _set_config(db, "age_base_date", f"{year}-12-31")
+def set_default_age_date(db: Session, meetsid: int | None, year: int, mmdd: str = "1231") -> None:
+    """AGEDATE = `year` + `mmdd`: MEETVALUES plus the app-level age_base_date."""
+    _set_config(db, "age_base_date", f"{year}-{mmdd[:2]}-{mmdd[2:]}")
     if meetsid:
-        _update_meetvalue(db, "AGEDATE", f"D;{year}1231000000000", meetsid=meetsid)
+        _update_meetvalue(db, "AGEDATE", f"D;{year}{mmdd}000000000", meetsid=meetsid)
 
 
-def follow_competition_year(db: Session, meetsid: int | None, year_before: int) -> None:
-    """After a session date changes: move AGEDATE to Dec 31 of the new
-    competition year, unless the organizer set AGEDATE by hand (anything but
-    empty or Dec 31 of the year it followed until now)."""
+def follow_competition_year(db: Session, meetsid: int | None) -> None:
+    """After a session date changes or goes: only AGEDATE's month-day is the
+    organizer's (default Dec 31); its year is always the competition year."""
     if meetsid is None:
         return
-    year_after = competition_year(db, meetsid)
-    if year_after == year_before:
-        return
-    current = (read_meetvalues(db, meetsid).get("AGEDATE") or "")[:8]
-    if current in ("", f"{year_before}1231"):
-        set_default_age_date(db, meetsid, year_after)
+    year = competition_year(db, meetsid)
+    current = (read_meetvalues(db, meetsid).get("AGEDATE") or "").removeprefix("D;")
+    ok = len(current) >= 8 and current[:8].isdigit()
+    mmdd = current[4:8] if ok else "1231"
+    if not ok or current[:4] != str(year):
+        set_default_age_date(db, meetsid, year, mmdd)
 
 
 # ── Meet course (pool length) ────────────────────────────────────────────────
