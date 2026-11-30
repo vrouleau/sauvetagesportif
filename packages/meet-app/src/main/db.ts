@@ -2363,6 +2363,9 @@ function loadEntries(
     ? db.prepare(sql).all(eventId, agegroupId) as EntryRow[]
     : db.prepare(sql).all(eventId) as EntryRow[]
 
+  // 0 means "no time" (same as NULL): rows written by Splash or an LXF 00:00:00.00 must seed last
+  for (const e of entries) if (e.entrytime === 0) e.entrytime = null
+
   // Apply qualification period filter: entries outside the period lose their time
   if (qualiFrom || qualiTo) {
     for (const e of entries) {
@@ -3739,10 +3742,10 @@ export function seedFinals(
     isRelay
       ? `SELECT relayid AS swimresultid, entrytime, agegroupid FROM relay
          WHERE swimeventid = ? AND qualcode = ?
-         ORDER BY CASE WHEN entrytime IS NULL THEN 1 ELSE 0 END, entrytime ASC`
+         ORDER BY CASE WHEN entrytime IS NULL OR entrytime = 0 THEN 1 ELSE 0 END, entrytime ASC`
       : `SELECT swimresultid, entrytime, agegroupid FROM swimresult
          WHERE swimeventid = ? AND qualcode = ?
-         ORDER BY CASE WHEN entrytime IS NULL THEN 1 ELSE 0 END, entrytime ASC`
+         ORDER BY CASE WHEN entrytime IS NULL OR entrytime = 0 THEN 1 ELSE 0 END, entrytime ASC`
   )
 
   for (let gi = 0; gi < groups.length; gi++) {

@@ -202,6 +202,26 @@ describe.each(BACKENDS)('Heat generation [%s]', (kind) => {
         expect(outerLanes).toContain(nt.lane)
       }
     })
+
+    it('treats an entry time of 0 as no time (seeded last, not fastest)', async () => {
+      setLanes(1, 8)
+      addEntries(1, 1, 4, 60000) // 4 timed entries
+      // Rows written by Splash / an LXF 00:00:00.00 carry entrytime = 0
+      const zeroId = (db.prepare('SELECT COALESCE(MAX(swimresultid),0)+1 AS n FROM swimresult').get() as { n: number }).n
+      db.prepare(
+        `INSERT INTO swimresult (swimresultid, athleteid, swimeventid, agegroupid, entrytime)
+         VALUES (?, 1, 1, 1, 0)`
+      ).run(zeroId)
+
+      await generateHeats(1, undefined, db)
+
+      const heats = getHeats(1)
+      const assignments = getAssignments(heats[0].heatid)
+      // 5 entries, 8 lanes → lane order 5, 6, 4, 7, 3, ...: the 0 entry is 5th → lane 3
+      const zero = assignments.find(a => a.swimresultid === zeroId)
+      expect(zero!.lane).toBe(3)
+      expect(assignments.find(a => a.lane === 5)!.entrytime).toBe(60000)
+    })
   })
 
   // ── Pyramid seeding tests ───────────────────────────────────────────────────
