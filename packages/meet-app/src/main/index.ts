@@ -17,7 +17,6 @@
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
 import { roundToLenex } from './rounds'
-import { decodeResultStatus } from './resultStatus'
 import { swimstyleNameEn } from './swimstyleNames'
 import { courseToName } from './courses'
 import { SPLASH_DSQ_NO_OPTIONS, dsqAppliesTo } from './dsqCodes'
@@ -2429,7 +2428,6 @@ function _writeScanTimes(
       SET backuptime1 = ?, backuptime2 = ?, swimtime = ?
       WHERE swimresultid = ?
     `).run(time1, time2, avgTime, row.swimresultid)
-    _notifyLivePushFromScan(db, row.swimresultid, avgTime)
     return
   }
 
@@ -2447,46 +2445,6 @@ function _writeScanTimes(
       SET backuptime1 = ?, backuptime2 = ?, swimtime = ?
       WHERE relayid = ?
     `).run(time1, time2, avgTime, relay.relayid)
-  }
-}
-
-// ── Live push helper (used by timing scan handlers) ───────────────────────────
-
-function _notifyLivePushFromScan(db: ReturnType<typeof getLocalDb>, swimresultId: number, swimtime: number | null): void {
-  if (!swimtime) return
-  try {
-    const row = db.prepare(`
-      SELECT sr.swimeventid, sr.lane, sr.athleteid, sr.resultstatus,
-             a.lastname, a.firstname, c.name AS clubname,
-             h.heatnumber
-      FROM swimresult sr
-      LEFT JOIN athlete a ON sr.athleteid = a.athleteid
-      LEFT JOIN club c ON a.clubid = c.clubid
-      LEFT JOIN heat h ON sr.heatid = h.heatid
-      WHERE sr.swimresultid = ?
-    `).get(swimresultId) as {
-      swimeventid: number; lane: number; athleteid: number | null
-      resultstatus: number | null; lastname: string; firstname: string
-      clubname: string; heatnumber: number
-    } | undefined
-
-    if (!row || !row.heatnumber) return
-
-    const statusStr = decodeResultStatus(row.resultstatus) ?? ''
-
-    livePush.notifyResultWrite({
-      event_id: row.swimeventid,
-      heat_number: row.heatnumber,
-      lane: row.lane,
-      athlete_id: row.athleteid,
-      athlete_name: `${row.lastname || ''}, ${row.firstname || ''}`.replace(/^, |, $/g, ''),
-      club_name: row.clubname || '',
-      swimtime_ms: swimtime,
-      reaction_time_ms: null,
-      status: statusStr,
-    })
-  } catch (e) {
-    console.error('[LivePush] Error in scan notification:', e)
   }
 }
 

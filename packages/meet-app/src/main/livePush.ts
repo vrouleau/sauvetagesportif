@@ -19,8 +19,8 @@
 /**
  * LivePushModule — Pushes swim results to team-app in real time.
  *
- * Observes swimresult writes (from Quantum, manual entry, or Gemini OCR)
- * and POSTs them to the team-app live results endpoint.
+ * Results are pushed only when a heat is validated (see validateHeat in db.ts),
+ * never while it is still being entered. POSTs go to the team-app live endpoint.
  *
  * Features:
  * - Debounce: batches results arriving within 500ms into a single POST
@@ -47,6 +47,8 @@ export interface LiveResultPayload {
   reaction_time_ms: number | null
   status: string
   dsq_reason?: string
+  /** Heat validated — set when pushing a validated heat's results. */
+  is_official?: boolean
   splits?: Array<{ distance: number; swimtime_ms: number }>
 }
 
@@ -151,8 +153,7 @@ export class LivePushModule {
   // ── Public API ──────────────────────────────────────────────────────────────
 
   /**
-   * Called after a swimresult write (any source: Quantum, manual, Gemini OCR).
-   * Adds the result to the debounce buffer.
+   * Adds a result to the debounce buffer (batched into one POST).
    */
   notifyResultWrite(result: LiveResultPayload): void {
     if (!this.enabled) return
@@ -162,6 +163,15 @@ export class LivePushModule {
     // Reset debounce timer
     if (this.debounceTimer) clearTimeout(this.debounceTimer)
     this.debounceTimer = setTimeout(() => this.flushDebounce(), this.DEBOUNCE_MS)
+  }
+
+  /**
+   * Push a validated heat's results right away (queued before its status message).
+   */
+  notifyResultsBatch(results: LiveResultPayload[]): void {
+    if (!this.enabled || results.length === 0) return
+    this.enqueue('results', { results })
+    this.attemptFlush()
   }
 
   /**

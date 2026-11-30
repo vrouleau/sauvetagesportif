@@ -1017,82 +1017,110 @@ export async function saveResult(
       if (ms != null) ins.run(swimresultId, Number(dist), ms)
     }
   }
+}
 
-  // Live push: notify if a time was written
-  if (swimtime != null || resultstatus) {
-    _notifyLivePushForResult(db, swimresultId, resultstatus === RS_DSQ ? null : swimtime, reactiontime, resultstatus, splits)
+// ── Live push (validated heats only, #149) ────────────────────────────────────
+
+function _dsqReason(db: DbBackend, resultstatus: number | null, dsqitemid: number | null): string | undefined {
+  if (resultstatus !== RS_DSQ || !dsqitemid) return undefined
+  try {
+    const d = db.prepare(`SELECT name, code FROM dsqitem WHERE dsqitemid = ?`).get(dsqitemid) as
+      { name: string; code: string } | undefined
+    if (d) return d.code ? `${d.code} — ${d.name}` : d.name
+  } catch { /* dsqitem table may not exist yet */ }
+  return undefined
+}
+
+/**
+ * Push the results of just-validated heats (individual + relay), then mark each
+ * heat official. Nothing is pushed while a heat is still being entered.
+ */
+function _pushValidatedHeats(db: DbBackend, heatIds: number[]): void {
+  for (const heatId of heatIds) {
+    try {
+      const heat = db.prepare(`SELECT swimeventid, heatnumber FROM heat WHERE heatid = ?`).get(heatId) as
+        { swimeventid: number; heatnumber: number } | undefined
+      if (!heat || !heat.heatnumber) continue
+
+      const results: LiveResultPayload[] = []
+      const individuals = db.prepare(`
+        SELECT sr.swimresultid, sr.lane, sr.athleteid, sr.swimtime, sr.reactiontime, sr.resultstatus, sr.dsqitemid,
+               a.lastname, a.firstname, c.name AS clubname
+        FROM swimresult sr
+        LEFT JOIN athlete a ON sr.athleteid = a.athleteid
+        LEFT JOIN club c ON a.clubid = c.clubid
+        WHERE sr.heatid = ? AND sr.lane IS NOT NULL
+      `).all(heatId) as Array<{
+        swimresultid: number; lane: number; athleteid: number | null; swimtime: number | null
+        reactiontime: number | null; resultstatus: number | null; dsqitemid: number | null
+        lastname: string; firstname: string; clubname: string
+      }>
+      for (const r of individuals) {
+        if (!r.swimtime && !r.resultstatus) continue
+        const splits = (db.prepare(`SELECT distance, swimtime FROM split WHERE swimresultid = ? ORDER BY distance`)
+          .all(r.swimresultid) as Array<{ distance: number; swimtime: number }>)
+          .filter(s => s.swimtime > 0).map(s => ({ distance: s.distance, swimtime_ms: s.swimtime }))
+        results.push({
+          event_id: heat.swimeventid, heat_number: heat.heatnumber, lane: r.lane,
+          athlete_id: r.athleteid,
+          athlete_name: `${r.lastname || ''}, ${r.firstname || ''}`.replace(/^, |, $/g, ''),
+          club_name: r.clubname || '',
+          swimtime_ms: r.resultstatus === RS_DSQ ? null : (r.swimtime || null),
+          reaction_time_ms: r.reactiontime || null,
+          status: decodeResultStatus(r.resultstatus) ?? '',
+          dsq_reason: _dsqReason(db, r.resultstatus, r.dsqitemid),
+          splits: splits.length ? splits : undefined,
+          is_official: true,
+        })
+      }
+
+      const relays = db.prepare(`
+        SELECT r.relayid, r.lane, r.name, r.swimtime, r.reactiontime, r.resultstatus, r.dsqitemid, c.name AS clubname
+        FROM relay r LEFT JOIN club c ON r.clubid = c.clubid
+        WHERE r.heatid = ? AND r.lane IS NOT NULL
+      `).all(heatId) as Array<{
+        relayid: number; lane: number; name: string | null; swimtime: number | null
+        reactiontime: number | null; resultstatus: number | null; dsqitemid: number | null; clubname: string | null
+      }>
+      for (const r of relays) {
+        if (!r.swimtime && !r.resultstatus) continue
+        const splits = (db.prepare(`SELECT distance, swimtime FROM relaysplit WHERE relayid = ? ORDER BY distance`)
+          .all(r.relayid) as Array<{ distance: number; swimtime: number }>)
+          .filter(s => s.swimtime > 0).map(s => ({ distance: s.distance, swimtime_ms: s.swimtime }))
+        results.push({
+          event_id: heat.swimeventid, heat_number: heat.heatnumber, lane: r.lane,
+          athlete_id: null,
+          athlete_name: r.name || r.clubname || '',
+          club_name: r.clubname || '',
+          swimtime_ms: r.resultstatus === RS_DSQ ? null : (r.swimtime || null),
+          reaction_time_ms: r.reactiontime || null,
+          status: decodeResultStatus(r.resultstatus) ?? '',
+          dsq_reason: _dsqReason(db, r.resultstatus, r.dsqitemid),
+          splits: splits.length ? splits : undefined,
+          is_official: true,
+        })
+      }
+
+      if (results.length) livePush.notifyResultsBatch(results)
+      livePush.notifyHeatStatus({ event_id: heat.swimeventid, heat_number: heat.heatnumber, official: true })
+    } catch (e) {
+      console.error('[LivePush] Error pushing validated heat:', e)
+    }
   }
 }
 
-// ── Live push helper ──────────────────────────────────────────────────────────
-
-function _notifyLivePushForResult(
-  db: DbBackend,
-  swimresultId: number,
-  swimtime: number | null,
-  reactiontime: number | null,
-  resultstatus: number | null,
-  splits?: Record<number, string>,
-): void {
-  try {
-    const row = db.prepare(`
-      SELECT sr.swimeventid, sr.lane, sr.athleteid, sr.dsqitemid,
-             a.lastname, a.firstname, c.name AS clubname,
-             h.heatnumber
-      FROM swimresult sr
-      LEFT JOIN athlete a ON sr.athleteid = a.athleteid
-      LEFT JOIN club c ON a.clubid = c.clubid
-      LEFT JOIN heat h ON sr.heatid = h.heatid
-      WHERE sr.swimresultid = ?
-    `).get(swimresultId) as {
-      swimeventid: number; lane: number; athleteid: number | null
-      dsqitemid: number | null
-      lastname: string; firstname: string; clubname: string
-      heatnumber: number
-    } | undefined
-
-    if (!row || !row.heatnumber) return
-
-    const statusStr = decodeResultStatus(resultstatus) ?? ''
-
-    // Look up DSQ reason from dsqitem table (if it exists and dsqitemid is set)
-    let dsqReason: string | undefined
-    if (resultstatus === RS_DSQ && row.dsqitemid) {
-      try {
-        const dsqRow = db.prepare(
-          `SELECT name, code FROM dsqitem WHERE dsqitemid = ?`
-        ).get(row.dsqitemid) as { name: string; code: string } | undefined
-        if (dsqRow) {
-          dsqReason = dsqRow.code ? `${dsqRow.code} — ${dsqRow.name}` : dsqRow.name
-        }
-      } catch {
-        // dsqitem table may not exist yet — ignore
+/** Mark heats no longer official on the live page (results stay until re-validated). */
+function _pushInvalidatedHeats(db: DbBackend, heatIds: number[]): void {
+  for (const heatId of heatIds) {
+    try {
+      const heat = db.prepare(`SELECT swimeventid, heatnumber FROM heat WHERE heatid = ?`).get(heatId) as
+        { swimeventid: number; heatnumber: number } | undefined
+      if (heat?.heatnumber) {
+        livePush.notifyHeatStatus({ event_id: heat.swimeventid, heat_number: heat.heatnumber, official: false })
       }
+    } catch (e) {
+      console.error('[LivePush] Error pushing invalidated heat:', e)
     }
-
-    const payload: LiveResultPayload = {
-      event_id: row.swimeventid,
-      heat_number: row.heatnumber,
-      lane: row.lane,
-      athlete_id: row.athleteid,
-      athlete_name: `${row.lastname || ''}, ${row.firstname || ''}`.replace(/^, |, $/g, ''),
-      club_name: row.clubname || '',
-      swimtime_ms: swimtime,
-      reaction_time_ms: reactiontime,
-      status: statusStr,
-      dsq_reason: dsqReason,
-    }
-
-    // Add splits if present
-    if (splits) {
-      payload.splits = Object.entries(splits)
-        .map(([dist, t]) => ({ distance: Number(dist), swimtime_ms: displayToMs(t) ?? 0 }))
-        .filter(s => s.swimtime_ms > 0)
-    }
-
-    livePush.notifyResultWrite(payload)
-  } catch (e) {
-    console.error('[LivePush] Error building result payload:', e)
   }
 }
 
@@ -2970,56 +2998,50 @@ export async function updateAgeGroup(agegroupId: number, data: AgeGroupUpdate, i
 
 // ── Validation: lock/unlock heats via racestatus ──────────────────────────────
 
-/** Validate a single heat (racestatus → 5) */
+const _SESSION_HEATS = `swimeventid IN (SELECT swimeventid FROM swimevent WHERE swimsessionid = ? AND internalevent = 'F')`
+
+function _validate(db: DbBackend, where: string, arg: number): void {
+  const ids = (db.prepare(`SELECT heatid FROM heat WHERE ${where} AND racestatus != 5`).all(arg) as Array<{ heatid: number }>)
+    .map(r => r.heatid)
+  db.prepare(`UPDATE heat SET racestatus = 5 WHERE ${where} AND racestatus != 5`).run(arg)
+  _pushValidatedHeats(db, ids)
+}
+
+function _invalidate(db: DbBackend, where: string, arg: number): void {
+  const ids = (db.prepare(`SELECT heatid FROM heat WHERE ${where} AND racestatus = 5`).all(arg) as Array<{ heatid: number }>)
+    .map(r => r.heatid)
+  db.prepare(`UPDATE heat SET racestatus = ${HEAT_SEEDED} WHERE ${where} AND racestatus = 5`).run(arg)
+  _pushInvalidatedHeats(db, ids)
+}
+
+/** Validate a single heat (racestatus → 5) and push its results to team-app */
 export async function validateHeat(heatId: number): Promise<void> {
-  const db = getLocalDb()
-  db.prepare(
-    `UPDATE heat SET racestatus = 5 WHERE heatid = ? AND racestatus != 5`
-  ).run(heatId)
+  _validate(getLocalDb(), 'heatid = ?', heatId)
 }
 
 /** Invalidate a single heat (racestatus 5 → 4) */
 export async function invalidateHeat(heatId: number): Promise<void> {
-  const db = getLocalDb()
-  db.prepare(
-    `UPDATE heat SET racestatus = ${HEAT_SEEDED} WHERE heatid = ? AND racestatus = 5`
-  ).run(heatId)
+  _invalidate(getLocalDb(), 'heatid = ?', heatId)
 }
 
 /** Validate all heats in an event (racestatus → 5) */
 export async function validateEvent(eventId: number): Promise<void> {
-  const db = getLocalDb()
-  db.prepare(
-    `UPDATE heat SET racestatus = 5 WHERE swimeventid = ? AND racestatus != 5`
-  ).run(eventId)
+  _validate(getLocalDb(), 'swimeventid = ?', eventId)
 }
 
 /** Invalidate all validated heats in an event (racestatus 5 → 4) */
 export async function invalidateEvent(eventId: number): Promise<void> {
-  const db = getLocalDb()
-  db.prepare(
-    `UPDATE heat SET racestatus = ${HEAT_SEEDED} WHERE swimeventid = ? AND racestatus = 5`
-  ).run(eventId)
+  _invalidate(getLocalDb(), 'swimeventid = ?', eventId)
 }
 
 /** Validate all heats in all events of a session */
 export async function validateSession(sessionId: number): Promise<void> {
-  const db = getLocalDb()
-  db.prepare(
-    `UPDATE heat SET racestatus = 5
-     WHERE swimeventid IN (SELECT swimeventid FROM swimevent WHERE swimsessionid = ? AND internalevent = 'F')
-       AND racestatus != 5`
-  ).run(sessionId)
+  _validate(getLocalDb(), _SESSION_HEATS, sessionId)
 }
 
 /** Invalidate all validated heats in all events of a session */
 export async function invalidateSession(sessionId: number): Promise<void> {
-  const db = getLocalDb()
-  db.prepare(
-    `UPDATE heat SET racestatus = ${HEAT_SEEDED}
-     WHERE swimeventid IN (SELECT swimeventid FROM swimevent WHERE swimsessionid = ? AND internalevent = 'F')
-       AND racestatus = 5`
-  ).run(sessionId)
+  _invalidate(getLocalDb(), _SESSION_HEATS, sessionId)
 }
 
 // ── Finals Page ───────────────────────────────────────────────────────────────
