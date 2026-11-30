@@ -139,10 +139,17 @@ export default function RegistrationPanel({
   const registeredCategory = individual_events
     .map(s => s.categories.find(c => c.registered)?.age_code)
     .find(Boolean) ?? null
+  // meet-app (`category_fixed`): up-categorization was decided in team-app and is baked
+  // into the birthdate, so the athlete's age is their category. One category up is only
+  // a fallback when the meet has no group for that age.
+  const categoryFixed = !!data.category_fixed
+  const allowUp = categoryFixed
+    ? !availableCategories.includes(suggested_age_code)
+    : data.allow_up_category !== false
   const dropdownCategories = registrationCategories(
     availableCategories,
     data.athlete_age,
-    data.allow_up_category !== false,
+    allowUp,
     registeredCategory,
   )
 
@@ -214,16 +221,20 @@ export default function RegistrationPanel({
       {/* Category bar */}
       <div className="px-3 py-1.5 bg-gray-50 border-b border-gray-200 flex items-center gap-3 shrink-0">
         <label className="text-xs font-medium text-gray-700">{tr.category}:</label>
-        <select
-          className="border border-gray-300 px-2 py-0.5 rounded text-xs"
-          value={activeCategory}
-          disabled={saving}
-          onChange={e => changeCategory(e.target.value)}
-        >
-          {dropdownCategories.map(c => (
-            <option key={c} value={c}>{c}</option>
-          ))}
-        </select>
+        {categoryFixed ? (
+          <span className="text-xs font-semibold text-gray-800">{activeCategory}</span>
+        ) : (
+          <select
+            className="border border-gray-300 px-2 py-0.5 rounded text-xs"
+            value={activeCategory}
+            disabled={saving}
+            onChange={e => changeCategory(e.target.value)}
+          >
+            {dropdownCategories.map(c => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+        )}
         {dropdownCategories.length === 0 && (
           <span className="text-xs text-amber-700">{tr.noAllowedCategory}</span>
         )}

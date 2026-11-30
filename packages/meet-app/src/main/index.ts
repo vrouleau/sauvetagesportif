@@ -67,6 +67,7 @@ import {
   nextId,
   duplicateEvent,
   parseOleDate,
+  readShiftedBirthdates, realBirthdateOf,
   type SessionUpdate,
   type EventUpdate,
   type AgeGroupUpdate,
@@ -804,10 +805,11 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
   }
 
   // 5. Compute eligible athletes per event/ageCode
-  const eligibleAthletes: Record<string, Array<{ id: number; name: string; gender: 'M' | 'F'; ageGroup?: string }>> = {}
+  type EligibleEntry = { id: number; name: string; gender: 'M' | 'F'; ageGroup?: string; realAgeGroup?: string }
+  const eligibleAthletes: Record<string, EligibleEntry[]> = {}
 
   // Get all athletes (filtered by club if specified)
-  let athleteQuery = `SELECT athleteid, clubid, firstname, lastname, gender, birthdate FROM athlete`
+  let athleteQuery = `SELECT athleteid, clubid, firstname, lastname, gender, birthdate, externalid FROM athlete`
   const athleteParams: unknown[] = []
   if (clubId != null) {
     athleteQuery += ` WHERE clubid = ?`
@@ -817,25 +819,45 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
 
   const athletes = db.prepare(athleteQuery).all(...athleteParams) as Array<{
     athleteid: number; clubid: number | null; firstname: string | null; lastname: string | null
-    gender: number | null; birthdate: string | number | null
+    gender: number | null; birthdate: string | number | null; externalid: string | number | null
   }>
+
+  // Up-categorized athletes (team-app wrote a shifted birthdate, #150): their real
+  // category comes from the real birthdate, so the relay dropdown can flag them (↑).
+  const shiftedBirthdates = readShiftedBirthdates(db)
+  const realAgeGroupOf = new Map<number, string>()
+  for (const ath of athletes) {
+    const realBd = realBirthdateOf(shiftedBirthdates, ath.externalid, ath.birthdate)
+    if (!realBd) continue
+    const realAge = athleteMatchingAge(db, realBd)
+    if (realAge == null) continue
+    // The meet may have no relay category for the real age (e.g. a 13-14 athlete
+    // up-categorized into 15-18 at a meet whose relays are 15-18 / 19+): fall back
+    // to the standard bands. An unknown code is harmless to the relay rules.
+    const realCat = ageCategories.find(c => realAge >= c.ageMin && (c.ageMax == null || realAge <= c.ageMax))
+    realAgeGroupOf.set(ath.athleteid, realCat?.ageCode ??
+      (realAge <= 10 ? '0-10' : realAge <= 12 ? '11-12' : realAge <= 14 ? '13-14' : realAge <= 18 ? '15-18' : '19+'))
+  }
 
   for (const cat of ageCategories) {
     for (const ev of cat.events) {
       const key = `${ev.eventId}-${cat.ageCode}`
       if (eligibleAthletes[key]) continue // already computed
 
-      const eligible: Array<{ id: number; name: string; gender: 'M' | 'F'; ageGroup?: string }> = []
+      const eligible: EligibleEntry[] = []
       for (const ath of athletes) {
         // Gender filter only — age group is determined by team composition, not pre-filtered
         const athGender: 'M' | 'F' = ath.gender === 1 ? 'M' : 'F'
         if (ev.gender !== 'X' && athGender !== ev.gender) continue
 
+        const regGroup = athleteAgeGroupMap.get(ath.athleteid) ?? undefined
+        const realGroup = realAgeGroupOf.get(ath.athleteid)
         eligible.push({
           id: ath.athleteid,
           name: `${ath.lastname ?? ''}, ${ath.firstname ?? ''}`,
           gender: athGender,
-          ageGroup: athleteAgeGroupMap.get(ath.athleteid) ?? undefined,
+          ageGroup: regGroup,
+          ...(regGroup && realGroup && realGroup !== regGroup ? { realAgeGroup: realGroup } : {}),
         })
       }
 

@@ -424,7 +424,7 @@ function RelayTeamRow({
                   <option value="">{t.relay.emptyPosition}</option>
                   {filteredAthletes.map(athlete => (
                     <option key={athlete.id} value={athlete.id}>
-                      {athlete.name}
+                      {athlete.name}{athlete.realAgeGroup && athlete.realAgeGroup !== athlete.ageGroup ? ' ↑' : ''}
                     </option>
                   ))}
                 </select>

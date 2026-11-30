@@ -237,6 +237,7 @@ export const registrationApiElectron: RegistrationAPI = {
       suggested_age_code: suggestedAgeCode,
       athlete_age: athlete.birthDate && Number.isFinite(age) ? age : null,
       allow_up_category: isUpCategoryAllowed(meetConfig),
+      category_fixed: true,
       meet_course: course,
       meet_type: ((await ipc()?.getMeetType()) as string) || 'POOL',
     }

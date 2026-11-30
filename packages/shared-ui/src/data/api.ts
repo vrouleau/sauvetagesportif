@@ -330,6 +330,10 @@ export interface RegistrationData {
   athlete_age?: number | null
   /** The meet's "allow up-categorization" toggle (MEETVALUES ALLOWUPCATEGORY); absent = allowed. */
   allow_up_category?: boolean
+  /** meet-app only: the category is not chosen here. Up-categorization is decided in
+   *  SauvetageTeam, which writes a shifted birthdate (#150), so the athlete's age already
+   *  lands them in the right category — no category dropdown, no one-category-up choice. */
+  category_fixed?: boolean
   meet_course: string
   meet_type?: string
   closure_date?: string | null
