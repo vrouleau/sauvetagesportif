@@ -110,7 +110,7 @@ def _splits(total_ms: int, count: int, rng: random.Random) -> list[int]:
     out, acc = [], 0.0
     for w in weights[:-1]:
         acc += w * scale
-        out.append(int(acc))
+        out.append(int(round(acc / 10)) * 10)  # whole centiseconds, like real timing
     out.append(total_ms)
     return out
 
@@ -254,8 +254,8 @@ def _pool_time_ms(entrytime: int | None, rng: random.Random) -> int:
     if entrytime and 0 < entrytime < 2147483647:
         variation = entrytime * 0.05
         swim_time = int(entrytime + (rng.random() * 2 - 1) * variation)
-        return max(swim_time, 1000)
-    return int(30000 + rng.random() * 150000)
+        return max(round(swim_time / 10) * 10, 1000)  # whole centiseconds, like real timing
+    return round((30000 + rng.random() * 150000) / 10) * 10
 
 
 def _fill_pool_rows(conn, rows, pcts, dsq_pool, rng, table, id_col, split_table):

@@ -60,6 +60,27 @@ interface ReportEventSection {
   sessionDate: string   // YYYY-MM-DD
   scheduledTime: string // HH:MM or ''
   heats: HeatListEventRow['heats']
+  /** Final events: reserves not seeded in a lane (shown after each age group's finals) */
+  reserves?: HeatListEventRow['reserves']
+}
+
+/**
+ * Reserves to print after heat `idx` of `heats`: those of its age group, once the age group's last
+ * heat is reached. Index -1 returns reserves whose age group matches no heat (printed at the end).
+ */
+function reservesAfterHeat(s: ReportEventSection, idx: number): NonNullable<ReportEventSection['reserves']> {
+  const reserves = s.reserves ?? []
+  if (reserves.length === 0) return []
+  const heats = s.heats.filter(h => h.entries.length > 0)
+  if (idx === -1) {
+    const groups = new Set(heats.map(h => h.ageGroupName ?? ''))
+    return reserves.filter(r => !groups.has(r.category))
+  }
+  const heat = heats[idx]
+  if (!heat) return []
+  const next = heats[idx + 1]
+  if (next && (next.ageGroupName ?? '') === (heat.ageGroupName ?? '')) return []
+  return reserves.filter(r => r.category === (heat.ageGroupName ?? ''))
 }
 
 /**
@@ -111,18 +132,12 @@ const REPORT_LABELS: Record<'fr' | 'en', Record<ReportType, string>> = {
 // ── HTML generator ────────────────────────────────────────────────────────────
 
 /**
- * Time column of the heat list. Once an event has been run (any swimmer has a result time or a
- * status), a swimmer without a result must stay blank -- printing the seed/entry time there reads
- * as a swum time. Events not run yet keep showing the entry time ('NT' when there is none).
+ * Time column of the heat list: always the entry (seed) time, like Splash's "Liste des séries" --
+ * it is a start list, so it never shows the swum result, even once the event has been run.
+ * 'NT' when there is none.
  */
-function heatListTime(e: { status?: string | null; finalTime?: string; entryTime?: string }, eventRun: boolean): string {
-  if (e.status) return e.status
-  if (e.finalTime) return e.finalTime
-  return eventRun ? '' : (e.entryTime ?? 'NT')
-}
-
-function eventHasResults(heats: ReportEventSection['heats']): boolean {
-  return heats.some(h => h.entries.some(e => !!e.status || !!e.finalTime))
+function heatListTime(e: { entryTime?: string }): string {
+  return e.entryTime || 'NT'
 }
 
 function esc(s: string): string {
@@ -147,8 +162,26 @@ function genderPrefix(gender: 'M' | 'F' | 'X' | 'ALL', minAge: number): string {
   return adult ? tx('Messieurs', 'Men') : tx('Garçons', 'Boys')
 }
 
-function computeAge(birthYear: number, meetYear: number): number {
-  return meetYear - birthYear
+/** "AN" column of the heat list (Splash): two-digit birth year, blank for relay teams. */
+function birthYear2(birthYear: number): string {
+  return birthYear ? String(birthYear % 100).padStart(2, '0') : ''
+}
+
+/** Age group name as Splash prints it in headings: "15-18" -> "15 - 18 ans", "19-+" -> "19 ans et plus". */
+function groupLabel(name: string | undefined): string {
+  if (!name) return ''
+  const m = /^(\d+)-(\d+|\+)$/.exec(name.trim())
+  if (!m) return name
+  return formatAgeRange(Number(m[1]), m[2] === '+' ? null : Number(m[2]))
+}
+
+/** Heat heading: "Série 3 de 5", or for a final heat "Finale, 15 - 18 ans" (letter added when the age group has several finals). */
+function heatTitle(s: ReportEventSection, heat: ReportEventSection['heats'][number], totalHeats: number): string {
+  if (!heat.finalCode) return `${tx('S&eacute;rie', 'Heat')}&nbsp;${heat.number}&nbsp;${tx('de', 'of')}&nbsp;${totalHeats}`
+  const sameGroup = s.heats.filter(h => h.finalCode && (h.ageGroupName ?? '') === (heat.ageGroupName ?? '') && h.entries.length > 0)
+  const letter = sameGroup.length > 1 ? '&nbsp;' + esc(heat.finalCode) : ''
+  const grp = groupLabel(heat.ageGroupName)
+  return `${tx('Finale', 'Final')}${letter}${grp ? ',&nbsp;' + esc(grp) : ''}`
 }
 
 // ── PDF header info (passed to main process for displayHeaderFooter) ─────────
@@ -178,11 +211,8 @@ function buildPdfHeaderInfo(meetInfo: MeetInfo, sections: ReportEventSection[], 
 function generatePdfHtml(
   sections: ReportEventSection[],
 ): string {
-  const meetYear = new Date().getFullYear()
-
   function buildEventHtml(s: ReportEventSection): string {
     const totalHeats = s.heats.length
-    const eventRun = eventHasResults(s.heats)
     const prefix = genderPrefix(s.gender, s.ageMin)
     const centerName = s.gender === 'X'
       ? esc(s.eventName)
@@ -200,20 +230,40 @@ function generatePdfHtml(
 <table width="100%" cellspacing="0" cellpadding="0" border="0">
 <tr>
   <td width="2%"><em class="f8">Ex</em></td><td width="1%"></td><td width="3%"></td><td width="1%"></td><td width="32%"></td>
-  <td width="5%"><em class="f8">Age</em></td>
+  <td width="5%"><em class="f8">AN</em></td>
   <td width="35%"></td><td width="20%"></td><td width="1%"></td>
 </tr>
 </table>
 `
-    for (const heat of s.heats) {
-      if (heat.entries.length === 0) continue
+    const reserveBlock = (rows: NonNullable<ReportEventSection['reserves']>): string => {
+      if (rows.length === 0) return ''
+      return `<div class="hb">
+<div class="hl">${tx('R&eacute;serves', 'Reserves')}${rows[0].category ? ',&nbsp;' + esc(groupLabel(rows[0].category)) : ''}</div>
+<table width="100%" cellspacing="0" cellpadding="0" border="0">
+${rows.map(e => `<tr>
+  <td width="2%"><i><b>${e.handicapex ? esc(e.handicapex) : ''}</b></i></td>
+  <td width="1%"></td>
+  <td width="3%"></td>
+  <td width="1%"></td>
+  <td width="32%"><i><b>${esc(e.firstName ? e.lastName + ', ' + e.firstName : e.lastName)}</b></i></td>
+  <td width="5%"><i><b>${birthYear2(e.birthYear)}</b></i></td>
+  <td width="35%"><i><b>${esc(e.clubName || e.clubCode)}</b></i></td>
+  <td width="20%" align="right"><i><b>${esc(e.entryTime ?? "")}</b></i></td>
+  <td width="1%"></td>
+</tr>`).join('\n')}
+</table>
+</div>
+`
+    }
+    const printable = s.heats.filter(h => h.entries.length > 0)
+    printable.forEach((heat, idx) => {
       const sorted = [...heat.entries].sort((a, b) => a.lane - b.lane)
       html += `<div class="hb">
-<div class="hl">${tx('S&eacute;rie', 'Heat')}&nbsp;${heat.number}&nbsp;${tx('de', 'of')}&nbsp;${totalHeats}</div>
+<div class="hl">${heatTitle(s, heat, totalHeats)}</div>
 <table width="100%" cellspacing="0" cellpadding="0" border="0">
 ${sorted.map(e => {
-  const age = computeAge(e.birthYear, meetYear)
-  const t = heatListTime(e, eventRun)
+  const age = birthYear2(e.birthYear)
+  const t = heatListTime(e)
   const ex = e.handicapex ? esc(e.handicapex) : ''
   return `<tr>
   <td width="2%"><i><b>${ex}</b></i></td>
@@ -230,7 +280,9 @@ ${sorted.map(e => {
 </table>
 </div>
 `
-    }
+      html += reserveBlock(reservesAfterHeat(s, idx))
+    })
+    html += reserveBlock(reservesAfterHeat(s, -1))
 
     html += `</div>\n`
     return html
@@ -1061,9 +1113,6 @@ function generateHeatListHtml(
   sections: ReportEventSection[],
   forExport: boolean,
 ): string {
-  const meetYear = sections.find(s => s.sessionDate)?.sessionDate.slice(0, 4)
-    ?? String(new Date().getFullYear())
-
   // ── TOC ──────────────────────────────────────────────────────────────────────
   const half = Math.ceil(sections.length / 2)
   const leftToc = sections.slice(0, half)
@@ -1100,7 +1149,6 @@ function generateHeatListHtml(
   // ── Events ────────────────────────────────────────────────────────────────────
   function buildEventHtml(s: ReportEventSection, idx: number): string {
     const totalHeats = s.heats.length
-    const eventRun = eventHasResults(s.heats)
     const prefix = genderPrefix(s.gender, s.ageMin)
     const centerName = s.gender === 'X'
       ? esc(s.eventName)
@@ -1135,18 +1183,39 @@ ${HR}
     html += `<table width=100% border=0 cellspacing=0 cellpadding=0>
 <tr valign=top>
 <td width=2%><em id=f8>Ex</em></td><td width=1%></td><td width=3%></td><td width=1%></td><td width=32%></td>
-<td width=5%><em id=f8>Age</em></td>
+<td width=5%><em id=f8>AN</em></td>
 <td width=35%></td><td width=20%></td><td width=1%></td>
 </tr>
 </table>
 `
 
     // Heats
-    for (const heat of s.heats) {
-      if (heat.entries.length === 0) continue
+    const reserveBlock = (rows: NonNullable<ReportEventSection['reserves']>): string => {
+      if (rows.length === 0) return ''
+      const label = `${tx('R&eacute;serves', 'Reserves')}${rows[0].category ? ',&nbsp;' + esc(groupLabel(rows[0].category)) : ''}`
+      return `<table width=100% border=0 cellspacing=0 cellpadding=0>
+<tr valign=top><td width=100%><u>${label}</u></td><td width=2%></td></tr>
+</table>
+<table width=100% border=0 cellspacing=0 cellpadding=0>
+<tr valign=top>
+<td width=2%>${rows.map(e => `<i><b>${e.handicapex ? esc(e.handicapex) : ''}</b></i>`).join('<br>')}<br><br><br></td>
+<td width=1%></td>
+<td align=right width=3%></td>
+<td width=1%></td>
+<td width=32%>${rows.map(e => `<i><b>${esc(e.firstName ? e.lastName + ', ' + e.firstName : e.lastName)}</b></i>`).join('<br>')}<br><br><br></td>
+<td width=5%>${rows.map(e => `<i><b>${birthYear2(e.birthYear)}</b></i>`).join('<br>')}</td>
+<td width=35%>${rows.map(e => `<i><b>${esc(e.clubName || e.clubCode)}</b></i>`).join('<br>')}<br><br></td>
+<td align=right width=20%>${rows.map(e => `<i><b>${esc(e.entryTime ?? "")}</b></i>`).join('<br>')}<br><br><br></td>
+<td width=1%></td>
+</tr>
+</table>\n`
+    }
+    const printable = s.heats.filter(h => h.entries.length > 0)
+    for (let hi = 0; hi < printable.length; hi++) {
+      const heat = printable[hi]
 
       html += `<table width=100% border=0 cellspacing=0 cellpadding=0>
-<tr valign=top><td width=100%><u>${tx('S&eacute;rie', 'Heat')} ${heat.number} ${tx('de', 'of')} ${totalHeats}</u></td><td width=2%></td></tr>
+<tr valign=top><td width=100%><u>${heatTitle(s, heat, totalHeats)}</u></td><td width=2%></td></tr>
 </table>\n`
 
       const sorted = [...heat.entries].sort((a, b) => a.lane - b.lane)
@@ -1154,9 +1223,9 @@ ${HR}
       const exceptions = sorted.map(e => `<i><b>${e.handicapex ? esc(e.handicapex) : ''}</b></i>`).join('<br>')
       const lanes = sorted.map(e => `<i><b>${e.lane}</b></i>`).join('<br>')
       const names = sorted.map(e => `<i><b>${esc(e.lastName + ', ' + e.firstName)}</b></i>`).join('<br>')
-      const ages  = sorted.map(e => `<i><b>${computeAge(e.birthYear, Number(meetYear))}</b></i>`).join('<br>')
+      const ages  = sorted.map(e => `<i><b>${birthYear2(e.birthYear)}</b></i>`).join('<br>')
       const clubs = sorted.map(e => `<i><b>${esc(e.clubName || e.clubCode)}</b></i>`).join('<br>')
-      const times = sorted.map(e => `<i><b>${esc(heatListTime(e, eventRun))}</b></i>`).join('<br>')
+      const times = sorted.map(e => `<i><b>${esc(heatListTime(e))}</b></i>`).join('<br>')
 
       html += `<table width=100% border=0 cellspacing=0 cellpadding=0>
 <tr valign=top>
@@ -1171,7 +1240,9 @@ ${HR}
 <td width=1%></td>
 </tr>
 </table>\n`
+      html += reserveBlock(reservesAfterHeat(s, hi))
     }
+    html += reserveBlock(reservesAfterHeat(s, -1))
 
     return html
   }
@@ -1429,6 +1500,7 @@ export default function ReportPage({ refreshKey = 0, meetType = 'POOL' }: { refr
           sessionDate: sDate,
           scheduledTime: ev.scheduledTime ?? '',
           heats: ev.heats,
+          reserves: ev.reserves,
         })
       }
     }

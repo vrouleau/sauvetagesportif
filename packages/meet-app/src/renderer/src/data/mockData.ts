@@ -76,6 +76,8 @@ export interface HeatListEvent {
   isAdmin?: boolean
   relaycount?: number
   heats: Heat[]
+  /** Final events: qualified reserves not seeded in a lane (`category` = age group name) */
+  reserves?: LaneEntry[]
 }
 
 export interface HeatListSession {

@@ -340,6 +340,8 @@ export interface HeatListEventRow {
   scheduledTime?: string
   relaycount?: number
   heats: HeatRow[]
+  /** Final events: qualified reserves not seeded in a lane (lane 0; `category` = age group name) */
+  reserves?: LaneEntryRow[]
 }
 
 export interface HeatListSessionRow {
@@ -651,6 +653,69 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
     }
   }
 
+  // ── Reserves of final events (qualcode 'R', not seeded in any lane) — Splash lists them
+  // after each age group's finals ("Réserves, 15 - 18 ans"), ranked by their prelim time.
+  const reserveMap = new Map<number, LaneEntryRow[]>()
+  const pushReserve = (eventId: number, row: LaneEntryRow): void => {
+    if (!reserveMap.has(eventId)) reserveMap.set(eventId, [])
+    reserveMap.get(eventId)!.push(row)
+  }
+  const agNameSql = `COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CAST(ag.agemin AS TEXT) || '-' || CASE WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN '+' ELSE CAST(ag.agemax AS TEXT) END END, '???')`
+  const individualEventIds = events.filter(e => (e.relaycount ?? 1) <= 1).map(e => e.swimeventid)
+  if (individualEventIds.length > 0) {
+    const { clause: iph, params: iphParams } = inClause(individualEventIds)
+    const reserveRows = db.prepare(`
+      SELECT r.swimresultid, r.swimeventid, r.entrytime,
+             a.athleteid, a.firstname, a.lastname, a.birthdate, a.nation, a.handicapex,
+             c.code AS clubcode, c.name AS clubname, ${agNameSql} AS agegroupname
+      FROM swimresult r
+      JOIN athlete a ON r.athleteid = a.athleteid
+      LEFT JOIN club c ON a.clubid = c.clubid
+      LEFT JOIN agegroup ag ON r.agegroupid = ag.agegroupid
+      WHERE r.swimeventid IN (${iph}) AND r.qualcode = 'R' AND (r.heatid IS NULL OR r.lane IS NULL)
+      ORDER BY r.swimeventid, ag.agemin, r.entrytime
+    `).all(...iphParams) as Array<{
+      swimresultid: number; swimeventid: number; entrytime: number | null
+      athleteid: number; firstname: string | null; lastname: string | null
+      birthdate: string | number | null; nation: string | null; handicapex: string | null
+      clubcode: string | null; clubname: string | null; agegroupname: string | null
+    }>
+    for (const r of reserveRows) {
+      pushReserve(r.swimeventid, {
+        swimresultId: r.swimresultid, lane: 0, athleteId: r.athleteid,
+        lastName: r.lastname ?? '', firstName: r.firstname ?? '',
+        birthYear: parseBirthYear(r.birthdate), nation: r.nation ?? '',
+        clubCode: r.clubcode ?? '', clubName: r.clubname ?? '',
+        category: r.agegroupname ?? '', entryTime: msToDisplay(r.entrytime) ?? 'NT',
+        handicapex: r.handicapex ?? undefined,
+      })
+    }
+  }
+  if (relayEventIds.length > 0) {
+    const { clause: rph2, params: rphParams2 } = inClause(relayEventIds)
+    const reserveRelays = db.prepare(`
+      SELECT r.relayid, r.swimeventid, r.name AS teamname, r.entrytime,
+             c.code AS clubcode, c.name AS clubname, ${agNameSql} AS agegroupname
+      FROM relay r
+      LEFT JOIN club c ON r.clubid = c.clubid
+      LEFT JOIN agegroup ag ON r.agegroupid = ag.agegroupid
+      WHERE r.swimeventid IN (${rph2}) AND r.qualcode = 'R' AND (r.heatid IS NULL OR r.lane IS NULL)
+      ORDER BY r.swimeventid, ag.agemin, r.entrytime
+    `).all(...rphParams2) as Array<{
+      relayid: number; swimeventid: number; teamname: string | null; entrytime: number | null
+      clubcode: string | null; clubname: string | null; agegroupname: string | null
+    }>
+    for (const r of reserveRelays) {
+      pushReserve(r.swimeventid, {
+        relayId: r.relayid, swimresultId: 0, lane: 0, athleteId: 0,
+        lastName: r.teamname ?? '', firstName: '', birthYear: 0, nation: '',
+        clubCode: r.clubcode ?? '', clubName: r.clubname ?? '',
+        category: r.agegroupname ?? '', entryTime: msToDisplay(r.entrytime) ?? 'NT',
+        relayTeamName: r.teamname ?? undefined,
+      })
+    }
+  }
+
   // Build heat map keyed by eventId
   const heatMap = new Map<number, HeatRow[]>()
   for (const h of heats) {
@@ -685,6 +750,7 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
       scheduledTime: formatDaytime(e.daytime),
       relaycount: e.relaycount ?? 1,
       heats: heatMap.get(e.swimeventid) ?? [],
+      reserves: reserveMap.get(e.swimeventid),
     })
   }
 
