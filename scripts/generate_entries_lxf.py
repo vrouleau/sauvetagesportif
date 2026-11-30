@@ -697,6 +697,7 @@ def build_lxf(gen: EntriesGenerator, meet_name: str, lanes: int = DEFAULT_LANES,
         "number": "1", "name": "Styles", "daytime": "08:00",
         "date": f"{gen.season_year}-{'02' if gen.meet_type == 'POOL' else '07'}-15",
         "course": MEET_COURSE[gen.meet_type],
+        "lanemin": "1", "lanemax": str(lanes),  # session lanes (editor: N° de la première/dernière ligne)
     })
     events_el = SubElement(session, "EVENTS")
 
