@@ -356,6 +356,16 @@ function AppInner() {
     handleRefresh()
   }
 
+  async function handleExportMeetLenex() {
+    const f = fileApi()
+    if (!f) return
+    const result = await f.exportMeetLenex()
+    if (result.canceled) return
+    if (!result.ok) {
+      alert(result.error ?? 'Export failed')
+    }
+  }
+
   async function handleExportLenexResults() {
     const f = fileApi()
     if (!f) return
