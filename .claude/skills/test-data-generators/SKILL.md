@@ -18,7 +18,7 @@ Run from the **repo root**; `scripts/run-python.js` picks `python3` / `python` /
 
 ## Team backup (`gen:team-backup`)
 - `--type pool|beach`, `--season-year`, `--seed`, `--lanes N`, `--force` (otherwise it refuses to overwrite).
-- `--allow-upcat on|off` = "Permettre le surclassement" (MEETVALUES `ALLOWUPCATEGORY`, always written explicitly). On: ~20 % of eligible athletes are entered one category up; up-categorized athletes are kept off relay teams (`age-groups`, `relay-entry` skills). The run aborts if any entry would be refused by the app.
+- `--allow-upcat on|off` = "Permettre le surclassement" (MEETVALUES `ALLOWUPCATEGORY`, always written explicitly). On: ~20 % of eligible athletes are entered one category up; up-categorized athletes are not drawn into relay teams, but one per team is swapped in afterwards (same gender) on relays of the category they're entered in, never their own lower one, keeping >= 2 real members of the relay's category (`age-groups`, `relay-entry` skills). The run aborts if any entry would be refused by the app.
 - `--serc none|setup|scored` (pool only): SERC relay teams (swimstyle 530), config, draw order, scores, disqualifications.
 - Restore with Admin → Restore DB. The file has **no `admin_pin`**: the app falls back to the stack's env `ADMIN_PIN` (dev stack 314159, `000000` if unset); club PINs are random 6 digits (`select code, name, pin from clubs`), club 1 is the organizer.
 - It uses the real backend (`_load_from_parsed`, models), so a schema change is picked up automatically; the restore runs `upgrade_schema`.

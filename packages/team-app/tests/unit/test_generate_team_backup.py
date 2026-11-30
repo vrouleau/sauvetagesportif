@@ -109,12 +109,28 @@ def test_same_seed_gives_the_same_base_data_with_the_option_on_or_off(tmp_path):
     assert _rows(on, entries) == _rows(again, entries)
 
 
-def test_up_categorized_athletes_are_not_on_relay_teams(tmp_path):
+def test_up_categorized_athletes_swim_up_on_relays_of_their_entered_category(tmp_path):
+    from app.age_codes import age_code_to_range
     db, _ = _build(tmp_path, "on.db", allow_up=True)
-    up = {a for a, _ in _off_category(db)}
-    on_relays = {m for (m,) in _rows(db, "SELECT membersid FROM relayspos WHERE membersid IS NOT NULL")}
-    assert on_relays, "relay teams expected"
-    assert not (up & on_relays)
+    up = {a: code for a, code in _off_category(db)}
+    seen = 0
+    for relay_id, minage, maxage, athleteid, birthdate in _rows(
+            db, "SELECT r.relaysid, r.minage, r.maxage, p.membersid, m.birthdate FROM relays r "
+                "JOIN relayspos p ON p.relaysid = r.relaysid JOIN members m ON m.membersid = p.membersid "
+                "WHERE r.stylesid <> ?", SERC):
+        if athleteid not in up:
+            continue
+        seen += 1
+        # the relay is the category the athlete is entered in, never their own lower one
+        assert (minage, maxage) == tuple(x or 0 for x in age_code_to_range(up[athleteid]))
+        assert natural_age_code(date.fromisoformat(birthdate[:10]), "POOL", YEAR) != up[athleteid]
+    assert seen, "some up-categorized athletes should be on relay teams"
+
+
+def test_no_up_categorized_athletes_when_up_categorization_is_off(tmp_path):
+    db, _ = _build(tmp_path, "off.db", allow_up=False)
+    assert _rows(db, "SELECT COUNT(*) FROM relayspos")[0][0] > 0
+    assert _off_category(db) == []
 
 
 def test_serc_none_has_no_serc_teams_or_config(tmp_path):

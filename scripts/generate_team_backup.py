@@ -40,9 +40,10 @@ Options:
                          (age rules: age_group_rules.up_category_for) are entered one category
                          up -- all their individual entries, a single category per athlete, as
                          the app enforces. off: every entry is in the athlete's own category.
-                         Up-categorized athletes are kept off relay teams (the app counts relay
-                         members by real category and forbids them on their own lower-category
-                         relay), which keeps the generated teams valid.
+                         Up-categorized athletes are not drawn into relay teams (the app counts
+                         relay members by real category and forbids them on their own
+                         lower-category relay); some are swapped in afterwards, as swim-up
+                         members of a relay of the category they are entered in.
   --serc none|setup|scored   none (default): no SERC teams. setup: SERC relay teams (pool only),
                          config and draw orders. scored: setup + judges' scores + a few
                          disqualifications.
@@ -220,8 +221,36 @@ def add_individual_entries(db, gen, meetsid: int, plan: EntryPlan) -> int:
     return len(plan.pairs)
 
 
-def add_relays(db, gen, meetsid: int, up_athletes: set[int], with_serc: bool) -> int:
-    """Relay + RelayPos rows the way create_relay_team / set_relay_team_member write them."""
+def swap_in_up_categorized(members: list, bracket: str, up_pool: list, entry_bracket: dict[int, str],
+                           used: set[int]) -> list:
+    """Puts one up-categorized athlete on a relay team of `bracket`, where the rules allow it:
+    entered in `bracket` (so the relay's own category) and really one category below
+    (adjacent younger, §3.2 swim-up), taking the place of a same-gender member: a swim-up one,
+    or a native one as long as >= 2 real `bracket` members remain. The gender split is
+    untouched. `used` = up-categorized athletes already on a team of this event. Returns
+    the (possibly unchanged) member list."""
+    younger = gel.adjacent_younger(bracket)
+    if younger is None:
+        return members
+    native = sum(1 for m in members if m.bracket == bracket)
+    for i, m in enumerate(members):
+        # a swim-up member, or a native one while the team keeps >= 2 real members of `bracket`
+        if m.bracket != younger and not (m.bracket == bracket and native > gel.REQUIRED_NATIVE_COUNT):
+            continue
+        for cand in up_pool:
+            if (cand.athleteid not in used and cand.gender == m.gender and cand.bracket == younger
+                    and entry_bracket.get(cand.athleteid) == bracket):
+                used.add(cand.athleteid)
+                return members[:i] + [cand] + members[i + 1:]
+    return members
+
+
+def add_relays(db, gen, meetsid: int, plan: EntryPlan, with_serc: bool) -> int:
+    """Relay + RelayPos rows the way create_relay_team / set_relay_team_member write them.
+    Up-categorized athletes are not drawn into teams (the app counts relay members by real
+    category and forbids them on their own, lower-category relay); instead a few are swapped
+    into a team of the category they are entered in, as a swim-up member."""
+    up_athletes = plan.up_athletes
     team_numbers: dict[tuple, int] = {}
     count = 0
 
@@ -247,8 +276,12 @@ def add_relays(db, gen, meetsid: int, up_athletes: set[int], with_serc: bool) ->
     for club in gen.clubs:
         eligible_club = gel.Club(clubid=club.clubid, name=club.name, code=club.code,
                                  athletes=[a for a in club.athletes if a.athleteid not in up_athletes])
+        up_pool = [a for a in club.athletes if a.athleteid in up_athletes]
         for ev in relay4:
+            used_up: set[int] = set()
             for members, bracket in gen._relays_for_event(ev, eligible_club):
+                if ev.swimstyleid != SERC_STYLE_ID:  # SERC is unrestricted: no category rules
+                    members = swap_in_up_categorized(members, bracket, up_pool, plan.entry_bracket, used_up)
                 add(ev, club, members, bracket)
         for ev in relay2:
             for members, bracket in gen._pairs_for_event(ev, eligible_club):
@@ -375,7 +408,7 @@ def generate(clubs: int, athletes: int, meet_type: str, output: Path, *, seed: i
                       organizer_club_id=gen.clubs[0].clubid)
             add_clubs_and_members(db, gen, rng)
             add_individual_entries(db, gen, meetsid, plan)
-            stats["relay_teams"] = add_relays(db, gen, meetsid, plan.up_athletes, serc != "none")
+            stats["relay_teams"] = add_relays(db, gen, meetsid, plan, serc != "none")
             if serc != "none":
                 stats.update(add_serc(db, scored=(serc == "scored"), rng=random.Random(f"serc-{seed}")))
             db.commit()
