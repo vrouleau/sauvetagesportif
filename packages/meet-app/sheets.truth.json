@@ -1,0 +1,154 @@
+[
+ {
+  "event": 1,
+  "heat": 3,
+  "lane": 2,
+  "swimeventid": 1065,
+  "athlete": "Lefebvre, David",
+  "status": "OK",
+  "chrono1": "2:11.14",
+  "chrono2": "2:11.20"
+ },
+ {
+  "event": 5,
+  "heat": 1,
+  "lane": 3,
+  "swimeventid": 1602,
+  "athlete": "Fournier, Laurence",
+  "status": "OK",
+  "chrono1": "3:20.49",
+  "chrono2": "3:20.46"
+ },
+ {
+  "event": 8,
+  "heat": 1,
+  "lane": 2,
+  "swimeventid": 1071,
+  "athlete": "Lavoie, Étienne",
+  "status": "OK",
+  "chrono1": "1:12.18",
+  "chrono2": "1:12.14"
+ },
+ {
+  "event": 11,
+  "heat": 6,
+  "lane": 3,
+  "swimeventid": 1605,
+  "athlete": "Tremblay, Coralie",
+  "status": "OK",
+  "chrono1": "3:33.88",
+  "chrono2": "3:33.90"
+ },
+ {
+  "event": 13,
+  "heat": 2,
+  "lane": 7,
+  "swimeventid": 1606,
+  "athlete": "Bergeron, Simon",
+  "status": "OK",
+  "chrono1": "1:34.70",
+  "chrono2": "1:34.74",
+  "blank": true
+ },
+ {
+  "event": 13,
+  "heat": 4,
+  "lane": 6,
+  "swimeventid": 1606,
+  "athlete": "Bergeron, Xavier",
+  "status": "OK",
+  "chrono1": "1:24.54",
+  "chrono2": "1:24.56"
+ },
+ {
+  "event": 16,
+  "heat": 4,
+  "lane": 4,
+  "swimeventid": 1079,
+  "athlete": "Poirier, David",
+  "status": "OK",
+  "chrono1": "2:48.81",
+  "chrono2": "2:48.84"
+ },
+ {
+  "event": 18,
+  "heat": 3,
+  "lane": 2,
+  "swimeventid": 1081,
+  "athlete": "Ouellet, Raphael",
+  "status": "OK",
+  "chrono1": "0:43.98",
+  "chrono2": "0:43.93",
+  "blank": true
+ },
+ {
+  "event": 19,
+  "heat": 1,
+  "lane": 3,
+  "swimeventid": 1609,
+  "athlete": "Roussel, Camille",
+  "status": "OK",
+  "chrono1": "3:05.49",
+  "chrono2": "3:05.53"
+ },
+ {
+  "event": 22,
+  "heat": 5,
+  "lane": 2,
+  "swimeventid": 1085,
+  "athlete": "Bélanger, Justin",
+  "status": "OK",
+  "chrono1": "2:16.58",
+  "chrono2": "2:16.53"
+ },
+ {
+  "event": 28,
+  "heat": 4,
+  "lane": 7,
+  "swimeventid": 1614,
+  "athlete": "Gagnon, Zoé",
+  "status": "OK",
+  "chrono1": "6:40.33",
+  "chrono2": "6:40.37"
+ },
+ {
+  "event": 30,
+  "heat": 1,
+  "lane": 1,
+  "swimeventid": 1093,
+  "athlete": "Lévesque, Raphael",
+  "status": "OK",
+  "chrono1": "1:44.18",
+  "chrono2": "1:44.14"
+ },
+ {
+  "event": 33,
+  "heat": 2,
+  "lane": 5,
+  "swimeventid": 1097,
+  "athlete": "Gauvreau/Simard",
+  "status": "OK",
+  "chrono1": "0:53.60",
+  "chrono2": "0:53.58"
+ },
+ {
+  "event": 34,
+  "heat": 3,
+  "lane": 8,
+  "swimeventid": 1099,
+  "athlete": "Poirier, Alexandre",
+  "status": "OK",
+  "chrono1": "3:54.68",
+  "chrono2": "3:54.74"
+ },
+ {
+  "event": 35,
+  "heat": 7,
+  "lane": 8,
+  "swimeventid": 1616,
+  "athlete": "Tremblay, Sophie",
+  "status": "OK",
+  "chrono1": "3:43.84",
+  "chrono2": "3:43.86"
+ }
+]

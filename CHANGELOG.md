@@ -1,5 +1,66 @@
 # Changelog
 
+## [0.7.0] - 2026-11-30
+
+### ✨ Features
+
+- single DSQ code box on timing sheet + OCR of DNS/DNF/DSQ (`271b578`)
+- remember Heats cascade position instead of Goto Heat button (`53c754a`)
+- results list shows EXH and DSQ after all age groups (`d536c2d`)
+- DNS / DNF / DSQ-code boxes on timing sheets, entered in Traitement (`2b2cf44`)
+- Chrono delta thresholds 0.5 / 0.8 / 1.2 s (`27f0336`)
+- color-code Chrono boxes by Chrono 1/2 delta (`508441f`)
+- Goto Heat opens the last validated event/heat (`5c3b2d7`)
+- add "Goto Heat" button to Traitement tab (`44b1d5e`)
+
+### 🐛 Bug Fixes
+
+- DSQ shown in Position column, Splash result-status codes, Forf.nd./Forf.décl. split (`5ad2cdf`)
+- keep the time when a result is disqualified (`078504b`)
+
+### 📝 Documentation
+
+- remove the stale up-categorized vs Splash problem note (#150) (#161) (`e27e934`)
+- store Québec rulebook Octobre 2026 (17e éd.) and evaluate its impact (`e5020d2`)
+
+### 🔧 Chores
+
+- Bump the npm-minor-patch group with 6 updates (#169) (`4fb407a`)
+- Bump the frontend-minor-patch group (#168) (`5eceef0`)
+- Bump the pip-minor-patch group (#167) (`3f73613`)
+
+### Other
+
+- Beach heat cap of 0 = one heat with everyone; Sprint template distance 10 (`c5d6cf0`)
+- Seed entry time of 0 as no time (last), not fastest (`d939f55`)
+- Team backup generator: reuse a roster from another backup, simulate successive meets (`c2047ef`)
+- Live push: send results to team-app only once the heat is validated (`ceeff8e`)
+- Restore handleExportMeetLenex used by the Individual Entries page (`b24a577`)
+- Move LENEX exports out of File menu into the tabs (`e4820b1`)
+- Results list report: separate Finale A / B headings, DSQ at end of its final with reason (`1a380e8`)
+- Finals keep 2 heats (Final A + B) from team-app to meet-app (`d75bbe8`)
+- Results list report: "Finale, 15 - 18 ans" age-group headings for final rounds (`4d05f37`)
+- Heat list report: reserves, entry times, Splash final headings and AN column (`4c72e48`)
+- Team backup generator: put up-categorized athletes on relay teams (`23db72f`)
+- Meet-app: fixed category on individual entry; up-category arrow in relay dropdowns (`084b109`)
+- Scan flag result codes, heats tab persistence, report fixes, generator seeding (#174) (`9788d3e`)
+- Scan flag result codes + keep Heats/Meet tab position across tab switches (#173) (`1c20066`)
+- Scan flag: write DNS/DNF/DSQ with the app's result-status codes (#172) (`3efbf6c`)
+- Team-app synthetic backup generator (npm run gen:team-backup) (#171) (`1dc21d0`)
+- meet-app: fix spacing typo in BARCODE_RE declaration (`03b5f1e`)
+- Age calculation: default AGEDATE to Dec 31 of the competition year (#170) (`35fed2e`)
+- Masters prelim→final transfer: Splash VBS script + docs (#154) (`7810571`)
+- meet-app: add camera selector to timing scan page (#151) (`ebfe566`)
+- Up-categorization: one category per athlete per meet (#152) (#164) (`569ea75`)
+- Relay composition: half the team must be real members of its category (#159) (#163) (`6ee24e9`)
+- AGEDATE defaults to Dec 31 of the competition's year (#157) (#162) (`83904e6`)
+- Merge pull request #160 from vrouleau/claude/charming-pasteur-9fb3t2 (`1d36e31`)
+- Merge pull request #156 from vrouleau/claude/optimistic-dirac-iydy0d (`444c2fe`)
+- Age brackets: use age on Dec 31 for every category (rulebook Octobre 2026 §1.1) (`4fdaf36`)
+- Merge pull request #148 from vrouleau/feat/sheet-dsq-dns-boxes (`ba668ad`)
+- Merge pull request #146 from vrouleau/feat/process-goto-heat (`8edb1a5`)
+- Merge pull request #147 from vrouleau/fix/dsq-keep-time (`d6047f2`)
+
 ## [0.6.4] - 2026-11-28
 
 ### 🔧 Chores
