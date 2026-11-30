@@ -56,7 +56,7 @@ Custom: `swimsession.lanesbyplace` (comma-separated lane numbers).
 - Athletes shuffled randomly and distributed evenly across heats
 - No lane assignment (sequential numbers as placeholders)
 - Auto-assigns beach numbers to athletes missing one before generating heats
-- `swimevent.maxentries = 0` → no heat distribution: events like beach flags/sprint that only run a final (results entered manually on the beach) get a single empty heat shell instead of entries being split across heats
+- Beach heat cap = `swimevent.maxentries`, else `swimstyle.distance`, else 16. A cap of **0** (beach Flags 601; template `distance=0`) means no limit: ONE heat holding every entry, order decided on the beach and entered as positions. No entries → one empty heat shell. Template: Flags 601 `distance=0` (no limit), Sprint 602 `distance=10`; set `maxentries` per event for narrower beaches (e.g. 7 on the Sprint elimination rounds).
 
 ## Prelim/Final event numbering
 

@@ -2260,23 +2260,24 @@ function generateHeatsBeach(
       ).all(evId) as Array<{ id: number }>).map(r => r.id)
     }
 
-    // Events like beach flags / sprint have no heat structure — results are
-    // entered manually on the beach and only a final is used. maxentries=0
-    // signals that: create a single empty heat shell (so the event still
-    // appears on the schedule) instead of distributing entries into heats.
-    if (styleRow?.maxentries === 0) {
-      const heatId = nextId('heat', 'heatid', db)
-      db.prepare(
-        `INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode)
-         VALUES (?, ?, 1, ${HEAT_SEEDED}, 100)`
-      ).run(heatId, evId)
-      totalHeats++
+    // Heat size cap: swimevent.maxentries overrides swimstyle.distance. A cap of 0 means
+    // "no heat limit" (beach flags: one heat with everybody, order decided on the beach and
+    // entered as positions). An event with no entries still gets one empty heat so it
+    // shows on the schedule.
+    const cap = beachHeatCap(styleRow?.maxentries, styleRow?.distance)
+    if (entryIds.length === 0) {
+      if (cap === 0) {
+        const heatId = nextId('heat', 'heatid', db)
+        db.prepare(
+          `INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode)
+           VALUES (?, ?, 1, ${HEAT_SEEDED}, 100)`
+        ).run(heatId, evId)
+        totalHeats++
+      }
       continue
     }
+    const maxPerHeat = cap === 0 ? entryIds.length : cap
 
-    const maxPerHeat = styleRow?.maxentries ?? styleRow?.distance ?? 16
-
-    if (entryIds.length === 0) continue
 
     // Shuffle entries randomly (Fisher-Yates)
     const shuffled = [...entryIds]
@@ -2320,6 +2321,13 @@ function generateHeatsBeach(
   for (const evId of eventIds) fillHeatAgeGroups(db, evId)
 
   return { heatsCreated: totalHeats, entriesAssigned: totalAssigned }
+}
+
+/** Beach heat cap: maxentries (event) over distance (style); 0 = no limit; unset = 16. */
+function beachHeatCap(maxentries: number | null | undefined, distance: number | null | undefined): number {
+  const v = maxentries ?? distance
+  if (v == null) return 16
+  return v <= 0 ? 0 : v
 }
 
 // ── Entry loading with priority ordering ──────────────────────────────────────
@@ -3191,7 +3199,7 @@ function finalSlotsPerHeat(db: ReturnType<typeof getLocalDb>, finalEventId: numb
       JOIN swimstyle ss ON e.swimstyleid = ss.swimstyleid
       WHERE e.swimeventid = ?
     `).get(finalEventId) as { maxentries: number | null; distance: number | null } | undefined
-    return styleRow?.maxentries ?? styleRow?.distance ?? 16
+    return beachHeatCap(styleRow?.maxentries, styleRow?.distance) || 16
   }
   const evInfo = db.prepare(`
     SELECT s.lanemin, s.lanemax FROM swimevent e
@@ -3705,7 +3713,7 @@ export function seedFinals(
       JOIN swimstyle ss ON e.swimstyleid = ss.swimstyleid
       WHERE e.swimeventid = ?
     `).get(finalEventId) as { maxentries: number | null; distance: number | null } | undefined
-    capacity = styleRow?.maxentries ?? styleRow?.distance ?? 16
+    capacity = beachHeatCap(styleRow?.maxentries, styleRow?.distance) || 16
   } else {
     capacity = laneCount
   }
