@@ -162,7 +162,7 @@ src/renderer/src/
 | Combined events, finale A/B ordering | `combined-events` |
 | Splash columns encoding (rounds, courses, racestatus) | `splash-encoding` |
 | Splash crashes, shared Postgres, `.smb`, id allocation | `splash-interop` |
-| Generate results / fixtures | `roundtrip-test` (`generate-results.md`) |
+| Generate results / hand-filled timing sheets / fixtures (`npm run gen:results`) | `test-data-generators`, `roundtrip-test` (`generate-results.md`) |
 
 ## In-App Documentation
 

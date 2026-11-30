@@ -38,9 +38,10 @@ What it generates:
     Open — see config/age-group-rules.json / ageGroupRules.ts; "Masters" is
     a display-only bracket with no canonical age threshold in this app's
     rule engine, so it's intentionally not generated here).
-  - Roughly a third of individual (relaycount=1) events converted to a
-    Prelim+Final pair (round PRE/FIN, linked via preveventid), the rest left
-    as Finale directe (round TIM) -- a realistic mixed meet structure.
+  - An individual (relaycount=1) event whose entries need more than 6 heats
+    (ceil(entries / --lanes), all age groups together) becomes a Prelim+Final
+    pair (round PRE/FIN, linked via preveventid); every other one stays a
+    Finale directe (round TIM).
   - Each event only gets AGEGROUP entries (and therefore entries/teams) for
     the brackets the rulebook actually assigns it to -- see
     POOL_EVENT_BRACKETS / BEACH_EVENT_BRACKETS below, sourced from
@@ -100,6 +101,11 @@ BRACKET_RANGE = {
 
 REQUIRED_NATIVE_COUNT = 2  # packages/shared-ui/src/logic/relayRules.ts
 
+# An individual event needing more heats than this is run as Prelim -> Final
+# instead of a Finale directe (timed final).
+MAX_TIMED_FINAL_HEATS = 6
+DEFAULT_LANES = 8
+
 
 def adjacent_younger(bracket: str) -> str | None:
     i = AGE_CODE_ORDER.index(bracket)
@@ -154,6 +160,11 @@ POOL_EVENTS = [
     (1107, 22, 22, 531, "4x25m Relais portage du mannequin", 25, 4),
 ]
 
+# The template's SERC event (swimstyleid 530, distance omitted). Not part of the LXF this
+# script writes by default (meet-app has no notion of SERC); generate_team_backup.py asks
+# for it with include_serc_event=True. Goes right before the 531 relay, as in the template.
+SERC_EVENT = (1105, 21, 21, 530, "SERC", 0, 4)
+
 BEACH_EVENTS = [
     (6001, 1, 1, 601, "Drapeau Sur Plage", 0, 1),
     (6003, 2, 2, 602, "Sprint Sur Plage 90m", 0, 1),
@@ -196,8 +207,7 @@ SERC_SWIMSTYLE_ID = 530
 # Edition-Septembre-2025.pdf): pool §5.2/5.4-5.14, beach §5.15-5.27. The three
 # Junior brackets (10-, 11-12, 13-14) each get their own event for most exercises;
 # a few Junior exercises are explicitly shared by rule (10-+11-12 on the easier
-# obstacle/carry/tow/throw variants; 11-12+13-14 on "Portage avec palmes", since
-# the template has no third swimstyleid for it; beach Beach Flags/Sprint/Course-
+# obstacle/carry/tow/throw variants; beach Beach Flags/Sprint/Course-
 # Nage-Course are shared by all three). 15-18 and Open (Senior) always share their
 # events -- §5.1/5.15 present them as a single "15-18 ans, Senior et Maîtres"
 # program throughout, distinct from the Junior program. SERC (530) is unrestricted
@@ -212,12 +222,12 @@ POOL_EVENT_BRACKETS: dict[int, list[str]] = {
     505: ["15-18", "Open"],                   # Portage mannequin plein 100m -- §5.1
     506: ["10-", "11-12"],                    # Portage mannequin ½plein 50m -- §5.5.1
     508: ["10-"],                             # Portage ½plein+palmes 50m -- §5.6.1
-    509: ["11-12", "13-14", "15-18", "Open"], # Portage plein+palmes 100m -- §5.6.2 + §5.1
+    509: ["15-18", "Open"],                   # Portage plein+palmes 100m -- §5.1 (Junior-excluded)
     510: ["13-14"],                           # Remorquage ½plein+palmes 100m -- §5.7.2
     511: ["15-18", "Open"],                   # Remorquage mannequin+palmes 100m -- §5.1
     513: ["10-", "11-12"],                    # Remorquage ½plein+palmes 50m -- §5.7.1
     514: ["11-12"],                           # Sauveteur d'acier 100m -- §5.8.1 (no 10-)
-    515: ["13-14", "15-18", "Open"],          # Sauveteur d'acier 200m -- §5.8.2 + §5.1
+    515: ["15-18", "Open"],                   # Sauveteur d'acier 200m -- §5.1 (Junior-excluded)
     521: ["10-"],                             # Lancer de précision 4m -- §5.9.1.1
     522: ["11-12"],                           # Lancer de précision 7m -- §5.9.1.1
     523: ["13-14"],                           # Lancer de la corde 10m -- §5.9.2.1
@@ -412,8 +422,9 @@ def pick_mixed_team(native_m: list[Athlete], swimup_m: list[Athlete],
 
 class EntriesGenerator:
     def __init__(self, meet_type: str, num_clubs: int, num_athletes: int,
-                 season_year: int, rng: random.Random):
+                 season_year: int, rng: random.Random, include_serc_event: bool = False):
         self.meet_type = meet_type
+        self.include_serc_event = include_serc_event and meet_type == "POOL"
         self.season_year = season_year
         self.rng = rng
         self.clubs: list[Club] = []
@@ -484,7 +495,9 @@ class EntriesGenerator:
         return ids
 
     def _build_events(self) -> None:
-        catalog = POOL_EVENTS if self.meet_type == "POOL" else BEACH_EVENTS
+        catalog = list(POOL_EVENTS if self.meet_type == "POOL" else BEACH_EVENTS)
+        if self.include_serc_event:
+            catalog.insert(len(catalog) - 1, SERC_EVENT)
         event_brackets = EVENT_BRACKETS[self.meet_type]
 
         # Expand each relaycount=1 catalog row into its gender-specific sub-events:
@@ -532,23 +545,38 @@ class EntriesGenerator:
                 expanded.append((next_eventid(), number, name, swimstyleid, distance, relaycount, g, gendered_brackets))
                 number += 1
 
-        # Convert roughly a third of individual (relaycount=1) sub-events to Prelim+Final pairs.
-        individual_positions = [i for i, e in enumerate(expanded) if e[5] == 1]
-        split_positions = {idx for pos, idx in enumerate(individual_positions) if pos % 3 == 0}
-
-        for idx, (eventid, ev_number, name, swimstyleid, distance, relaycount, gender, brackets) in enumerate(expanded):
-            agegroup_ids = self._new_agegroup_set(brackets)
-            is_split = idx in split_positions
-            ev = BuiltEvent(
+        # Every event starts as a Finale directe (TIM); assign_rounds() turns the big
+        # individual ones into Prelim+Final once the entries (and so the heat counts)
+        # are known.
+        for (eventid, ev_number, name, swimstyleid, distance, relaycount, gender, brackets) in expanded:
+            self.events.append(BuiltEvent(
                 eventid=eventid, number=ev_number, order=ev_number, swimstyleid=swimstyleid,
                 name=name, distance=distance, relaycount=relaycount, gender=gender,
-                round="PRE" if is_split else "TIM", agegroup_ids=agegroup_ids,
-            )
-            if is_split:
+                round="TIM", agegroup_ids=self._new_agegroup_set(brackets),
+            ))
+
+    def assign_rounds(self, individual_pairs: list[tuple[Athlete, BuiltEvent]], lanes: int,
+                      max_timed_final_heats: int = MAX_TIMED_FINAL_HEATS) -> dict[int, int]:
+        """Turns an individual event into a Prelim+Final pair when its entries would
+        need more than `max_timed_final_heats` heats (ceil(entries / lanes), all age
+        groups together -- both apps default to COMBINEAGEGROUPS=T); otherwise it stays
+        a Finale directe (TIM). Relay/pair events never split. Entries target the
+        prelim/TIM eventid, so event ids don't change -- only the FIN event and its age
+        groups are allocated here. Returns {eventid: heat count} for every individual event."""
+        entries_per_event: dict[int, int] = {}
+        for _athlete, ev in individual_pairs:
+            entries_per_event[ev.eventid] = entries_per_event.get(ev.eventid, 0) + 1
+        heats: dict[int, int] = {}
+        for ev in self.events:
+            if ev.relaycount != 1:
+                continue
+            heats[ev.eventid] = -(-entries_per_event.get(ev.eventid, 0) // max(lanes, 1))
+            if heats[ev.eventid] > max_timed_final_heats and ev.final_eventid is None:
+                ev.round = "PRE"
                 ev.final_eventid = self._next_final_eventid
                 self._next_final_eventid += 1
-                ev.final_agegroup_ids = self._new_agegroup_set(brackets)
-            self.events.append(ev)
+                ev.final_agegroup_ids = self._new_agegroup_set(list(ev.agegroup_ids))
+        return heats
 
     # -- individual entries ---------------------------------------------------
 
@@ -636,7 +664,16 @@ class EntriesGenerator:
 
 # ── XML construction ─────────────────────────────────────────────────────────
 
-def build_lxf(gen: EntriesGenerator, meet_name: str) -> Element:
+def build_lxf(gen: EntriesGenerator, meet_name: str, lanes: int = DEFAULT_LANES,
+              individual_pairs: list[tuple[Athlete, BuiltEvent]] | None = None,
+              structure_only: bool = False) -> Element:
+    """`individual_pairs` lets a caller that already drew the individual entries reuse
+    them (generate_team_backup.py); `structure_only` skips clubs/athletes/entries/relays.
+    The Prelim/Final split is decided here, from the entries, before any event is written."""
+    if individual_pairs is None:
+        individual_pairs = gen._generate_individual_entries()
+    gen.heats_per_event = gen.assign_rounds(individual_pairs, lanes)
+
     lenex = Element("LENEX", {"version": "3.0"})
 
     constructor = SubElement(lenex, "CONSTRUCTOR", {
@@ -694,9 +731,11 @@ def build_lxf(gen: EntriesGenerator, meet_name: str) -> Element:
                          ev.eventid, ev.final_agegroup_ids)
             order_counter += 1
 
+    if structure_only:
+        return lenex
+
     # -- clubs / athletes / entries / relays --
     clubs_el = SubElement(meet, "CLUBS")
-    individual_pairs = gen._generate_individual_entries()
     entries_by_athlete: dict[int, list[BuiltEvent]] = {}
     for athlete, ev in individual_pairs:
         entries_by_athlete.setdefault(athlete.athleteid, []).append(ev)
@@ -780,6 +819,18 @@ def build_lxf(gen: EntriesGenerator, meet_name: str) -> Element:
     return lenex
 
 
+def round_summary(gen: EntriesGenerator) -> str:
+    """One-line-per-split description of the Prelim+Final decision (needs build_lxf to have run)."""
+    heats = getattr(gen, "heats_per_event", {})
+    total = len(gen.events)
+    split = [e for e in gen.events if e.final_eventid is not None]
+    lines = [f"  {total} {gen.meet_type.lower()} events ({len(split)} split into Prelim+Final "
+             f"[> {MAX_TIMED_FINAL_HEATS} heats], {total - len(split)} Finale directe)"]
+    for e in split:
+        lines.append(f"    #{e.number} {e.name} ({e.gender}): {heats.get(e.eventid, '?')} heats")
+    return "\n".join(lines)
+
+
 def write_lxf(root: Element, output_path: Path) -> None:
     xml_bytes = b'<?xml version="1.0" encoding="UTF-8"?>\n' + tostring(root, encoding="UTF-8")
     with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -797,27 +848,29 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=None, help="Random seed (reproducible output)")
     parser.add_argument("--season-year", type=int, default=date.today().year,
                         help="Season reference year (AGEDATE=<year>-12-31); default: current year")
+    parser.add_argument("--lanes", type=int, default=DEFAULT_LANES,
+                        help=f"Lanes per heat, used to count heats for the Prelim+Final rule "
+                             f"(> {MAX_TIMED_FINAL_HEATS} heats); default {DEFAULT_LANES}")
     args = parser.parse_args()
 
     if args.clubs < 1:
         parser.error("--clubs must be >= 1")
     if args.athletes < args.clubs:
         parser.error("--athletes must be >= --clubs")
+    if args.lanes < 1:
+        parser.error("--lanes must be >= 1")
 
     rng = random.Random(args.seed)
     meet_type = args.type.upper()
 
     gen = EntriesGenerator(meet_type, args.clubs, args.athletes, args.season_year, rng)
     meet_name = f"Meet de test généré ({args.clubs} clubs / {args.athletes} athlètes)"
-    root = build_lxf(gen, meet_name)
+    root = build_lxf(gen, meet_name, lanes=args.lanes)
     write_lxf(root, args.output)
 
     print(f"Wrote {args.output}")
     print(f"  {len(gen.clubs)} clubs, {sum(len(c.athletes) for c in gen.clubs)} athletes")
-    total_events = len(gen.events)
-    split_events = sum(1 for e in gen.events if e.final_eventid is not None)
-    print(f"  {total_events} {meet_type.lower()} events ({split_events} split into Prelim+Final, "
-          f"{total_events - split_events} Finale directe)")
+    print(round_summary(gen))
 
 
 if __name__ == "__main__":

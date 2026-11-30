@@ -17,6 +17,7 @@
     "test:watch": "npm rebuild better-sqlite3 && vitest",
     "rebuild": "node scripts/rebuild.js",
     "bench:ocr": "node scripts/benchmark-ocr.ts",
+    "gen:results": "node ../../scripts/run-python.js scripts/generate_results.py",
     "postinstall": "node scripts/rebuild.js"
   },
   "build": {

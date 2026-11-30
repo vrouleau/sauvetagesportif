@@ -106,39 +106,49 @@ Options:
 
 The output is Windows-1252 encoded XML matching Splash's `<DSQITEMS>` import format.
 
-### Fixture data (meet-app)
+### Sample data (team-app backup)
 
-Generate sample `.smb` files for testing or documentation screenshots:
+Generate a complete SauvetageTeam test meet — random structure, clubs, athletes, registrations, relay teams and optionally SERC data — as a SQLite backup:
 
 ```bash
-cd packages/meet-app
-npx tsx scripts/generate-fixture-smb.ts
+npm run gen:team-backup -- --clubs 8 --athletes 150 --type pool --allow-upcat off --serc scored --output team.db
 ```
 
-This produces two files in `scripts/`:
-- `fixture_pool.smb` — Pool meet (11 events, 2 sessions, 10 clubs, 150 athletes, ~450 registrations with entry times)
-- `fixture_beach.smb` — Beach meet (5 events, 2 sessions, 10 clubs, 150 athletes, ~450 registrations without times)
+- `--type pool|beach`, `--seed N` (reproducible), `--season-year Y`
+- `--allow-upcat on|off` — "Permettre le surclassement" (`ALLOWUPCATEGORY`); *on* (default) enters about 20 % of the athletes who may be up-categorized one category up
+- `--serc none|setup|scored` — SERC teams, draws and judges' scores (pool only)
+- `--lanes N` — an individual event needing more than 6 heats (`ceil(entries / lanes)`) is a Prelim → Final, otherwise a Finale directe
 
-To load: File → *Restaurer un meet (.smb)…* and select the desired fixture. Heats are not pre-generated — use *Générer séries* in the app to create them.
+To load it: Admin → *Restore DB* in SauvetageTeam. To get it into SauvetageMeet, use the normal round trip: Organizer → *Télécharger LXF*, then File → *Importer LENEX* in the meet app (needs the Python packages of `packages/team-app/backend/requirements.txt`).
+
+All three generators run from the repo root through npm (`scripts/run-python.js` picks `python3` / `python` / `py -3`), and each takes `--help`:
+
+| Command | Produces |
+|---|---|
+| `npm run gen:team-backup -- …` | team-app SQLite backup (restore via Admin) |
+| `npm run gen:entries -- …` | LENEX entries file for meet-app (File → Importer LENEX) |
+| `npm run gen:results -- …` | results in the meet-app DB, or `--sheets-pdf` hand-filled timing sheets |
+
+Agent-facing details and pitfalls: the `test-data-generators` skill.
 
 ### End-to-end test with a large meet (entries → heats → results → finals)
 
 Manually exercise the full competition flow — importing a big synthetic meet, generating heats, and filling realistic random results — without running a real competition. This is the standard way to test the results export / heat / finals logic end-to-end.
 
 Two scripts cooperate:
-- `scripts/generate_entries_lxf.py` (repo **root**) — builds a synthetic LENEX entries file (clubs, athletes across age brackets, individual entries, compliant relay teams).
-- `packages/meet-app/scripts/generate_results.py` — fills realistic random results into the meet-app SQLite DB (individual + relay, pool times or beach positions, configurable DSQ rate). It only fills rows that already have a heat assigned and no result yet, and it's **idempotent** (re-running only touches still-empty rows).
+- `npm run gen:entries` (`scripts/generate_entries_lxf.py`) — builds a synthetic LENEX entries file (clubs, athletes across age brackets, individual entries, compliant relay teams).
+- `npm run gen:results` (`packages/meet-app/scripts/generate_results.py`) — fills realistic random results into the meet-app SQLite DB (individual + relay, pool times with splits or beach positions, configurable DSQ/DNS/DNF rates; run it with `npm run gen:results -- [db]`). It only fills rows that already have a heat assigned and no result yet, and it's **idempotent** (re-running only touches still-empty rows).
 
-> **Why exit the app before running `generate_results.py`?** The script writes directly to the meet-app SQLite file. meet-app must be closed first, otherwise the DB is locked (and the app wouldn't see the external changes until it reloads anyway).
+> **Why exit the app before running `generate_results.py`?** The script writes directly to the meet-app SQLite file. meet-app must be closed first, otherwise the DB is locked (and the app wouldn't see the external changes until it reloads anyway). `--sheets-pdf` only reads the DB, so it can run while the app is open.
 
 > **Database path.** `generate_results.py` auto-detects the dev DB (`%APPDATA%\SauvetageMeet-Dev\meet.db`, used by `npm run dev`) vs. the packaged DB (`%APPDATA%\SauvetageMeet\meet.db`). If **both** exist it refuses to guess — pass the path explicitly as the first argument.
 
 **Procedure:**
 
 ```bash
-# ── 1. Generate a large synthetic entries file (repo root) ──
+# ── 1. Generate a large synthetic entries file (from the repo root) ──
 #     Bump --clubs / --athletes for a bigger meet. --type pool|beach.
-python scripts/generate_entries_lxf.py --clubs 12 --athletes 300 --type pool --output entries.lxf
+npm run gen:entries -- --clubs 12 --athletes 300 --type pool --output entries.lxf
 ```
 
 2. **Launch meet-app** (`cd packages/meet-app && npm run dev`) and create a meet of the matching type (*File → Nouveau meet*, pool/beach).
@@ -149,10 +159,13 @@ python scripts/generate_entries_lxf.py --clubs 12 --athletes 300 --type pool --o
 ```bash
 # ── 6. Fill results into every heat that now exists ──
 #     --dsq-pct sets the DSQ rate (default 5). --seed for reproducible output.
-cd packages/meet-app
-python scripts/generate_results.py --dsq-pct 5
+npm run gen:results -- --dsq-pct 5
+#     Or, to test the scan/OCR flow instead: hand-filled timing sheets, DB untouched
+#     (random sample, 5 pages by default: --max-pages N, 0 = every lane;
+#      --blank-pct N = share printed as "Fiche vierge", default 10)
+#     npm run gen:results -- --sheets-pdf sheets.pdf
 #     If both dev and packaged DBs exist, pass the path explicitly:
-#     python scripts/generate_results.py "%APPDATA%\SauvetageMeet-Dev\meet.db"
+#     npm run gen:results -- "%APPDATA%\SauvetageMeet-Dev\meet.db"
 ```
 
 7. **Relaunch meet-app**, then **qualify + generate heats for any Finals** (qualify from prelim times, then *Générer séries* for the Final rounds).
@@ -161,8 +174,7 @@ python scripts/generate_results.py --dsq-pct 5
 ```bash
 # ── 9. Re-run to fill the new Final heats ──
 #     Idempotent: only the still-empty Final rows get results this time.
-cd packages/meet-app
-python scripts/generate_results.py --dsq-pct 5
+npm run gen:results -- --dsq-pct 5
 ```
 
 10. **Relaunch meet-app** and verify results/standings, or test *File → Exporter résultats* for the results LXF round-trip into team-app.

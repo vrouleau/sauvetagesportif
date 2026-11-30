@@ -17,7 +17,7 @@ Arguments: `$ARGUMENTS` (defaults: `--type pool --clubs 12 --athletes 300 --dsq-
    Write to the scratchpad or a user-chosen path, not the repo root, unless asked. Confirm the file exists and summarize clubs/athletes.
 2. **USER**: launch meet-app (`cd packages/meet-app && npm run dev`, from their own terminal), *File → Nouveau meet* (matching type), *File → Importer LENEX* → `entries.lxf`, then *Générer séries*, then **fully exit** meet-app (SQLite must be unlocked).
 3. **Fill results** (scriptable, only after the user confirms the app is closed):
-   `cd packages/meet-app && python scripts/generate_results.py --dsq-pct N [--seed N]` (Windows: `scripts\generate_results.bat [db_path] [dsq_pct]`).
+   `npm run gen:results -- [db_path] [--dsq-pct N] [--dns-pct N] [--dnf-pct N] [--seed N]` (from the repo root).
    - Default DB is auto-detected: `%APPDATA%\SauvetageMeet-Dev\meet.db` (dev) vs `%APPDATA%\SauvetageMeet\meet.db` (packaged). If both exist it refuses and needs an explicit path — ask which; never guess.
    - Side effect: marks affected heats official (`racestatus=5`). Idempotent: only fills empty rows.
    - Only works where `meet.db` is reachable from this session; in a Linux container it usually is not — then give the user the command to run.

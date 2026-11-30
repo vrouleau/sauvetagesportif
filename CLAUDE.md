@@ -96,10 +96,21 @@ scripts/
                              athletes spread across age brackets, individual entries, compliant
                              relay teams) for the meet-app <-> team-app round trip, importable
                              straight into a fresh meet-app database (File → Importer LENEX).
-                             Usage: python scripts/generate_entries_lxf.py --clubs N --athletes N
+                             Usage: npm run gen:entries -- --clubs N --athletes N
                              --type pool|beach --output FILE.lxf [--seed N]
-                             Pairs with packages/meet-app/scripts/generate_results.py (see
-                             packages/meet-app/CLAUDE.md) to fill in realistic results afterward.
+                             Pairs with `npm run gen:results` (packages/meet-app/scripts/generate_results.py,
+                             see packages/meet-app/CLAUDE.md) to fill in realistic results afterward,
+                             or, with --sheets-pdf, to print hand-filled timing sheets (DNS/DNF/DSQ).
+                             An individual event needing more than 6 heats (ceil(entries / --lanes,
+                             default 8)) becomes a Prelim+Final, else a Finale directe.
+  generate_team_backup.py  — Testing tool: generates a complete team-app SQLite backup (structure,
+                             clubs, athletes, registrations, relay teams, optional SERC data) —
+                             restore via Admin → Restore DB. Built on generate_entries_lxf.py and
+                             the team-app backend. Options: --allow-upcat on|off ("Permettre le
+                             surclassement", MEETVALUES ALLOWUPCATEGORY), --serc none|setup|scored,
+                             --lanes, --seed. Run: npm run gen:team-backup -- --clubs N --athletes N
+                             --type pool|beach --output FILE.db   (scripts/run-python.js picks the
+                             Python interpreter). The meet-app .smb fixture generator is gone.
   audit_duplicate_athletes.py — Read-only audit of duplicate team-app members (same name +
                              birthdate, same license, similar names, blank names) with what
                              references each copy. Usage: python scripts/audit_duplicate_athletes.py
@@ -139,6 +150,7 @@ Detailed implementation knowledge lives in `.claude/skills/`:
 | LXF import/export, meet-level fields, templates, meet reset | `lxf-roundtrip` |
 | Choosing/benchmarking the Gemini OCR model (`npm run bench:ocr`) | `ocr-model-benchmark` |
 | Anything in `packages/shared-ui` | `shared-ui-change` |
+| Test data: `npm run gen:team-backup` / `gen:entries` / `gen:results` (backups, entries LXF, results, hand-filled timing sheets) | `test-data-generators` |
 | SQL, migrations, importers/exporters, Splash/PG interop | `splash-encoding` |
 
 Action skills (run on request): `/team-tests`, `/meet-tests`, `/roundtrip-test`, `/dedupe-athletes`.

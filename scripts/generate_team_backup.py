@@ -1,0 +1,449 @@
+#!/usr/bin/env python3
+
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Vincent Rouleau <https://github.com/vrouleau/sauvetagesportif>
+#
+# This file is part of Sauvetage Sportif.
+#
+# Sauvetage Sportif is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Sauvetage Sportif is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
+
+"""
+generate_team_backup.py -- Generate a synthetic SauvetageTeam (team-app) SQLite
+backup: random meet structure, bulk clubs + athletes, individual registrations,
+relay teams and (optionally) SERC data. Restore it with Admin -> Restore DB
+(POST /api/admin/restore-db); it is the single source of test data -- meet-app gets
+its copy through the round trip (Organizer -> Telecharger LXF -> File -> Importer LENEX).
+
+Reuses scripts/generate_entries_lxf.py (structure, athletes, entry and relay drawing,
+relay composition per docs/RELAY_TEAM_RULES.md) and the team-app backend itself
+(events._load_from_parsed, meet_config, models), so the database has the real shape.
+
+Usage (from the repo root, or via npm):
+    npm run gen:team-backup -- --clubs 8 --athletes 150 --type pool --output team.db
+    npm run gen:team-backup -- --clubs 8 --athletes 150 --type pool --allow-upcat off --serc scored --output team.db
+    python scripts/generate_team_backup.py --clubs 6 --athletes 80 --type beach --seed 42 --output beach.db
+
+Options:
+  --allow-upcat on|off   "Permettre le surclassement" (MEETVALUES ALLOWUPCATEGORY, rulebook
+                         1.4). on (default): ~20 % of the athletes who may be up-categorized
+                         (age rules: age_group_rules.up_category_for) are entered one category
+                         up -- all their individual entries, a single category per athlete, as
+                         the app enforces. off: every entry is in the athlete's own category.
+                         Up-categorized athletes are kept off relay teams (the app counts relay
+                         members by real category and forbids them on their own lower-category
+                         relay), which keeps the generated teams valid.
+  --serc none|setup|scored   none (default): no SERC teams. setup: SERC relay teams (pool only),
+                         config and draw orders. scored: setup + judges' scores + a few
+                         disqualifications.
+  --lanes N              Lanes per heat; an individual event needing more than 6 heats
+                         (ceil(entries / lanes)) is a Prelim -> Final, else a Finale directe.
+"""
+
+from __future__ import annotations
+
+import argparse
+import random
+import shutil
+import sqlite3
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPTS_DIR.parent
+BACKEND_DIR = REPO_ROOT / "packages" / "team-app" / "backend"
+for _p in (str(SCRIPTS_DIR), str(BACKEND_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+try:
+    from sqlalchemy import create_engine, event, text
+    from sqlalchemy.orm import sessionmaker
+
+    import generate_entries_lxf as gel
+    from app.models import Base, SwimEvent, SwimResult, LENEX_GENDER
+    from app import models_team, models_live, models_serc  # noqa: F401 -- register every table
+    from app.models_team import Member, Meet, Relay, RelayPos, TeamClub
+    from app.models_serc import SercDisqualification, SercDrawOrder, SercScore
+    from app.age_codes import age_code_to_range, age_group_code
+    from app.age_group_rules import (
+        allowed_age_codes, natural_age_code, resolve_matching_age, up_category_for,
+    )
+    from app.events import _load_from_parsed
+    from app.meet_parser import parse_meet_lxf
+    from app.meet_config import (
+        _set_config, _set_meet_config, _set_meet_type, _set_meet_course, _set_closure_date,
+        _set_organizer_club_id, _update_meetvalue, set_default_age_date, read_meetvalues,
+        ALLOW_UP_CATEGORY_KEY,
+    )
+    from app.routers import serc as serc_router
+except ImportError as exc:  # pragma: no cover - environment hint
+    raise SystemExit(
+        f"Missing dependency ({exc}). Install the team-app backend requirements:\n"
+        f"  pip install -r {BACKEND_DIR / 'requirements.txt'}"
+    )
+
+UP_SHARE = 0.20          # share of up-categorizable athletes actually entered one category up
+SERC_STYLE_ID = gel.SERC_SWIMSTYLE_ID
+
+
+# ── Entries ──────────────────────────────────────────────────────────────────
+
+@dataclass
+class EntryPlan:
+    pairs: list                                   # [(Athlete, BuiltEvent)]
+    entry_bracket: dict[int, str]                 # athleteid -> bracket the entries are swum in
+    up_athletes: set[int] = field(default_factory=set)
+
+
+def plan_entries(gen, allow_up: bool, up_rng: random.Random, up_share: float = UP_SHARE) -> EntryPlan:
+    """The generator's individual entries, with some athletes moved one category up
+    when up-categorization is allowed. Selection and re-picking use their own RNG so
+    the same seed gives the same base data with the option on or off."""
+    pairs = gen._generate_individual_entries()
+    entry_bracket = {a.athleteid: a.bracket for club in gen.clubs for a in club.athletes}
+    up_athletes: set[int] = set()
+    if not allow_up:
+        return EntryPlan(pairs, entry_bracket, up_athletes)
+
+    individual_events = [e for e in gen.events if e.relaycount == 1]
+    new_pairs = []
+    for club in gen.clubs:
+        for a in club.athletes:
+            age = resolve_matching_age(a.birthdate, gen.meet_type, gen.season_year)
+            up_code = up_category_for(age)
+            if up_code is None or up_rng.random() >= up_share:
+                continue
+            eligible = [e for e in individual_events
+                        if up_code in e.agegroup_ids and (e.gender == "ALL" or e.gender == a.gender)]
+            if not eligible:
+                continue
+            up_athletes.add(a.athleteid)
+            entry_bracket[a.athleteid] = up_code
+            k = up_rng.randint(min(3, len(eligible)), len(eligible))
+            new_pairs.extend((a, e) for e in up_rng.sample(eligible, k))
+    kept = [p for p in pairs if p[0].athleteid not in up_athletes]
+    return EntryPlan(kept + new_pairs, entry_bracket, up_athletes)
+
+
+# ── Database ─────────────────────────────────────────────────────────────────
+
+def _make_engine(path: Path):
+    engine = create_engine(f"sqlite:///{path}")
+
+    @event.listens_for(engine, "connect")
+    def _pragma(dbapi_conn, _record):  # same enforcement as the app's engine
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
+    return engine
+
+
+def init_meet(db, meet, meetsid: int, meet_type: str, season_year: int, meet_name: str,
+              allow_up: bool, organizer_club_id: int) -> None:
+    """Meet-scoped config of a fresh meet -- what routers/api.py::_init_meet_from_template
+    does, without importing the whole FastAPI app."""
+    for key, val in [("meet_filename", "generated.lxf"),
+                     ("meet_uploaded_at", datetime.now(timezone.utc).replace(tzinfo=None).isoformat()),
+                     ("meet_name", meet_name),
+                     ("meet_masters", "F"),
+                     ("meet_currency", "CAD"),
+                     ("meet_fees_json", "{}")]:
+        _set_meet_config(db, meetsid, key, val)
+    _set_meet_type(db, meet_type, meetsid=meetsid)
+    set_default_age_date(db, meetsid, season_year)          # age_base_date + MEETVALUES AGEDATE
+    for key, val in (meet.meetvalues or {}).items():
+        if key != "DEADLINE":
+            _update_meetvalue(db, key, val, meetsid=meetsid)
+    _update_meetvalue(db, "NAME", f"S;{meet_name}", meetsid=meetsid)
+    _set_meet_course(db, meetsid, meet.course)
+    _update_meetvalue(db, "COMBINEAGEGROUPS", "B;T", meetsid=meetsid)
+    _update_meetvalue(db, "MINPERHEAT", "I;3", meetsid=meetsid)
+    _set_closure_date(db, "", meetsid=meetsid)
+    _update_meetvalue(db, "DEADLINE", "D;", meetsid=meetsid)
+    _update_meetvalue(db, ALLOW_UP_CATEGORY_KEY, "B;T" if allow_up else "B;F", meetsid=meetsid)
+    _set_organizer_club_id(db, organizer_club_id, meetsid=meetsid)
+
+
+def add_clubs_and_members(db, gen, rng: random.Random) -> None:
+    pins: set[str] = set()
+    for club in gen.clubs:
+        pin = f"{rng.randint(100000, 999999)}"
+        while pin in pins:
+            pin = f"{rng.randint(100000, 999999)}"
+        pins.add(pin)
+        db.add(TeamClub(
+            clubsid=club.clubid, name=club.name, shortname=club.code, code=club.code,
+            nation="CAN", nameen=club.name, shortnameen=club.code, teamnumb=0,
+            pin=pin, email=f"{club.code.lower()}@example.com",
+        ))
+    db.flush()
+    for club in gen.clubs:
+        for a in club.athletes:
+            db.add(Member(
+                membersid=a.athleteid, lastname=a.lastname, firstname=a.firstname,
+                birthdate=datetime(a.birthdate.year, a.birthdate.month, a.birthdate.day),
+                gender=1 if a.gender == "M" else 2, nation="CAN",
+                license=f"{club.code}{a.athleteid:05d}", clubsid=club.clubid, active="T",
+            ))
+    db.flush()
+
+
+def add_individual_entries(db, gen, meetsid: int, plan: EntryPlan) -> int:
+    pool = gen.meet_type == "POOL"
+    for athlete, ev in plan.pairs:
+        bracket = plan.entry_bracket[athlete.athleteid]
+        entrytime = None
+        if pool and not athlete.no_entry_time:
+            entrytime = gel.estimate_time_ms(ev.distance, athlete.skill, gen.rng)
+        db.add(SwimResult(
+            meetsid=meetsid, athleteid=athlete.athleteid, swimeventid=ev.eventid,
+            agegroupid=ev.agegroup_ids[bracket], age_code=bracket,
+            entrytime=entrytime, entrycourse=3 if pool else None,
+        ))
+    db.flush()
+    return len(plan.pairs)
+
+
+def add_relays(db, gen, meetsid: int, up_athletes: set[int], with_serc: bool) -> int:
+    """Relay + RelayPos rows the way create_relay_team / set_relay_team_member write them."""
+    team_numbers: dict[tuple, int] = {}
+    count = 0
+
+    def add(ev, club, members, bracket):
+        nonlocal count
+        lo, hi = age_code_to_range(bracket)
+        minage, maxage = lo or 0, hi or 0
+        key = (club.clubid, ev.swimstyleid, minage, maxage)
+        team_numbers[key] = team_numbers.get(key, 0) + 1
+        relay = Relay(
+            meetsid=meetsid, clubsid=club.clubid, stylesid=ev.swimstyleid,
+            teamnumb=team_numbers[key], gender=LENEX_GENDER[ev.gender],
+            minage=minage, maxage=maxage, eventnumb=ev.number, eventtyp=0, resulttyp=0,
+        )
+        db.add(relay)
+        db.flush()
+        for pos, member in enumerate(members, start=1):
+            db.add(RelayPos(relaysid=relay.relaysid, numb=pos, membersid=member.athleteid))
+        count += 1
+
+    relay4 = [e for e in gen.events if e.relaycount == 4 and (with_serc or e.swimstyleid != SERC_STYLE_ID)]
+    relay2 = [e for e in gen.events if e.relaycount == 2]
+    for club in gen.clubs:
+        eligible_club = gel.Club(clubid=club.clubid, name=club.name, code=club.code,
+                                 athletes=[a for a in club.athletes if a.athleteid not in up_athletes])
+        for ev in relay4:
+            for members, bracket in gen._relays_for_event(ev, eligible_club):
+                add(ev, club, members, bracket)
+        for ev in relay2:
+            for members, bracket in gen._pairs_for_event(ev, eligible_club):
+                add(ev, club, members, bracket)
+    db.flush()
+    return count
+
+
+def add_serc(db, scored: bool, rng: random.Random) -> dict[str, int]:
+    """SERC config (the app's defaults), draw orders and, when `scored`, judges' scores
+    plus a few disqualifications. Teams are the SERC (swimstyle 530) relays."""
+    cfg = serc_router._get_or_create_config(db)
+    team_ids = [r.relaysid for r in db.query(Relay).filter(Relay.stylesid == SERC_STYLE_ID)
+                .order_by(Relay.relaysid)]
+    stats = {"serc_teams": len(team_ids), "serc_scores": 0, "serc_dsq": 0}
+    for draw in range(1, cfg.num_draws + 1):
+        order = list(team_ids)
+        rng.shuffle(order)
+        for pos, tid in enumerate(order, start=1):
+            db.add(SercDrawOrder(config_id=cfg.id, draw_number=draw, position=pos, relay_team_id=tid))
+    if not scored:
+        return stats
+
+    def score() -> float:           # 0-10 in 0.5 steps, judges mostly in the upper range
+        return round(rng.triangular(3, 10, 8) * 2) / 2
+
+    sections: dict[str, tuple[str, ...]] = {"overall": ("assessment", "control", "communication", "search", "teamwork")}
+    if cfg.has_bystander:
+        sections["bystander"] = ("approach", "info", "directions", "monitoring", "encouragement")
+    for vi in range(cfg.num_victims):
+        sections[f"victim_{vi}"] = ("approach", "rescue", "control", "landing", "care")
+
+    for draw in range(1, cfg.num_draws + 1):
+        for tid in team_ids:
+            for section, fields in sections.items():
+                for fld in fields:
+                    db.add(SercScore(config_id=cfg.id, draw_number=draw, relay_team_id=tid,
+                                     section=section, field=fld, value=score()))
+                    stats["serc_scores"] += 1
+                db.add(SercScore(config_id=cfg.id, draw_number=draw, relay_team_id=tid,
+                                 section=section, field="rough", value=-10.0 if rng.random() < 0.05 else 0.0))
+                stats["serc_scores"] += 1
+    codes = [c["code"] for c in serc_router._load_serc_dsq_codes()]
+    for tid in rng.sample(team_ids, k=min(len(team_ids), max(1, len(team_ids) // 6))) if team_ids and codes else []:
+        db.add(SercDisqualification(
+            config_id=cfg.id, draw_number=rng.randint(1, cfg.num_draws), relay_team_id=tid,
+            code=rng.choice(codes), note="Généré", created_at=datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
+        ))
+        stats["serc_dsq"] += 1
+    db.flush()
+    return stats
+
+
+def check_entries(db, meetsid: int, allow_up: bool, meet_type: str, season_year: int) -> dict[str, int]:
+    """The app's own registration rules, applied to what was written. Raises on a violation."""
+    members = {m.membersid: m for m in db.query(Member)}
+    codes_by_athlete: dict[int, set[str]] = {}
+    up = 0
+    results = db.query(SwimResult).filter(SwimResult.meetsid == meetsid).all()
+    for r in results:
+        m = members[r.athleteid]
+        bd = m.birthdate.date()
+        age = resolve_matching_age(bd, meet_type, season_year)
+        allowed = allowed_age_codes(age, allow_up) or []
+        if r.age_code not in allowed:
+            raise SystemExit(f"Generated entry refused by the app's rules: athlete {r.athleteid} "
+                             f"(age {age}) in {r.age_code}, allowed {allowed}")
+        ag_row = db.execute(
+            text("SELECT agemin, agemax FROM agegroup WHERE meetsid=:m AND agegroupid=:a"),
+            {"m": meetsid, "a": r.agegroupid}).first()
+        if ag_row is None or age_group_code(ag_row[0], ag_row[1]) != r.age_code:
+            raise SystemExit(f"Entry {r.swimresultid}: agegroup {r.agegroupid} is not category {r.age_code}")
+        codes_by_athlete.setdefault(r.athleteid, set()).add(r.age_code)
+        if r.age_code != natural_age_code(bd, meet_type, season_year):
+            up += 1
+    mixed = [a for a, c in codes_by_athlete.items() if len(c) > 1]
+    if mixed:
+        raise SystemExit(f"Athletes entered in more than one category: {mixed[:5]}")
+    if not allow_up and up:
+        raise SystemExit(f"{up} up-categorized entries although up-categorization is off")
+    return {"entries": len(results), "up_categorized_entries": up,
+            "up_categorized_athletes": sum(
+                1 for a, c in codes_by_athlete.items()
+                if next(iter(c)) != natural_age_code(members[a].birthdate.date(), meet_type, season_year))}
+
+
+def generate(clubs: int, athletes: int, meet_type: str, output: Path, *, seed: int | None = None,
+             season_year: int | None = None, allow_up: bool = True, serc: str = "none",
+             lanes: int = gel.DEFAULT_LANES, force: bool = False) -> dict:
+    """Build the backup at `output`; returns a stats dict (also used by the unit tests)."""
+    meet_type = meet_type.upper()
+    season_year = season_year or date.today().year
+    if serc != "none" and meet_type != "POOL":
+        raise SystemExit("--serc needs --type pool (SERC is not part of the beach template)")
+    if output.exists() and not force:
+        raise SystemExit(f"{output} already exists (use --force to overwrite)")
+    if seed is None:
+        seed = random.randrange(1 << 30)
+
+    rng = random.Random(seed)
+    gen = gel.EntriesGenerator(meet_type, clubs, athletes, season_year, rng, include_serc_event=True)
+    plan = plan_entries(gen, allow_up, random.Random(f"upcat-{seed}"))
+
+    meet_name = f"Meet de test généré ({clubs} clubs / {athletes} athlètes)"
+    stats: dict = {"seed": seed, "clubs": len(gen.clubs),
+                   "athletes": sum(len(c.athletes) for c in gen.clubs)}
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        tmp_dir = Path(tmp)
+        lxf_path = tmp_dir / "structure.lxf"
+        # Structure only; build_lxf also decides Prelim+Final from the entries' heat counts.
+        gel.write_lxf(gel.build_lxf(gen, meet_name, lanes=lanes, individual_pairs=plan.pairs,
+                                    structure_only=True), lxf_path)
+        parsed = parse_meet_lxf(lxf_path)
+
+        db_path = tmp_dir / "team.db"
+        engine = _make_engine(db_path)
+        Base.metadata.create_all(bind=engine)
+        db = sessionmaker(bind=engine)()
+        try:
+            _load_from_parsed(db, parsed)
+            meetsid = db.query(Meet).order_by(Meet.meetsid.desc()).first().meetsid
+            init_meet(db, parsed, meetsid, meet_type, season_year, meet_name, allow_up,
+                      organizer_club_id=gen.clubs[0].clubid)
+            add_clubs_and_members(db, gen, rng)
+            add_individual_entries(db, gen, meetsid, plan)
+            stats["relay_teams"] = add_relays(db, gen, meetsid, plan.up_athletes, serc != "none")
+            if serc != "none":
+                stats.update(add_serc(db, scored=(serc == "scored"), rng=random.Random(f"serc-{seed}")))
+            db.commit()
+            stats.update(check_entries(db, meetsid, allow_up, meet_type, season_year))
+            stats["allow_upcategory"] = read_meetvalues(db, meetsid).get(ALLOW_UP_CATEGORY_KEY)
+        finally:
+            db.close()
+            engine.dispose()
+
+        # One clean, self-contained file (the app's own backups use the same online-backup API).
+        output.parent.mkdir(parents=True, exist_ok=True)
+        if output.exists():
+            output.unlink()
+        src = sqlite3.connect(str(db_path))
+        dst = sqlite3.connect(str(output))
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+
+    stats["events"] = len(gen.events)
+    stats["split_events"] = sum(1 for e in gen.events if e.final_eventid is not None)
+    stats["round_summary"] = gel.round_summary(gen)
+    return stats
+
+
+# ── CLI ──────────────────────────────────────────────────────────────────────
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Generate a synthetic SauvetageTeam SQLite backup.")
+    p.add_argument("--clubs", type=int, required=True, help="Number of clubs")
+    p.add_argument("--athletes", type=int, required=True, help="Total number of athletes")
+    p.add_argument("--type", choices=["pool", "beach"], required=True, help="Meet type")
+    p.add_argument("--output", type=Path, required=True, help="Output .db path")
+    p.add_argument("--seed", type=int, default=None, help="Random seed (reproducible output)")
+    p.add_argument("--season-year", type=int, default=date.today().year,
+                   help="Season reference year (AGEDATE=<year>-12-31); default: current year")
+    p.add_argument("--allow-upcat", choices=["on", "off"], default="on",
+                   help='"Permettre le surclassement" (default on)')
+    p.add_argument("--serc", choices=["none", "setup", "scored"], default="none",
+                   help="SERC data (pool only): teams + config + draws, plus scores")
+    p.add_argument("--lanes", type=int, default=gel.DEFAULT_LANES,
+                   help=f"Lanes per heat for the Prelim+Final rule (default {gel.DEFAULT_LANES})")
+    p.add_argument("--force", action="store_true", help="Overwrite an existing output file")
+    a = p.parse_args()
+    if a.clubs < 1:
+        p.error("--clubs must be >= 1")
+    if a.athletes < a.clubs:
+        p.error("--athletes must be >= --clubs")
+    if a.lanes < 1:
+        p.error("--lanes must be >= 1")
+
+    s = generate(a.clubs, a.athletes, a.type, a.output, seed=a.seed, season_year=a.season_year,
+                 allow_up=(a.allow_upcat == "on"), serc=a.serc, lanes=a.lanes, force=a.force)
+    print(f"Wrote {a.output}  (seed {s['seed']})")
+    print(f"  {s['clubs']} clubs, {s['athletes']} athletes, {s['entries']} individual entries, "
+          f"{s['relay_teams']} relay teams")
+    print(f"  Permettre le surclassement: {'oui' if s['allow_upcategory'] == 'T' else 'non'} -- "
+          f"{s['up_categorized_athletes']} up-categorized athletes ({s['up_categorized_entries']} entries)")
+    if a.serc != "none":
+        print(f"  SERC ({a.serc}): {s['serc_teams']} teams, {s['serc_scores']} scores, {s['serc_dsq']} DSQ")
+        if not s["serc_teams"]:
+            print("  warning: no SERC team could be built (needs a club with at least 4 athletes)")
+    print(s["round_summary"])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)
