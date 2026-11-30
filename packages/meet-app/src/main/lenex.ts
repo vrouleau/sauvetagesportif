@@ -689,6 +689,11 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
           if (finalSeedType != null) {
             db.prepare(`UPDATE agegroup SET finalseedtype=? WHERE agegroupid=?`).run(finalSeedType, agId)
           }
+          // Custom attribute (team-app sets Finals to 2 heats = Final A + B); absent -> keep default 1
+          const heatCount = aa.heatcount ? parseInt(aa.heatcount, 10) : 0
+          if (heatCount > 0) {
+            db.prepare(`UPDATE agegroup SET heatcount=? WHERE agegroupid=?`).run(heatCount, agId)
+          }
           summary.ageGroups++
           agIdx++
         } catch (e) {
@@ -1637,10 +1642,11 @@ export function exportMeetLenex(filePath: string, db: Database.Database): MeetEx
   }>
 
   const ageGroups = db.prepare(
-    `SELECT agegroupid, swimeventid, name, agemin, agemax, gender, finalseedtype FROM agegroup ORDER BY sortcode`
+    `SELECT agegroupid, swimeventid, name, agemin, agemax, gender, finalseedtype, heatcount FROM agegroup ORDER BY sortcode`
   ).all() as Array<{
     agegroupid: number; swimeventid: number; name: string | null
     agemin: number | null; agemax: number | null; gender: number | null; finalseedtype: number | null
+    heatcount: number | null
   }>
   const agByEvent = new Map<number, typeof ageGroups>()
   for (const ag of ageGroups) {
@@ -1693,6 +1699,7 @@ export function exportMeetLenex(filePath: string, db: Database.Database): MeetEx
         for (const ag of evAgs) {
           let agStr = `                <AGEGROUP${attr('agegroupid', ag.agegroupid)}${attr('name', ag.name)}${attr('agemin', ag.agemin)}${attr('agemax', ag.agemax)}${attr('gender', decodeGender(ag.gender))}`
           if (ag.finalseedtype != null) agStr += attr('finalseedtype', ag.finalseedtype)
+          if (ag.heatcount != null && ag.heatcount > 1) agStr += attr('heatcount', ag.heatcount)
           agStr += ' />'
           lines.push(agStr)
         }

@@ -75,7 +75,7 @@ try:
     from sqlalchemy.orm import sessionmaker
 
     import generate_entries_lxf as gel
-    from app.models import Base, SwimEvent, SwimResult, LENEX_GENDER
+    from app.models import Base, AgeGroup, SwimEvent, SwimResult, LENEX_GENDER, ROUND_FIN
     from app import models_team, models_live, models_serc  # noqa: F401 -- register every table
     from app.models_team import Member, Meet, Relay, RelayPos, TeamClub
     from app.models_serc import SercDisqualification, SercDrawOrder, SercScore
@@ -403,7 +403,14 @@ def generate(clubs: int, athletes: int, meet_type: str, output: Path, *, seed: i
         db = sessionmaker(bind=engine)()
         try:
             _load_from_parsed(db, parsed)
-            meetsid = db.query(Meet).order_by(Meet.meetsid.desc()).first().meetsid
+            # Finals are always run as Final A + Final B: 2 heats per age group
+            # (Events page -> select the Final's age group -> "Nombre de séries").
+            final_ids = [e.swimeventid for e in
+                         db.query(SwimEvent).filter(SwimEvent.round == ROUND_FIN).all()]
+            if final_ids:
+                db.query(AgeGroup).filter(AgeGroup.swimeventid.in_(final_ids)).update(
+                    {AgeGroup.heatcount: 2}, synchronize_session=False)
+            meetsid =db.query(Meet).order_by(Meet.meetsid.desc()).first().meetsid
             init_meet(db, parsed, meetsid, meet_type, season_year, meet_name, allow_up,
                       organizer_club_id=gen.clubs[0].clubid)
             add_clubs_and_members(db, gen, rng)

@@ -232,7 +232,7 @@ def _meet_struct_from_db(db: Session, meetsid: int | None = None):
             if ev.swimstyleid == SERC_STYLE_ID:
                 continue
             ag_list = [
-                MeetAgeGroup(ag.agegroupid, ag.agemin or -1, ag.agemax or -1)
+                MeetAgeGroup(ag.agegroupid, ag.agemin or -1, ag.agemax or -1, ag.heatcount)
                 for ag in distinct_agegroups(ev.agegroups)
             ]
             events.append(MeetEvent(
@@ -453,11 +453,14 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
             if m_ev.agegroups:
                 ags_xml = ET.SubElement(ev_xml, "AGEGROUPS")
                 for ag in m_ev.agegroups:
-                    ET.SubElement(ags_xml, "AGEGROUP", {
+                    ag_attrs = {
                         "agegroupid": str(ag.agegroupid),
                         "agemin": str(ag.agemin),
                         "agemax": str(ag.agemax),
-                    })
+                    }
+                    if ag.heatcount:
+                        ag_attrs["heatcount"] = str(ag.heatcount)
+                    ET.SubElement(ags_xml, "AGEGROUP", ag_attrs)
 
     clubs_xml = ET.SubElement(meet, "CLUBS")
 
@@ -770,11 +773,14 @@ def generate_meet_lxf_from_db(db: Session, meetsid: int | None = None) -> bytes:
             if ev.agegroups:
                 ags_xml = ET.SubElement(ev_xml, "AGEGROUPS")
                 for ag in distinct_agegroups(ev.agegroups):
-                    ET.SubElement(ags_xml, "AGEGROUP", {
+                    ag_attrs = {
                         "agegroupid": str(ag.agegroupid),
                         "agemin": str(ag.agemin if ag.agemin is not None else -1),
                         "agemax": str(ag.agemax if ag.agemax is not None else -1),
-                    })
+                    }
+                    if ag.heatcount:
+                        ag_attrs["heatcount"] = str(ag.heatcount)
+                    ET.SubElement(ags_xml, "AGEGROUP", ag_attrs)
 
     xml_bytes = ET.tostring(root, encoding="unicode", xml_declaration=True).encode("utf-8")
     buf = BytesIO()

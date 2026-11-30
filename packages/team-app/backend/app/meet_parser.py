@@ -50,6 +50,7 @@ class MeetAgeGroup:
     agegroupid: int
     agemin: int
     agemax: int
+    heatcount: int | None = None  # custom LXF attribute: finals' heats (2 = Final A + B)
 
 
 @dataclass
@@ -196,6 +197,7 @@ def parse_meet_lxf(source) -> ParsedMeet:
                     agegroupid=_safe_int(ag_el.get("agegroupid"), 0),
                     agemin=_safe_int(ag_el.get("agemin"), -1),
                     agemax=_safe_int(ag_el.get("agemax"), -1),
+                    heatcount=(_safe_int(ag_el.get("heatcount"), 0) or None),
                 ))
             ses.events.append(ev)
         meet.sessions.append(ses)
