@@ -189,3 +189,15 @@ def test_prelim_final_follows_the_heat_count(tmp_path):
             assert rnd == ROUND_TIM and number not in finals_by_number, f"event {number}: {heats} heats"
             saw_direct = True
     assert saw_split and saw_direct
+
+
+def test_senior_only_events_have_no_junior_entries(tmp_path):
+    # 100m Portage mannequin plein + palmes (509) and 200m Sauveteur d'acier (515): 15-18 / Open only.
+    for allow_up in (True, False):
+        db, _ = _build(tmp_path, f"senior_{allow_up}.db", allow_up=allow_up, athletes=400)
+        rows = _rows(db, "SELECT DISTINCT r.age_code FROM swimresult r JOIN swimevent e "
+                         "ON e.swimeventid = r.swimeventid WHERE e.swimstyleid IN (509, 515)")
+        assert rows and {c for (c,) in rows} <= {"15-18", "Open"}
+        groups = _rows(db, "SELECT DISTINCT g.agemin FROM agegroup g JOIN swimevent e "
+                           "ON e.swimeventid = g.swimeventid WHERE e.swimstyleid IN (509, 515)")
+        assert all(a >= 15 for (a,) in groups)

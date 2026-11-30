@@ -207,8 +207,7 @@ SERC_SWIMSTYLE_ID = 530
 # Edition-Septembre-2025.pdf): pool §5.2/5.4-5.14, beach §5.15-5.27. The three
 # Junior brackets (10-, 11-12, 13-14) each get their own event for most exercises;
 # a few Junior exercises are explicitly shared by rule (10-+11-12 on the easier
-# obstacle/carry/tow/throw variants; 11-12+13-14 on "Portage avec palmes", since
-# the template has no third swimstyleid for it; beach Beach Flags/Sprint/Course-
+# obstacle/carry/tow/throw variants; beach Beach Flags/Sprint/Course-
 # Nage-Course are shared by all three). 15-18 and Open (Senior) always share their
 # events -- §5.1/5.15 present them as a single "15-18 ans, Senior et Maîtres"
 # program throughout, distinct from the Junior program. SERC (530) is unrestricted
@@ -223,12 +222,12 @@ POOL_EVENT_BRACKETS: dict[int, list[str]] = {
     505: ["15-18", "Open"],                   # Portage mannequin plein 100m -- §5.1
     506: ["10-", "11-12"],                    # Portage mannequin ½plein 50m -- §5.5.1
     508: ["10-"],                             # Portage ½plein+palmes 50m -- §5.6.1
-    509: ["11-12", "13-14", "15-18", "Open"], # Portage plein+palmes 100m -- §5.6.2 + §5.1
+    509: ["15-18", "Open"],                   # Portage plein+palmes 100m -- §5.1 (Junior-excluded)
     510: ["13-14"],                           # Remorquage ½plein+palmes 100m -- §5.7.2
     511: ["15-18", "Open"],                   # Remorquage mannequin+palmes 100m -- §5.1
     513: ["10-", "11-12"],                    # Remorquage ½plein+palmes 50m -- §5.7.1
     514: ["11-12"],                           # Sauveteur d'acier 100m -- §5.8.1 (no 10-)
-    515: ["13-14", "15-18", "Open"],          # Sauveteur d'acier 200m -- §5.8.2 + §5.1
+    515: ["15-18", "Open"],                   # Sauveteur d'acier 200m -- §5.1 (Junior-excluded)
     521: ["10-"],                             # Lancer de précision 4m -- §5.9.1.1
     522: ["11-12"],                           # Lancer de précision 7m -- §5.9.1.1
     523: ["13-14"],                           # Lancer de la corde 10m -- §5.9.2.1
