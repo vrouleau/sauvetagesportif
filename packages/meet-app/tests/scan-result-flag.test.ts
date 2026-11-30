@@ -55,26 +55,26 @@ describe('applyScanFlag', () => {
   const row = (db: any) =>
     db.prepare(`SELECT swimtime, backuptime1, backuptime2, resultstatus, dsqitemid FROM swimresult WHERE swimresultid = 1`).get()
 
-  it('DNS stores status 1 and no time, even if chrono times are passed', () => {
+  it('DNS stores status 3 (RS_DNS) and no time, even if chrono times are passed', () => {
     withSeededLane((db) => {
       applyScanFlag(db, 1, 1, 4, { status: 'DNS' }, 65000, 65100)
-      expect(row(db)).toEqual({ swimtime: null, backuptime1: null, backuptime2: null, resultstatus: 1, dsqitemid: null })
+      expect(row(db)).toEqual({ swimtime: null, backuptime1: null, backuptime2: null, resultstatus: 3, dsqitemid: null })
     })
   })
 
-  it('DNF stores status 2 and no time', () => {
+  it('DNF stores status 5 (RS_DNF) and no time', () => {
     withSeededLane((db) => {
       applyScanFlag(db, 1, 1, 4, { status: 'DNF' }, null, null)
-      expect(row(db)).toEqual({ swimtime: null, backuptime1: null, backuptime2: null, resultstatus: 2, dsqitemid: null })
+      expect(row(db)).toEqual({ swimtime: null, backuptime1: null, backuptime2: null, resultstatus: 5, dsqitemid: null })
     })
   })
 
-  it('DSQ stores status 3, resolves the 2-digit code to its dsqitem and keeps the written times', () => {
+  it('DSQ stores status 2 (RS_DSQ), resolves the 2-digit code to its dsqitem and keeps the written times', () => {
     withSeededLane((db) => {
       applyScanFlag(db, 1, 1, 4, { status: 'DSQ', dsqCode: '07' }, 65000, 65100)
-      expect(row(db)).toEqual({ swimtime: 65050, backuptime1: 65000, backuptime2: 65100, resultstatus: 3, dsqitemid: 4007 })
+      expect(row(db)).toEqual({ swimtime: 65050, backuptime1: 65000, backuptime2: 65100, resultstatus: 2, dsqitemid: 4007 })
       applyScanFlag(db, 1, 1, 4, { status: 'DSQ', dsqCode: '12' }, null, null)
-      expect(row(db)).toEqual({ swimtime: null, backuptime1: null, backuptime2: null, resultstatus: 3, dsqitemid: 4012 })
+      expect(row(db)).toEqual({ swimtime: null, backuptime1: null, backuptime2: null, resultstatus: 2, dsqitemid: 4012 })
     })
   })
 
@@ -107,7 +107,7 @@ describe('applyScanFlag', () => {
       db.exec(`INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode) VALUES (1, 1, 1, 4, 1)`)
       db.exec(`INSERT INTO relay (relayid, swimeventid, heatid, lane, clubid, agegroupid) VALUES (1, 1, 1, 5, 1, 1)`)
       applyScanFlag(db, 1, 1, 5, { status: 'DNF' }, null, null)
-      expect(db.prepare(`SELECT resultstatus, swimtime FROM relay WHERE relayid = 1`).get()).toEqual({ resultstatus: 2, swimtime: null })
+      expect(db.prepare(`SELECT resultstatus, swimtime FROM relay WHERE relayid = 1`).get()).toEqual({ resultstatus: 5, swimtime: null })
     } finally {
       cleanup()
     }

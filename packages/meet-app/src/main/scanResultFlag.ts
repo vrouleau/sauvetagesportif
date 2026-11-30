@@ -21,12 +21,15 @@
  *
  * The sheet has a box for each of DNS and DNF and two small boxes for a 2-digit DSQ code. When
  * the operator keys one of them in Traitement, the lane's result gets the matching
- * resultstatus (Splash encoding: 1 DNS, 2 DNF, 3 DSQ) instead of a plain time.
+ * resultstatus (Splash encoding, resultStatus.ts: DNS 3, DNF 5, DSQ 2) instead of a plain time.
  */
+
+import { RS_DNS, RS_DNF, RS_DSQ } from './resultStatus'
 
 export type ScanFlag = { status: 'DNS' | 'DNF' | 'DSQ'; dsqCode?: string | null }
 
-const RESULT_STATUS = { DNS: 1, DNF: 2, DSQ: 3 } as const
+// Must be the app's own codes (resultStatus.ts): anything else reads back as no status at all.
+const RESULT_STATUS = { DNS: RS_DNS, DNF: RS_DNF, DSQ: RS_DSQ } as const
 
 /**
  * A code as handwritten on the sheet ("07", "7", " 12 ") → the dsqitem.code string ("7", "12").
