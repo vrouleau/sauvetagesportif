@@ -127,7 +127,7 @@ Manually exercise the full competition flow — importing a big synthetic meet, 
 
 Two scripts cooperate:
 - `scripts/generate_entries_lxf.py` (repo **root**) — builds a synthetic LENEX entries file (clubs, athletes across age brackets, individual entries, compliant relay teams).
-- `packages/meet-app/scripts/generate_results.py` — fills realistic random results into the meet-app SQLite DB (individual + relay, pool times or beach positions, configurable DSQ rate). It only fills rows that already have a heat assigned and no result yet, and it's **idempotent** (re-running only touches still-empty rows).
+- `packages/meet-app/scripts/generate_results.py` — fills realistic random results into the meet-app SQLite DB (individual + relay, pool times with splits or beach positions, configurable DSQ/DNS/DNF rates; run it with `npm run gen:results -- [db]`). It only fills rows that already have a heat assigned and no result yet, and it's **idempotent** (re-running only touches still-empty rows).
 
 > **Why exit the app before running `generate_results.py`?** The script writes directly to the meet-app SQLite file. meet-app must be closed first, otherwise the DB is locked (and the app wouldn't see the external changes until it reloads anyway).
 
@@ -149,10 +149,9 @@ python scripts/generate_entries_lxf.py --clubs 12 --athletes 300 --type pool --o
 ```bash
 # ── 6. Fill results into every heat that now exists ──
 #     --dsq-pct sets the DSQ rate (default 5). --seed for reproducible output.
-cd packages/meet-app
-python scripts/generate_results.py --dsq-pct 5
+npm run gen:results -- --dsq-pct 5
 #     If both dev and packaged DBs exist, pass the path explicitly:
-#     python scripts/generate_results.py "%APPDATA%\SauvetageMeet-Dev\meet.db"
+#     npm run gen:results -- "%APPDATA%\SauvetageMeet-Dev\meet.db"
 ```
 
 7. **Relaunch meet-app**, then **qualify + generate heats for any Finals** (qualify from prelim times, then *Générer séries* for the Final rounds).
@@ -161,8 +160,7 @@ python scripts/generate_results.py --dsq-pct 5
 ```bash
 # ── 9. Re-run to fill the new Final heats ──
 #     Idempotent: only the still-empty Final rows get results this time.
-cd packages/meet-app
-python scripts/generate_results.py --dsq-pct 5
+npm run gen:results -- --dsq-pct 5
 ```
 
 10. **Relaunch meet-app** and verify results/standings, or test *File → Exporter résultats* for the results LXF round-trip into team-app.

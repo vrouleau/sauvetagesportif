@@ -45,12 +45,20 @@ For each swimresult/relay row with a real heatid and no result yet:
   - Beach: positions sequential and gap-free within each heat (1, 2, 3, ...),
     stored as position*1000 ms (see top-level CLAUDE.md, "Beach Meets").
     DSQ'd athletes/teams are excluded from the sequence (no position).
-  - --dsq-pct chance (default 5) of DSQ (resultstatus=3), with a dsqitemid
-    drawn from the meet's own seeded dsqitem table (config/dsq-codes.json),
-    filtered to reason codes valid for individual vs. relay results.
+  - --dsq-pct chance (default 5) of DSQ (resultstatus=2, the time is kept, as in
+    Splash and meet-app), with a dsqitemid drawn from the meet's own seeded
+    dsqitem table (config/dsq-codes.json), filtered to reason codes valid for
+    individual vs. relay results.
+  - --dns-pct (default 2) / --dnf-pct (default 1): DNS (3) / DNF (5), no time.
+  - Pool individual swims of 100m+ and relay teams also get splits (every 50m /
+    every leg); pool swims get a reaction time (individuals only).
+  - Rows already carrying a status (DNS/DNF/WDR/DSQ) are left alone; exhibition
+    (HC, status 4) rows keep that status and just get a time/position.
+  - Every heat that received results is marked validated (racestatus=5); validated heats are skipped on a re-run.
 
-Usage:
-    python scripts/generate_results.py [path_to_meet.db] [--dsq-pct 5] [--seed 42]
+Usage (from the repo root; or `npm run gen:results -w @meetmgr/meet-app -- ...`):
+    npm run gen:results -- [path_to_meet.db] [--dsq-pct 5] [--dns-pct 2] [--dnf-pct 1] [--seed 42]
+    python packages/meet-app/scripts/generate_results.py [same arguments]
 Default DB path: auto-detects between the packaged app's data dir
 (%APPDATA%/SauvetageMeet/meet.db) and the `npm run dev` data dir
 (%APPDATA%/SauvetageMeet-Dev/meet.db). If both exist it refuses to guess and
@@ -68,6 +76,35 @@ import sys
 from collections import defaultdict
 
 
+# resultstatus / racestatus encodings -- src/main/resultStatus.ts, db.ts (HEAT_*)
+RS_DSQ, RS_DNS, RS_EXH, RS_DNF = 2, 3, 4, 5
+HEAT_VALIDATED = 5
+
+
+def _draw_status(rng: random.Random, dsq_pct: float, dns_pct: float, dnf_pct: float) -> int:
+    """0 = finished, else the resultstatus to write."""
+    roll = rng.random() * 100
+    if roll < dns_pct:
+        return RS_DNS
+    if roll < dns_pct + dnf_pct:
+        return RS_DNF
+    if roll < dns_pct + dnf_pct + dsq_pct:
+        return RS_DSQ
+    return 0
+
+
+def _splits(total_ms: int, count: int, rng: random.Random) -> list[int]:
+    """Cumulative split times, slightly positive-split, ending exactly at total_ms."""
+    weights = [1.0 + 0.04 * (count - 1 - i) / max(count - 1, 1) + rng.uniform(-0.02, 0.02) for i in range(count)]
+    scale = total_ms / sum(weights)
+    out, acc = [], 0.0
+    for w in weights[:-1]:
+        acc += w * scale
+        out.append(int(acc))
+    out.append(total_ms)
+    return out
+
+
 def _default_db_path() -> str:
     appdata = os.environ.get("APPDATA", "")
     prod = os.path.join(appdata, "SauvetageMeet", "meet.db")
@@ -79,7 +116,7 @@ def _default_db_path() -> str:
         print("ERROR: Both a packaged-app database and a `npm run dev` database exist:")
         print(f"  {prod}")
         print(f"  {dev}")
-        print("Pass the path explicitly: python scripts/generate_results.py <path_to_meet.db>")
+        print("Pass the path explicitly: npm run gen:results -- <path_to_meet.db>")
         sys.exit(1)
     if dev_exists:
         return dev
@@ -106,27 +143,56 @@ def _pool_time_ms(entrytime: int | None, rng: random.Random) -> int:
     return int(30000 + rng.random() * 150000)
 
 
-def _fill_pool_rows(conn: sqlite3.Connection, rows: list[sqlite3.Row], dsq_pct: float,
-                     dsq_pool: list[int], rng: random.Random, table: str, id_col: str) -> tuple[int, int]:
+def _fill_pool_rows(conn, rows, pcts, dsq_pool, rng, table, id_col, split_table):
+    """Pool: time = entry +/- 5%. DNS/DNF get no time; a DSQ keeps its time (as in Splash)."""
     total = dsq_total = 0
     for row in rows:
+        status = _draw_status(rng, *pcts)
+        if status in (RS_DNS, RS_DNF):
+            conn.execute(f"UPDATE {table} SET swimtime=0, resultstatus=?, dsqitemid=NULL WHERE {id_col}=?",
+                         (status, row[id_col]))
+            total += 1
+            continue
         swim_time = _pool_time_ms(row["entrytime"], rng)
-        is_dsq = rng.random() < (dsq_pct / 100)
-        status = 3 if is_dsq else 0
-        dsqitemid = rng.choice(dsq_pool) if (is_dsq and dsq_pool) else None
+        # Exhibition (HC) keeps its status 4; everyone else is finished (0) or DSQ (2).
+        resultstatus = RS_EXH if row["resultstatus"] == RS_EXH and status == 0 else status
+        dsqitemid = rng.choice(dsq_pool) if (status == RS_DSQ and dsq_pool) else None
+        reaction = None
+        if table == "swimresult":
+            reaction = rng.randint(550, 900)
+            conn.execute("UPDATE swimresult SET reactiontime=? WHERE swimresultid=?", (reaction, row[id_col]))
         conn.execute(
             f"UPDATE {table} SET swimtime=?, resultstatus=?, dsqitemid=? WHERE {id_col}=?",
-            (swim_time, status, dsqitemid, row[id_col]),
+            (swim_time, resultstatus, dsqitemid, row[id_col]),
         )
+        _write_splits(conn, row, swim_time, rng, table, id_col, split_table)
         total += 1
-        if is_dsq:
+        if status == RS_DSQ:
             dsq_total += 1
     return total, dsq_total
 
 
-def _fill_beach_rows(conn: sqlite3.Connection, rows: list[sqlite3.Row], dsq_pct: float,
-                      dsq_pool: list[int], rng: random.Random, table: str, id_col: str) -> tuple[int, int]:
-    by_heat: dict[int, list[sqlite3.Row]] = defaultdict(list)
+def _write_splits(conn, row, swim_time, rng, table, id_col, split_table):
+    """Individual 100m+: a split every 50m. Relay: one per leg (distance = cumulative)."""
+    dist, legs = row["distance"], row["relaycount"] or 1
+    if not dist:
+        return
+    if table == "relay":
+        marks = [dist * (k + 1) for k in range(legs)] if legs > 1 else []
+    else:
+        marks = list(range(50, dist + 1, 50)) if dist >= 100 else []
+    if len(marks) < 2:
+        return
+    conn.execute(f"DELETE FROM {split_table} WHERE {id_col}=?", (row[id_col],))
+    for mark, t in zip(marks, _splits(swim_time, len(marks), rng)):
+        conn.execute(f"INSERT INTO {split_table} ({id_col}, distance, swimtime) VALUES (?, ?, ?)",
+                     (row[id_col], mark, t))
+
+
+def _fill_beach_rows(conn, rows, pcts, dsq_pool, rng, table, id_col, split_table):
+    """Beach: sequential gap-free positions (stored as position*1000) per heat; DNS/DNF/DSQ
+    are unranked (swimtime 0)."""
+    by_heat: dict[int, list] = defaultdict(list)
     for row in rows:
         by_heat[row["heatid"]].append(row)
 
@@ -136,20 +202,17 @@ def _fill_beach_rows(conn: sqlite3.Connection, rows: list[sqlite3.Row], dsq_pct:
         rng.shuffle(shuffled)
         position = 0
         for row in shuffled:
-            is_dsq = rng.random() < (dsq_pct / 100)
-            if is_dsq:
-                dsqitemid = rng.choice(dsq_pool) if dsq_pool else None
-                conn.execute(
-                    f"UPDATE {table} SET swimtime=0, resultstatus=3, dsqitemid=? WHERE {id_col}=?",
-                    (dsqitemid, row[id_col]),
-                )
-                dsq_total += 1
+            status = _draw_status(rng, *pcts)
+            if status:
+                dsqitemid = rng.choice(dsq_pool) if (status == RS_DSQ and dsq_pool) else None
+                conn.execute(f"UPDATE {table} SET swimtime=0, resultstatus=?, dsqitemid=? WHERE {id_col}=?",
+                             (status, dsqitemid, row[id_col]))
+                dsq_total += status == RS_DSQ
             else:
                 position += 1
-                conn.execute(
-                    f"UPDATE {table} SET swimtime=?, resultstatus=0, dsqitemid=NULL WHERE {id_col}=?",
-                    (position * 1000, row[id_col]),
-                )
+                resultstatus = RS_EXH if row["resultstatus"] == RS_EXH else 0
+                conn.execute(f"UPDATE {table} SET swimtime=?, resultstatus=?, dsqitemid=NULL WHERE {id_col}=?",
+                             (position * 1000, resultstatus, row[id_col]))
             total += 1
     return total, dsq_total
 
@@ -158,11 +221,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Fill realistic results into a SauvetageMeet SQLite database.")
     parser.add_argument("db_path", nargs="?", default=None, help="Path to meet.db (auto-detected if omitted)")
     parser.add_argument("--dsq-pct", type=float, default=5.0, help="Percent chance of DSQ per result (default 5)")
+    parser.add_argument("--dns-pct", type=float, default=2.0, help="Percent chance of DNS per result (default 2)")
+    parser.add_argument("--dnf-pct", type=float, default=1.0, help="Percent chance of DNF per result (default 1)")
     parser.add_argument("--seed", type=int, default=None, help="Random seed (reproducible output)")
     args = parser.parse_args()
 
-    if not (0 <= args.dsq_pct <= 100):
-        parser.error("--dsq-pct must be between 0 and 100")
+    for name in ("dsq_pct", "dns_pct", "dnf_pct"):
+        if not (0 <= getattr(args, name) <= 100):
+            parser.error(f"--{name.replace('_', '-')} must be between 0 and 100")
+    if args.dsq_pct + args.dns_pct + args.dnf_pct > 100:
+        parser.error("--dsq-pct + --dns-pct + --dnf-pct must not exceed 100")
+    pcts = (args.dsq_pct, args.dns_pct, args.dnf_pct)
 
     db_path = args.db_path or _default_db_path()
     if not os.path.exists(db_path):
@@ -183,48 +252,52 @@ def main() -> None:
     if not dsq_pool_individual and not dsq_pool_relay:
         print("WARNING: no dsqitem rows found -- DSQ results will have resultstatus=3 but no dsqitemid.")
 
-    # Individual results: rows with a real heat assigned and no time/position yet.
+    # Rows with a real heat, no time/position yet, and no status of their own: finished-to-be
+    # (NULL/0) or exhibition (4). DNS/DNF/WDR/DSQ rows are final -- never touched, so a re-run
+    # (and the beach DSQ, whose swimtime stays 0) is idempotent. Validated heats are skipped.
     individual_rows = conn.execute("""
-        SELECT sr.swimresultid, sr.entrytime, sr.heatid
+        SELECT sr.swimresultid, sr.entrytime, sr.heatid, sr.resultstatus, st.distance, st.relaycount
         FROM swimresult sr
         JOIN swimevent e ON e.swimeventid = sr.swimeventid
+        JOIN heat h ON h.heatid = sr.heatid
+        LEFT JOIN swimstyle st ON st.swimstyleid = e.swimstyleid
         WHERE (sr.swimtime IS NULL OR sr.swimtime = 0)
+          AND (sr.resultstatus IS NULL OR sr.resultstatus IN (0, 4))
           AND sr.heatid IS NOT NULL AND sr.heatid != 0
           AND e.internalevent = 'F'
+          AND COALESCE(h.racestatus, 0) != 5
     """).fetchall()
 
-    # Relay results: same shape, from the relay table.
     relay_rows = conn.execute("""
-        SELECT r.relayid, r.entrytime, r.heatid
+        SELECT r.relayid, r.entrytime, r.heatid, r.resultstatus, st.distance, st.relaycount
         FROM relay r
         JOIN swimevent e ON e.swimeventid = r.swimeventid
+        JOIN heat h ON h.heatid = r.heatid
+        LEFT JOIN swimstyle st ON st.swimstyleid = e.swimstyleid
         WHERE (r.swimtime IS NULL OR r.swimtime = 0)
+          AND (r.resultstatus IS NULL OR r.resultstatus IN (0, 4))
           AND r.heatid IS NOT NULL AND r.heatid != 0
           AND e.internalevent = 'F'
+          AND COALESCE(h.racestatus, 0) != 5
     """).fetchall()
 
-    if meet_type == "BEACH":
-        ind_total, ind_dsq = _fill_beach_rows(conn, individual_rows, args.dsq_pct, dsq_pool_individual,
-                                               rng, "swimresult", "swimresultid")
-        relay_total, relay_dsq = _fill_beach_rows(conn, relay_rows, args.dsq_pct, dsq_pool_relay,
-                                                   rng, "relay", "relayid")
-    else:
-        ind_total, ind_dsq = _fill_pool_rows(conn, individual_rows, args.dsq_pct, dsq_pool_individual,
-                                              rng, "swimresult", "swimresultid")
-        relay_total, relay_dsq = _fill_pool_rows(conn, relay_rows, args.dsq_pct, dsq_pool_relay,
-                                                  rng, "relay", "relayid")
+    fill = _fill_beach_rows if meet_type == "BEACH" else _fill_pool_rows
+    ind_total, ind_dsq = fill(conn, individual_rows, pcts, dsq_pool_individual, rng,
+                              "swimresult", "swimresultid", "split")
+    relay_total, relay_dsq = fill(conn, relay_rows, pcts, dsq_pool_relay, rng,
+                                  "relay", "relayid", "relaysplit")
 
     heat_ids = {row["heatid"] for row in individual_rows} | {row["heatid"] for row in relay_rows}
     if heat_ids:
         placeholders = ",".join("?" * len(heat_ids))
-        conn.execute(f"UPDATE heat SET racestatus=5 WHERE heatid IN ({placeholders})", list(heat_ids))
+        conn.execute(f"UPDATE heat SET racestatus={HEAT_VALIDATED} WHERE heatid IN ({placeholders})", list(heat_ids))
 
     conn.commit()
     conn.close()
 
     print(f"  {ind_total} individual results simulated ({ind_dsq} DSQ)")
     print(f"  {relay_total} relay results simulated ({relay_dsq} DSQ)")
-    print(f"  {len(heat_ids)} heats marked as official")
+    print(f"  {len(heat_ids)} heats marked as validated")
     print("Done.")
 
 

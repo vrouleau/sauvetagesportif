@@ -98,8 +98,8 @@ scripts/
                              straight into a fresh meet-app database (File → Importer LENEX).
                              Usage: python scripts/generate_entries_lxf.py --clubs N --athletes N
                              --type pool|beach --output FILE.lxf [--seed N]
-                             Pairs with packages/meet-app/scripts/generate_results.py (see
-                             packages/meet-app/CLAUDE.md) to fill in realistic results afterward.
+                             Pairs with `npm run gen:results` (packages/meet-app/scripts/generate_results.py,
+                             see packages/meet-app/CLAUDE.md) to fill in realistic results afterward.
                              An individual event needing more than 6 heats (ceil(entries / --lanes,
                              default 8)) becomes a Prelim+Final, else a Finale directe.
   generate_team_backup.py  — Testing tool: generates a complete team-app SQLite backup (structure,
