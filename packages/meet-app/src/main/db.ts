@@ -4205,6 +4205,12 @@ export interface ResultsListAthlete {
   clubName: string
   swimtime: number // ms; for beach meets this is position * 1000
   status?: 'DSQ' | 'EXH' // listed after the ranked results (EXH, then DSQ), unranked, with its time
+  /** 'A' | 'B' … for a Final split into several heats (qualcode), else undefined. The report heads each letter separately. */
+  qualCode?: string
+  /** DSQ reason (dsqitem): printed under the swimmer like Splash — "5 - Les activités qui…" */
+  dsqCode?: string
+  dsqName?: string
+  dsqNameEn?: string
 }
 
 export interface ResultsListAgeGroup {
@@ -4245,10 +4251,15 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
   function addRow(r: {
     eventId: number; agegroupId: number | null; ageMin: number | null; ageMax: number | null
     athleteId: number; lastName: string; firstName: string; birthYear: number
-    clubName: string; swimtime: number; status?: 'DSQ' | 'EXH'
+    clubName: string; swimtime: number; status?: 'DSQ' | 'EXH'; qualCode?: string | null
+    dsqCode?: string | null; dsqName?: string | null; dsqNameEn?: string | null
   }): void {
     if (r.agegroupId == null) return
     const athlete: ResultsListAthlete = {
+      ...(r.status === 'DSQ' && (r.dsqCode || r.dsqName) ? {
+        dsqCode: r.dsqCode ?? undefined, dsqName: r.dsqName ?? undefined, dsqNameEn: r.dsqNameEn ?? undefined,
+      } : {}),
+      ...(r.qualCode && /^[A-Z]$/.test(r.qualCode) && r.qualCode !== 'R' ? { qualCode: r.qualCode } : {}),
       athleteId: r.athleteId,
       lastName: r.lastName,
       firstName: r.firstName,
@@ -4257,7 +4268,9 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
       swimtime: r.swimtime,
       ...(r.status ? { status: r.status } : {}),
     }
-    if (r.status) {
+    // A DSQ in a Final (A/B) stays at the end of its own final, like Splash; every other
+    // DSQ/EXH goes after all age groups.
+    if (r.status && !(r.status === 'DSQ' && athlete.qualCode)) {
       const list = unrankedByEvent.get(r.eventId) ?? []
       list.push(athlete)
       unrankedByEvent.set(r.eventId, list)
@@ -4280,26 +4293,31 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
              ag.agemin AS ageMin, ag.agemax AS ageMax, ag.sortcode AS sortcode,
              a.athleteid AS athleteId, a.lastname AS lastName, a.firstname AS firstName, a.birthdate,
              COALESCE(c.shortname, c.code, c.name, '') AS clubName,
-             r.swimtime, r.resultstatus AS resultstatus
+             r.swimtime, r.resultstatus AS resultstatus, r.qualcode AS qualcode,
+             d.code AS dsqCode, d.name AS dsqName, d.name_en AS dsqNameEn
       FROM swimresult r
       JOIN athlete a ON r.athleteid = a.athleteid
       JOIN heat h ON r.heatid = h.heatid
       LEFT JOIN club c ON a.clubid = c.clubid
       LEFT JOIN agegroup ag ON ag.agegroupid = r.agegroupid
+      LEFT JOIN dsqitem d ON d.dsqitemid = r.dsqitemid
       WHERE r.swimeventid IN (${clause})
         AND r.swimtime IS NOT NULL AND r.swimtime > 0
         AND (r.resultstatus IS NULL OR r.resultstatus IN (0, ${RS_EXH}, ${RS_DSQ}))
         AND h.racestatus = 5
       ORDER BY r.swimeventid, ag.sortcode,
+        CASE WHEN r.qualcode IS NULL THEN 1 ELSE 0 END, r.qualcode ASC,
         CASE r.resultstatus WHEN ${RS_DSQ} THEN 2 WHEN ${RS_EXH} THEN 1 ELSE 0 END,
-        CASE WHEN r.qualcode IS NULL THEN 1 ELSE 0 END, r.qualcode ASC, r.swimtime ASC
+        r.swimtime ASC
     `).all(...params) as Array<{
       eventId: number; agegroupId: number | null; ageMin: number | null; ageMax: number | null; sortcode: number | null
       athleteId: number; lastName: string | null; firstName: string | null; birthdate: string | number | null
-      clubName: string; swimtime: number; resultstatus: number | null
+      clubName: string; swimtime: number; resultstatus: number | null; qualcode: string | null
+      dsqCode: string | null; dsqName: string | null; dsqNameEn: string | null
     }>
     for (const r of rows) {
       addRow({
+        qualCode: r.qualcode, dsqCode: r.dsqCode, dsqName: r.dsqName, dsqNameEn: r.dsqNameEn,
         eventId: r.eventId, agegroupId: r.agegroupId, ageMin: r.ageMin, ageMax: r.ageMax,
         athleteId: r.athleteId, lastName: r.lastName ?? '', firstName: r.firstName ?? '',
         birthYear: parseBirthYear(r.birthdate), clubName: r.clubName ?? '', swimtime: r.swimtime,
@@ -4315,21 +4333,25 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
              ag.agemin AS ageMin, ag.agemax AS ageMax, ag.sortcode AS sortcode,
              r.name AS teamName,
              COALESCE(c.shortname, c.code, c.name, '') AS clubName,
-             r.swimtime, r.resultstatus AS resultstatus
+             r.swimtime, r.resultstatus AS resultstatus, r.qualcode AS qualcode,
+             d.code AS dsqCode, d.name AS dsqName, d.name_en AS dsqNameEn
       FROM relay r
       JOIN heat h ON r.heatid = h.heatid
       LEFT JOIN club c ON r.clubid = c.clubid
       LEFT JOIN agegroup ag ON ag.agegroupid = r.agegroupid
+      LEFT JOIN dsqitem d ON d.dsqitemid = r.dsqitemid
       WHERE r.swimeventid IN (${clause})
         AND r.swimtime IS NOT NULL AND r.swimtime > 0
         AND (r.resultstatus IS NULL OR r.resultstatus IN (0, ${RS_EXH}, ${RS_DSQ}))
         AND h.racestatus = 5
       ORDER BY r.swimeventid, ag.sortcode,
+        CASE WHEN r.qualcode IS NULL THEN 1 ELSE 0 END, r.qualcode ASC,
         CASE r.resultstatus WHEN ${RS_DSQ} THEN 2 WHEN ${RS_EXH} THEN 1 ELSE 0 END,
-        CASE WHEN r.qualcode IS NULL THEN 1 ELSE 0 END, r.qualcode ASC, r.swimtime ASC
+        r.swimtime ASC
     `).all(...params) as Array<{
       relayId: number; eventId: number; agegroupId: number | null; ageMin: number | null; ageMax: number | null; sortcode: number | null
-      teamName: string | null; clubName: string; swimtime: number; resultstatus: number | null
+      teamName: string | null; clubName: string; swimtime: number; resultstatus: number | null; qualcode: string | null
+      dsqCode: string | null; dsqName: string | null; dsqNameEn: string | null
     }>
 
     const relayIds = rows.map(r => r.relayId)
@@ -4352,6 +4374,7 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
     for (const r of rows) {
       const teamName = r.teamName || membersByRelay.get(r.relayId)?.join('/') || ''
       addRow({
+        qualCode: r.qualcode, dsqCode: r.dsqCode, dsqName: r.dsqName, dsqNameEn: r.dsqNameEn,
         eventId: r.eventId, agegroupId: r.agegroupId, ageMin: r.ageMin, ageMax: r.ageMax,
         athleteId: r.relayId, lastName: teamName, firstName: '',
         birthYear: 0, clubName: r.clubName ?? '', swimtime: r.swimtime,

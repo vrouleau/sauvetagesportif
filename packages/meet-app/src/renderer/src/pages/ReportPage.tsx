@@ -979,6 +979,10 @@ interface ResultsListAthleteRow {
   clubName: string
   swimtime: number
   status?: 'DSQ' | 'EXH'
+  qualCode?: string
+  dsqCode?: string
+  dsqName?: string
+  dsqNameEn?: string
 }
 
 interface ResultsListAgeGroupRow {
@@ -1054,23 +1058,43 @@ function generateResultsListPdfHtml(
       const an = a.birthYear > 0 ? String(a.birthYear % 100).padStart(2, '0') : ''
       const value = isBeach ? String(Math.round(a.swimtime / 1000)) : msToDisplay(a.swimtime)
       const name = a.firstName ? `${a.lastName}, ${a.firstName}` : a.lastName
+      // Splash prints the DSQ reason under the swimmer: "5 - Les activités qui…"
+      const reason = a.status === 'DSQ' ? ((reportLang === 'en' ? a.dsqNameEn : undefined) ?? a.dsqName ?? '') : ''
+      const reasonRow = reason
+        ? `\n<tr><td></td><td></td><td colspan="3" class="dsq-reason">${esc(a.dsqCode ? `${a.dsqCode} - ${reason}` : reason)}</td></tr>`
+        : ''
       return `<tr>
   <td width="5%" align="right">${label}</td>
   <td width="6%">${an}</td>
   <td width="39%"><b>${esc(name)}</b></td>
   <td width="30%">${esc(a.clubName)}</td>
   <td width="20%" align="right">${esc(value)}</td>
-</tr>`
+</tr>${reasonRow}`
     }
 
     for (const ag of ageGroups) {
       // Final rounds read "Finale, 15 - 18 ans" like Splash; other rounds just the age range
-      const agTitle = (s.phase === 'Finale' ? tx('Finale', 'Final') + ', ' : '') + formatAgeRange(ag.ageMin, ag.ageMax)
-      html += `<div class="ag-hdr">${esc(agTitle)}</div>
+      // A Final split into several heats (A, B…) gets one heading per letter ("Finale A, 15 - 18 ans");
+      // ranks keep counting across them, since the A final outranks the B final (§4.4.2.1).
+      const split = new Set(ag.athletes.map(a => a.qualCode).filter(Boolean)).size > 1
+      const titleFor = (code?: string): string =>
+        (s.phase === 'Finale' ? tx('Finale', 'Final') + (split && code ? ' ' + code : '') + ', ' : '') + formatAgeRange(ag.ageMin, ag.ageMax)
+      let rank = 0
+      let open = false
+      let prevCode: string | undefined
+      ag.athletes.forEach((a, i) => {
+        if (i === 0 || (split && a.qualCode !== prevCode)) {
+          if (open) html += `</table>\n`
+          html += `<div class="ag-hdr">${esc(titleFor(a.qualCode))}</div>
 <table width="100%" cellspacing="0" cellpadding="1" border="0" class="res-table">
-${(() => { let rank = 0; return ag.athletes.map((a) => resultRow(a, `${++rank}.`)).join('\n') })()}
-</table>
 `
+          open = true
+        }
+        prevCode = a.qualCode
+        // A DSQ closes its final without taking a rank ("disq." in French, like Splash)
+        html += (a.status ? resultRow(a, a.status === 'DSQ' ? tx('disq.', 'DSQ') : a.status) : resultRow(a, `${++rank}.`)) + '\n'
+      })
+      if (open) html += `</table>\n`
     }
 
     // Exhibition then disqualified results, after every age group (like Splash)
@@ -1099,6 +1123,7 @@ hr.ev-rule { border: none; border-top: 1px solid black; margin: 2px 0 4px 0; }
 .res-hdr td { border-bottom: 2px solid #333; padding: 1px 3px; }
 .ag-hdr { font-weight: bold; margin: 6pt 0 2pt 0; }
 .unranked { margin-top: 8pt; }
+.dsq-reason { font-style: italic; font-size: 9pt; padding-bottom: 3pt; }
 @page { size: Letter portrait; }
 </style>
 </head>
