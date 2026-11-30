@@ -173,6 +173,7 @@ def init_meet(db, meet, meetsid: int, meet_type: str, season_year: int, meet_nam
     _set_meet_course(db, meetsid, meet.course)
     _update_meetvalue(db, "COMBINEAGEGROUPS", "B;T", meetsid=meetsid)
     _update_meetvalue(db, "MINPERHEAT", "I;3", meetsid=meetsid)
+    _update_meetvalue(db, "SEEDMETHOD", "I;1", meetsid=meetsid)  # Pyramide (rapides en dernière série)
     _set_closure_date(db, "", meetsid=meetsid)
     _update_meetvalue(db, "DEADLINE", "D;", meetsid=meetsid)
     _update_meetvalue(db, ALLOW_UP_CATEGORY_KEY, "B;T" if allow_up else "B;F", meetsid=meetsid)

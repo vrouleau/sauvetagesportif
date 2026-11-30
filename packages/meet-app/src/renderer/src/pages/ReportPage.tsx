@@ -109,6 +109,21 @@ const REPORT_LABELS: Record<'fr' | 'en', Record<ReportType, string>> = {
 
 // ── HTML generator ────────────────────────────────────────────────────────────
 
+/**
+ * Time column of the heat list. Once an event has been run (any swimmer has a result time or a
+ * status), a swimmer without a result must stay blank -- printing the seed/entry time there reads
+ * as a swum time. Events not run yet keep showing the entry time ('NT' when there is none).
+ */
+function heatListTime(e: { status?: string | null; finalTime?: string; entryTime?: string }, eventRun: boolean): string {
+  if (e.status) return e.status
+  if (e.finalTime) return e.finalTime
+  return eventRun ? '' : (e.entryTime ?? 'NT')
+}
+
+function eventHasResults(heats: ReportEventSection['heats']): boolean {
+  return heats.some(h => h.entries.some(e => !!e.status || !!e.finalTime))
+}
+
 function esc(s: string): string {
   return s
     .replace(/&/g, '&amp;')
@@ -165,6 +180,7 @@ function generatePdfHtml(
 
   function buildEventHtml(s: ReportEventSection): string {
     const totalHeats = s.heats.length
+    const eventRun = eventHasResults(s.heats)
     const prefix = genderPrefix(s.gender, s.ageMin)
     const centerName = s.gender === 'X'
       ? esc(s.eventName)
@@ -195,7 +211,7 @@ function generatePdfHtml(
 <table width="100%" cellspacing="0" cellpadding="0" border="0">
 ${sorted.map(e => {
   const age = computeAge(e.birthYear, meetYear)
-  const t = e.status ? e.status : (e.finalTime ?? e.entryTime ?? 'NT')
+  const t = heatListTime(e, eventRun)
   const ex = e.handicapex ? esc(e.handicapex) : ''
   return `<tr>
   <td width="2%"><i><b>${ex}</b></i></td>
@@ -1082,6 +1098,7 @@ function generateHeatListHtml(
   // ── Events ────────────────────────────────────────────────────────────────────
   function buildEventHtml(s: ReportEventSection, idx: number): string {
     const totalHeats = s.heats.length
+    const eventRun = eventHasResults(s.heats)
     const prefix = genderPrefix(s.gender, s.ageMin)
     const centerName = s.gender === 'X'
       ? esc(s.eventName)
@@ -1137,11 +1154,7 @@ ${HR}
       const names = sorted.map(e => `<i><b>${esc(e.lastName + ', ' + e.firstName)}</b></i>`).join('<br>')
       const ages  = sorted.map(e => `<i><b>${computeAge(e.birthYear, Number(meetYear))}</b></i>`).join('<br>')
       const clubs = sorted.map(e => `<i><b>${esc(e.clubName || e.clubCode)}</b></i>`).join('<br>')
-      const times = sorted.map(e => {
-        if (e.status) return `<i><b>${e.status}</b></i>`
-        const t = e.finalTime ?? e.entryTime ?? 'NT'
-        return `<i><b>${esc(t)}</b></i>`
-      }).join('<br>')
+      const times = sorted.map(e => `<i><b>${esc(heatListTime(e, eventRun))}</b></i>`).join('<br>')
 
       html += `<table width=100% border=0 cellspacing=0 cellpadding=0>
 <tr valign=top>
