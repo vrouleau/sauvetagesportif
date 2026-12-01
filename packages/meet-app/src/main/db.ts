@@ -335,6 +335,8 @@ export interface HeatListEventRow {
   gender: 'ALL' | 'M' | 'F' | 'X'
   distance: number
   maxEntries?: number | null
+  /** Beach only: highest finishing position that can be entered (maxentries, else distance, else 16); absent = no limit */
+  positionLimit?: number
   phase: 'Finale' | 'Eliminatoire' | 'Finale directe'
   isAdmin?: boolean
   scheduledTime?: string
@@ -745,6 +747,7 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
       gender: decodeGender(e.gender),
       distance: e.distance ?? 0,
       maxEntries: e.maxentries ?? null,
+      positionLimit: isBeachMeet && !isAdm ? (beachHeatCap(e.maxentries, e.distance) || undefined) : undefined,
       phase: decodePhase(e.round),
       isAdmin: isAdm,
       scheduledTime: formatDaytime(e.daytime),
@@ -990,6 +993,44 @@ function assertHeatIdNotValidated(db: ReturnType<typeof getLocalDb>, heatId: num
   }
 }
 
+/** True when this database holds a beach meet (MEET_TYPE = BEACH). */
+function isBeachDb(db: ReturnType<typeof getLocalDb>): boolean {
+  const row = db.prepare(`SELECT data FROM bsglobal WHERE name = 'MEET_TYPE'`).get() as { data: string } | undefined
+  return (row?.data || 'POOL').toUpperCase() === 'BEACH'
+}
+
+/** Highest finishing position an event accepts (maxentries, else distance, else 16); 0 = no limit. */
+function beachPositionLimit(db: ReturnType<typeof getLocalDb>, eventId: number): number {
+  const row = db.prepare(`
+    SELECT e.maxentries, ss.distance FROM swimevent e
+    LEFT JOIN swimstyle ss ON e.swimstyleid = ss.swimstyleid
+    WHERE e.swimeventid = ?
+  `).get(eventId) as { maxentries: number | null; distance: number | null } | undefined
+  return beachHeatCap(row?.maxentries, row?.distance)
+}
+
+/**
+ * Beach results are finishing positions (stored x1000 ms): refuse one above the event's limit —
+ * a final physically holds at most `maxentries` places. DNS/DNF/WDR carry no position and DSQ
+ * keeps a position that was valid when entered, so only a plain or EXH result is checked.
+ */
+function assertBeachPositionAllowed(
+  db: ReturnType<typeof getLocalDb>, table: 'swimresult' | 'relay', id: number,
+  swimtime: number | null, resultstatus: number | null,
+): void {
+  if (!swimtime || swimtime <= 0) return
+  if (resultstatus != null && resultstatus !== RS_EXH) return
+  if (!isBeachDb(db)) return
+  const idCol = table === 'relay' ? 'relayid' : 'swimresultid'
+  const ev = db.prepare(`SELECT swimeventid FROM ${table} WHERE ${idCol} = ?`).get(id) as { swimeventid: number | null } | undefined
+  if (!ev || ev.swimeventid == null) return
+  const limit = beachPositionLimit(db, ev.swimeventid)
+  const pos = Math.round(swimtime / 1000)
+  if (limit > 0 && pos > limit) {
+    throw new Error(`Position ${pos} > ${limit} (maximum de l'épreuve / event maximum).`)
+  }
+}
+
 export async function saveResult(
   swimresultId: number,
   finalTime: string | undefined,
@@ -1003,6 +1044,7 @@ export async function saveResult(
   assertHeatNotValidated(db, swimresultId)
   const swimtime = finalTime ? displayToMs(finalTime) : null
   const resultstatus = encodeResultStatus(status)
+  assertBeachPositionAllowed(db, 'swimresult', swimresultId, swimtime, resultstatus)
   const reactiontime = reactionTimeSecs != null ? Math.round(reactionTimeSecs * 1000) : null
 
   db.prepare(
@@ -1432,6 +1474,7 @@ export async function saveRelayResult(
   assertRelayNotValidated(db, relayId)
   const swimtime = finalTime ? displayToMs(finalTime) : null
   const resultstatus = encodeResultStatus(status)
+  assertBeachPositionAllowed(db, 'relay', relayId, swimtime, resultstatus)
   const reactiontime = reactionTimeSecs != null ? Math.round(reactionTimeSecs * 1000) : null
 
   db.prepare(
@@ -3002,9 +3045,36 @@ export async function updateAgeGroup(agegroupId: number, data: AgeGroupUpdate, i
 
 const _SESSION_HEATS = `swimeventid IN (SELECT swimeventid FROM swimevent WHERE swimsessionid = ? AND internalevent = 'F')`
 
+/**
+ * Beach: a heat can only be validated when no more entries than the event's position limit are
+ * still in the running (not DNS/WDR) — the marshal marks the absentees DNS first.
+ */
+function assertBeachHeatsWithinLimit(db: DbBackend, heatIds: number[]): void {
+  if (heatIds.length === 0 || !isBeachDb(db as ReturnType<typeof getLocalDb>)) return
+  for (const heatId of heatIds) {
+    const heat = db.prepare(`SELECT swimeventid FROM heat WHERE heatid = ?`).get(heatId) as { swimeventid: number } | undefined
+    if (!heat) continue
+    const limit = beachPositionLimit(db as ReturnType<typeof getLocalDb>, heat.swimeventid)
+    if (limit <= 0) continue
+    const inRunning = (db.prepare(`
+      SELECT (SELECT COUNT(*) FROM swimresult WHERE heatid = ? AND lane IS NOT NULL AND (resultstatus IS NULL OR resultstatus NOT IN (${RS_DNS}, ${RS_WDR})))
+           + (SELECT COUNT(*) FROM relay WHERE heatid = ? AND lane IS NOT NULL AND (resultstatus IS NULL OR resultstatus NOT IN (${RS_DNS}, ${RS_WDR}))) AS c
+    `).get(heatId, heatId) as { c: number | string }).c
+    const n = Number(inRunning)
+    if (n > limit) {
+      const ev = db.prepare(`SELECT eventnumber FROM swimevent WHERE swimeventid = ?`).get(heat.swimeventid) as { eventnumber: number | null } | undefined
+      throw new Error(
+        `Épr. ${ev?.eventnumber ?? heat.swimeventid} : ${n} inscrits pour ${limit} places — marquez les absents DNS. / ` +
+        `Event ${ev?.eventnumber ?? heat.swimeventid}: ${n} entries for ${limit} places — mark the absentees DNS.`,
+      )
+    }
+  }
+}
+
 function _validate(db: DbBackend, where: string, arg: number): void {
   const ids = (db.prepare(`SELECT heatid FROM heat WHERE ${where} AND racestatus != 5`).all(arg) as Array<{ heatid: number }>)
     .map(r => r.heatid)
+  assertBeachHeatsWithinLimit(db, ids)
   db.prepare(`UPDATE heat SET racestatus = 5 WHERE ${where} AND racestatus != 5`).run(arg)
   _pushValidatedHeats(db, ids)
 }
@@ -3017,8 +3087,8 @@ function _invalidate(db: DbBackend, where: string, arg: number): void {
 }
 
 /** Validate a single heat (racestatus → 5) and push its results to team-app */
-export async function validateHeat(heatId: number): Promise<void> {
-  _validate(getLocalDb(), 'heatid = ?', heatId)
+export async function validateHeat(heatId: number, injectedDb?: ReturnType<typeof getLocalDb>): Promise<void> {
+  _validate(injectedDb ?? getLocalDb(), 'heatid = ?', heatId)
 }
 
 /** Invalidate a single heat (racestatus 5 → 4) */
@@ -3027,8 +3097,8 @@ export async function invalidateHeat(heatId: number): Promise<void> {
 }
 
 /** Validate all heats in an event (racestatus → 5) */
-export async function validateEvent(eventId: number): Promise<void> {
-  _validate(getLocalDb(), 'swimeventid = ?', eventId)
+export async function validateEvent(eventId: number, injectedDb?: ReturnType<typeof getLocalDb>): Promise<void> {
+  _validate(injectedDb ?? getLocalDb(), 'swimeventid = ?', eventId)
 }
 
 /** Invalidate all validated heats in an event (racestatus 5 → 4) */
@@ -3037,8 +3107,8 @@ export async function invalidateEvent(eventId: number): Promise<void> {
 }
 
 /** Validate all heats in all events of a session */
-export async function validateSession(sessionId: number): Promise<void> {
-  _validate(getLocalDb(), _SESSION_HEATS, sessionId)
+export async function validateSession(sessionId: number, injectedDb?: ReturnType<typeof getLocalDb>): Promise<void> {
+  _validate(injectedDb ?? getLocalDb(), _SESSION_HEATS, sessionId)
 }
 
 /** Invalidate all validated heats in all events of a session */

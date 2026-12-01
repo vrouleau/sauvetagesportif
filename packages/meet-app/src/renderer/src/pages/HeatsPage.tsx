@@ -445,8 +445,11 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
 
   // Build full lane list (laneMin to laneMax) with entries or empty slots
   const laneMin = isBeach ? 1 : (selectedSession?.laneMin ?? 1)
+  // Beach: one row per placeholder number — at least the position limit, and every entry even
+  // when a heat holds more than that (the overflow is DNS, but must stay visible to toggle)
+  const positionLimit = isBeach ? (selectedEvent?.positionLimit ?? 0) : 0
   const laneMax = isBeach
-    ? (selectedEvent?.maxEntries ?? selectedEvent?.distance ?? 16)
+    ? Math.max(positionLimit, ...entries.map((e) => e.lane), 0)
     : (selectedSession?.laneMax ?? 8)
   const allLanes: Array<{ lane: number; entry: LaneEntry | null }> = []
   for (let l = laneMin; l <= laneMax; l++) {
@@ -541,7 +544,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           .map(e => parseInt(e.finalTime!, 10))
           .filter(n => !isNaN(n))
         const nextPos = usedPositions.length > 0 ? Math.max(...usedPositions) + 1 : 1
-        setEditValue(String(nextPos))
+        setEditValue(positionLimit > 0 && nextPos > positionLimit ? '' : String(nextPos))
       } else {
         setEditValue(entry.finalTime)
       }
@@ -562,6 +565,12 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       // Max allowed = number of athletes that will have a position after this edit
       const totalWithPosition = otherPositions.length + 1 // others + this one
       if (pos > totalWithPosition) {
+        setEditingLane(null)
+        return
+      }
+      // A final holds at most `positionLimit` places (maxentries): no position beyond it
+      if (positionLimit > 0 && pos > positionLimit) {
+        alert(t.heats.positionOverLimit(positionLimit))
         setEditingLane(null)
         return
       }
@@ -604,6 +613,12 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
             if (!holder) break
             shifts.set(holder.lane, p + 1)
             p++
+          }
+          // The shifted run must not push anybody past the last place
+          if (positionLimit > 0 && p > positionLimit) {
+            alert(t.heats.positionOverLimit(positionLimit))
+            setEditingLane(null)
+            return
           }
           setHeatData((prev) => {
             if (selectedHeatId === null) return prev
@@ -1074,13 +1089,19 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   async function handleValidate() {
     const api = dbApi()
     if (!api) return
+    let res: { ok?: boolean; error?: string } | undefined
     if (selectedHeatId) {
-      await api.validateHeat(selectedHeatId)
+      res = await api.validateHeat(selectedHeatId)
     } else if (selectedEventId || selectedEvent?.id) {
-      await api.validateEvent(selectedEventId || selectedEvent!.id)
+      res = await api.validateEvent(selectedEventId || selectedEvent!.id)
     } else if (selectedSessionId) {
-      await api.validateSession(selectedSessionId)
+      res = await api.validateSession(selectedSessionId)
     } else {
+      return
+    }
+    // The backend refuses (e.g. beach: more entries than places) — tell the user and stop
+    if (res && res.ok === false) {
+      alert(res.error ?? 'Validation refused')
       return
     }
     // Reload

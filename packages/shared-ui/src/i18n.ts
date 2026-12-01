@@ -208,6 +208,7 @@ const fr = {
     genderLabel: (g: string) => g === 'ALL' ? 'Tous' : g === 'M' ? 'Messieurs' : g === 'F' ? 'Dames' : 'Mixte',
     adminLabel: 'Pause',
     heatLabel: 'Série',
+    positionOverLimit: (max: number) => `Position impossible : cette épreuve a ${max} places au maximum.`,
     columns: {
       lane: 'DC',
       identifier: 'Identifiant',
@@ -578,6 +579,7 @@ const en = {
     genderLabel: (g: string) => g === 'ALL' ? 'All' : g === 'M' ? 'Men' : g === 'F' ? 'Women' : 'Mixed',
     adminLabel: 'Break',
     heatLabel: 'Heat',
+    positionOverLimit: (max: number) => `Position not allowed: this event has ${max} places at most.`,
     columns: {
       lane: 'Lane',
       identifier: 'ID',
