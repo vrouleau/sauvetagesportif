@@ -23,6 +23,13 @@ import { parseLooseTimeInput } from '@shared/logic/timeFormat'
 import { eventDisplayName } from '@shared/logic/eventName'
 import HelpTip from '@shared/components/HelpTip'
 
+/** Late-entry search: does the typed text match one of these beach numbers? (case and spaces ignored, partial ok) */
+function matchesBeachNumber(query: string, numbers: Array<string | undefined>): boolean {
+  const q = query.replace(/\s+/g, '').toLowerCase()
+  if (!q) return false
+  return numbers.some((n) => !!n && n.replace(/\s+/g, '').toLowerCase().includes(q))
+}
+
 interface HeatState {
   [heatId: number]: LaneEntry[]
 }
@@ -300,7 +307,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   // Late entry dialog state
   const [lateEntryDialog, setLateEntryDialog] = useState<{ lane: number } | null>(null)
   const [lateSearchQuery, setLateSearchQuery] = useState('')
-  const [athletes, setAthletes] = useState<Array<{ id: number; lastName: string; firstName: string; clubCode: string; clubName: string; nation: string; entryTime: string | undefined }>>([])
+  const [athletes, setAthletes] = useState<Array<{ id: number; lastName: string; firstName: string; clubCode: string; clubName: string; nation: string; entryTime: string | undefined; beachNumber?: string }>>([])
   const [relayTeams, setRelayTeams] = useState<Array<{
     id: number; teamName: string; clubCode: string; clubName: string; category: string; entryTime: string | undefined
     members: Array<{ position: number; lastName: string; beachNumber?: string }>
@@ -1541,8 +1548,9 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
               <table className="w-full border-collapse heat-table">
                 <thead className="sticky top-0 z-10">
                   <tr className="bg-gray-100 border-b border-gray-400 text-gray-600">
-                    <th className="px-2 py-0.5 text-center w-8 font-medium border-r border-gray-300">{isBeach ? '#' : t.heats.columns.lane}</th>
-                    {isBeach && <th className="px-2 py-0.5 text-center w-16 font-medium border-r border-gray-300">{t.heats.columns.identifier}</th>}
+                    {/* Beach: the lane is only an internal placeholder number — hidden, the identifier leads */}
+                    {!isBeach && <th className="px-2 py-0.5 text-center w-8 font-medium border-r border-gray-300">{t.heats.columns.lane}</th>}
+                    {isBeach && <th className="px-2 py-0.5 text-center w-20 font-medium border-r border-gray-300">{t.heats.columns.identifier}</th>}
                     <th className="px-2 py-0.5 text-left font-medium border-r border-gray-300 min-w-[160px]">{t.heats.columns.name}</th>
                     <th className="px-2 py-0.5 text-center w-10 font-medium border-r border-gray-300">{t.heats.columns.nation}</th>
                     <th className="px-2 py-0.5 text-center w-14 font-medium border-r border-gray-300">{t.heats.columns.clubCode}</th>
@@ -1573,9 +1581,11 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                           onDragLeave={handleDragLeave}
                           onDrop={(e) => handleDrop(e, selectedHeatId!, lane, null)}
                         >
-                          <td className={`px-2 text-center font-mono font-bold border-r border-gray-200 ${isSelected ? 'text-blue-700' : 'text-gray-300'}`}>
-                            {lane}
-                          </td>
+                          {!isBeach && (
+                            <td className={`px-2 text-center font-mono font-bold border-r border-gray-200 ${isSelected ? 'text-blue-700' : 'text-gray-300'}`}>
+                              {lane}
+                            </td>
+                          )}
                           <td className="px-2 border-r border-gray-200 text-gray-300 italic" colSpan={10}>
                           </td>
                         </tr>
@@ -1615,9 +1625,11 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                         onDragLeave={handleDragLeave}
                         onDrop={(e) => handleDrop(e, selectedHeatId!, lane, entry)}
                       >
-                        <td className={`px-2 text-center font-mono font-bold border-r border-gray-200 ${isSelected ? 'text-blue-700' : 'text-gray-500'}`}>
-                          {lane}
-                        </td>
+                        {!isBeach && (
+                          <td className={`px-2 text-center font-mono font-bold border-r border-gray-200 ${isSelected ? 'text-blue-700' : 'text-gray-500'}`}>
+                            {lane}
+                          </td>
+                        )}
                         {isBeach && (
                           <td className={`px-2 text-center font-mono border-r border-gray-200 ${isSelected ? 'text-gray-600' : 'text-gray-500'}`}>
                             {entry.relayMembers && entry.relayMembers.length > 0
@@ -1816,13 +1828,15 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
           <div className="bg-white rounded shadow-xl w-96 max-h-[400px] flex flex-col">
             <div className="px-4 py-2 border-b border-gray-200 font-medium text-sm">
-              {isRelayLateEntry ? 'Ajouter une équipe tardive' : 'Ajouter inscription tardive'} — DC {lateEntryDialog.lane}
+              {isRelayLateEntry ? 'Ajouter une équipe tardive' : 'Ajouter inscription tardive'}{isBeach ? '' : ` — DC ${lateEntryDialog.lane}`}
             </div>
             <div className="px-4 py-2">
               <input
                 autoFocus
                 className="w-full border border-gray-300 rounded px-2 py-1 text-sm"
-                placeholder={isRelayLateEntry ? 'Rechercher une équipe…' : 'Rechercher un athlète…'}
+                placeholder={isBeach
+                  ? (isRelayLateEntry ? 'Rechercher une équipe ou un # plage…' : 'Rechercher un athlète ou un # plage…')
+                  : (isRelayLateEntry ? 'Rechercher une équipe…' : 'Rechercher un athlète…')}
                 value={lateSearchQuery}
                 onChange={(e) => setLateSearchQuery(e.target.value)}
               />
@@ -1834,6 +1848,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                       if (!lateSearchQuery) return true
                       const q = lateSearchQuery.toLowerCase()
                       return team.teamName.toLowerCase().includes(q) || (team.clubCode ?? '').toLowerCase().includes(q) || (team.clubName ?? '').toLowerCase().includes(q)
+                        || (isBeach && matchesBeachNumber(lateSearchQuery, team.members.map((m) => m.beachNumber)))
                     })
                     .slice(0, 50)
                     .map((team) => (
@@ -1842,7 +1857,10 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                         className="w-full text-left px-2 py-1 text-xs hover:bg-blue-50 rounded flex justify-between"
                         onClick={() => confirmLateEntry(team.id)}
                       >
-                        <span className="font-medium">{team.teamName}</span>
+                        <span className="font-medium">
+                          {isBeach && <span className="font-mono text-gray-500 mr-2">{team.members.filter((m) => m.lastName && m.beachNumber).map((m) => m.beachNumber).join('/')}</span>}
+                          {team.teamName}
+                        </span>
                         <span className="text-gray-400">{team.clubName || team.clubCode} {team.entryTime ?? 'NT'}</span>
                       </button>
                     ))
@@ -1851,6 +1869,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                       if (!lateSearchQuery) return true
                       const q = lateSearchQuery.toLowerCase()
                       return a.lastName.toLowerCase().includes(q) || a.firstName.toLowerCase().includes(q) || (a.clubCode ?? '').toLowerCase().includes(q) || (a.clubName ?? '').toLowerCase().includes(q)
+                        || (isBeach && matchesBeachNumber(lateSearchQuery, [a.beachNumber]))
                     })
                     .slice(0, 50)
                     .map((a) => (
@@ -1859,7 +1878,10 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                         className="w-full text-left px-2 py-1 text-xs hover:bg-blue-50 rounded flex justify-between"
                         onClick={() => confirmLateEntry(a.id)}
                       >
-                        <span className="font-medium">{a.lastName}, {a.firstName}</span>
+                        <span className="font-medium">
+                          {isBeach && <span className="font-mono text-gray-500 mr-2 inline-block w-12">{a.beachNumber ?? ''}</span>}
+                          {a.lastName}, {a.firstName}
+                        </span>
                         <span className="text-gray-400">{a.clubName || a.clubCode} {a.entryTime ?? 'NT'}</span>
                       </button>
                     ))}

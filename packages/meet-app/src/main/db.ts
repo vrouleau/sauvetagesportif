@@ -1205,14 +1205,16 @@ function _pushInvalidatedHeats(db: DbBackend, heatIds: number[]): void {
 // ── Write: heat lane management ───────────────────────────────────────────────
 
 /** Get athletes available for late entry in a specific event (not already seeded in any heat) */
-export async function getAvailableAthletesForEvent(eventId: number): Promise<Array<{
+export async function getAvailableAthletesForEvent(eventId: number, injectedDb?: ReturnType<typeof getLocalDb>): Promise<Array<{
   id: number; lastName: string; firstName: string; clubCode: string; clubName: string; nation: string; entryTime: string | undefined
+  /** Beach number (bib), when assigned */
+  beachNumber?: string
 }>> {
-  const db = getLocalDb()
+  const db = injectedDb ?? getLocalDb()
   // Athletes who have an entry for this event but are NOT assigned to a heat,
   // OR athletes who have no entry at all for this event (truly late arrivals)
   const rows = db.prepare(`
-    SELECT a.athleteid, a.firstname, a.lastname, a.nation,
+    SELECT a.athleteid, a.firstname, a.lastname, a.nation, a.nameprefix AS beachnumber,
            c.code AS clubcode, c.name AS clubname,
            r.entrytime
     FROM athlete a
@@ -1226,11 +1228,12 @@ export async function getAvailableAthletesForEvent(eventId: number): Promise<Arr
   `).all(eventId, eventId) as Array<{
     athleteid: number; firstname: string | null; lastname: string | null
     nation: string | null; clubcode: string | null; clubname: string | null
-    entrytime: number | null
+    entrytime: number | null; beachnumber: string | null
   }>
 
   return rows.map(r => ({
     id: r.athleteid,
+    beachNumber: r.beachnumber || undefined,
     lastName: r.lastname ?? '',
     firstName: r.firstname ?? '',
     clubCode: r.clubcode ?? '',

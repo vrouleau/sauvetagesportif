@@ -11,7 +11,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import type Database from 'better-sqlite3'
 import { createTestDb } from './helpers'
-import { generateHeats, saveResult, addLateEntry, validateHeat, validateEvent, getHeatListSessions } from '../src/main/db'
+import { generateHeats, saveResult, addLateEntry, validateHeat, validateEvent, getHeatListSessions, getAvailableAthletesForEvent } from '../src/main/db'
 import { RS_DNS, RS_WDR } from '../src/main/resultStatus'
 
 describe('Beach position limit', () => {
@@ -229,5 +229,28 @@ describe('Beach presence: present = not DNS, at most `limit` present', () => {
     db.exec(`UPDATE swimresult SET resultstatus = ${RS_DNS}`)
     await saveResult(1001, undefined, null, null, undefined, null, db)
     expect(dnsIds()).not.toContain(1001)
+  })
+})
+
+// ── Late-entry candidates carry the beach number ──────────────────────────────
+
+describe('getAvailableAthletesForEvent', () => {
+  it('returns each athlete with their beach number so the late-entry popup can show and search it', async () => {
+    const t = createTestDb()
+    const db = t.db
+    try {
+      db.exec(`INSERT INTO bsglobal (name, data) VALUES ('MEET_TYPE', 'BEACH')`)
+      db.exec(`INSERT INTO club (clubid, code, name, nation) VALUES (1, 'ABC', 'Alpha Club', 'CAN')`)
+      db.exec(`INSERT INTO swimsession (swimsessionid, sessionnumber, name, lanemin, lanemax) VALUES (1, 1, 'S', 1, 8)`)
+      db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (601, 16, 'Drapeau', 1, 1, 1)`)
+      db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent) VALUES (1, 1, 601, 1, 1, 5, 1, 'F')`)
+      db.exec(`INSERT INTO athlete (athleteid, clubid, firstname, lastname, gender, birthdate, nation, nameprefix) VALUES (1, 1, 'A', 'Numbered', 1, '2000-01-01', 'CAN', 'A501')`)
+      db.exec(`INSERT INTO athlete (athleteid, clubid, firstname, lastname, gender, birthdate, nation) VALUES (2, 1, 'B', 'Plain', 1, '2000-01-01', 'CAN')`)
+      const list = await getAvailableAthletesForEvent(1, db)
+      expect(list.find((x) => x.lastName === 'Numbered')?.beachNumber).toBe('A501')
+      expect(list.find((x) => x.lastName === 'Plain')?.beachNumber).toBeUndefined()
+    } finally {
+      t.cleanup()
+    }
   })
 })
