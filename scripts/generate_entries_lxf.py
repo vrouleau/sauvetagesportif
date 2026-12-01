@@ -166,8 +166,8 @@ POOL_EVENTS = [
 SERC_EVENT = (1105, 21, 21, 530, "SERC", 0, 4)
 
 BEACH_EVENTS = [
-    (6001, 1, 1, 601, "Drapeau Sur Plage", 0, 1),
-    (6003, 2, 2, 602, "Sprint Sur Plage 90m", 0, 1),
+    (6001, 1, 1, 601, "Drapeau Sur Plage", 16, 1),
+    (6003, 2, 2, 602, "Sprint Sur Plage 90m", 16, 1),
     (6005, 3, 3, 603, "Surf Ski 800m", 16, 1),
     (6007, 4, 4, 604, "Relais Sprint  Sur Plage 4x90m", 10, 4),
     (6009, 5, 5, 605, "Aquaplane 200m", 16, 1),
@@ -597,7 +597,9 @@ class EntriesGenerator:
         """Turns an individual event into a Prelim+Final pair when its entries would
         need more than `max_timed_final_heats` heats (ceil(entries / lanes), all age
         groups together -- both apps default to COMBINEAGEGROUPS=T); otherwise it stays
-        a Finale directe (TIM). Relay/pair events never split. Entries target the
+        a Finale directe (TIM). Relay/pair events never split, and neither does any beach
+        event: beach prelims are run on the beach, the app only handles the final (one heat,
+        `maxentries` places). Entries target the
         prelim/TIM eventid, so event ids don't change -- only the FIN event and its age
         groups are allocated here. Returns {eventid: heat count} for every individual event."""
         entries_per_event: dict[int, int] = {}
@@ -608,7 +610,7 @@ class EntriesGenerator:
             if ev.relaycount != 1:
                 continue
             heats[ev.eventid] = -(-entries_per_event.get(ev.eventid, 0) // max(lanes, 1))
-            if heats[ev.eventid] > max_timed_final_heats and ev.final_eventid is None:
+            if self.meet_type != "BEACH" and heats[ev.eventid] > max_timed_final_heats and ev.final_eventid is None:
                 ev.round = "PRE"
                 ev.final_eventid = self._next_final_eventid
                 self._next_final_eventid += 1
@@ -861,6 +863,9 @@ def round_summary(gen: EntriesGenerator) -> str:
     """One-line-per-split description of the Prelim+Final decision (needs build_lxf to have run)."""
     heats = getattr(gen, "heats_per_event", {})
     total = len(gen.events)
+    if gen.meet_type == "BEACH":
+        return (f"  {total} beach events (all Finale directe: beach prelims are run on the beach, "
+                f"the app only enters the final)")
     split = [e for e in gen.events if e.final_eventid is not None]
     lines = [f"  {total} {gen.meet_type.lower()} events ({len(split)} split into Prelim+Final "
              f"[> {MAX_TIMED_FINAL_HEATS} heats], {total - len(split)} Finale directe)"]
