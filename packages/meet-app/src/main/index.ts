@@ -89,7 +89,7 @@ import {
 import { applyScanFlag, type ScanFlag } from './scanResultFlag'
 import { generateTimingSheetsHtml, generateBlankTimingSheetsHtml, buildTimingSheetPages } from './timingSheets'
 import { isBlankScan, findBlankSheetCandidates, findBlankSheetAlternatives, listEventLabels } from './blankTimingSheet'
-import { generatePositionSheetsHtml, type PositionSheetEvent, type PositionSheetHeat } from './positionSheets'
+import { generatePositionSheetsHtml, type PositionSheetEvent } from './positionSheets'
 import { type OcrEngine } from './ocrEngine'
 import { startGeminiBackground, setGeminiBackgroundEnabled, isGeminiBackgroundEnabled, resetGeminiAttempted, recognizeScan } from './geminiBackground'
 import { GeminiOcrEngine, getCurrentGeminiTier, loadGeminiKeys, saveGeminiKeys } from './ocrGemini'
@@ -2158,46 +2158,43 @@ ipcMain.handle('timing:generate-blank-sheets', (_event, pageCount?: number) => {
   }
 })
 
-ipcMain.handle('timing:generate-position-sheets', async (_event, sessionId: number) => {
+ipcMain.handle('timing:generate-position-sheets', async (_event, eventIds: number[], lang?: string) => {
   try {
-    const genderLabel = (g: 'ALL' | 'M' | 'F' | 'X'): string => (g === 'ALL' ? 'Tous' : g === 'M' ? 'Masculin' : g === 'F' ? 'Féminin' : 'Mixte')
+    const l = lang === 'en' ? 'en' : 'fr'
+    const genderLabel = (g: 'ALL' | 'M' | 'F' | 'X'): string => l === 'en'
+      ? (g === 'ALL' ? 'All' : g === 'M' ? 'Men' : g === 'F' ? 'Women' : 'Mixed')
+      : (g === 'ALL' ? 'Tous' : g === 'M' ? 'Masculin' : g === 'F' ? 'Féminin' : 'Mixte')
 
-    // Lowest member beach number for a relay team, so relay rows sort alongside individual ones
-    const sortKeyOf = (identifier: string): string => identifier.split('/')[0]
-
+    const wanted = new Set(eventIds)
     const sessions = await getHeatListSessions()
-    const session = sessions.find((s) => s.id === sessionId)
-    if (!session) return { ok: true, html: generatePositionSheetsHtml([]) }
 
+    // One sheet per event (a beach event is a single heat): registered entries + late rows,
+    // capped at the event's position limit. Needs the heats generated, like the timing sheets.
     const sheetEvents: PositionSheetEvent[] = []
-    for (const ev of session.events) {
-      if (ev.isAdmin) continue
-
-      const heats: PositionSheetHeat[] = []
-      for (const h of ev.heats) {
-        const identifiers = h.entries
-          .filter((e) => e.lane > 0)
-          .map((e) => (e.relayMembers && e.relayMembers.length > 0
-            ? e.relayMembers.filter((m) => m.beachNumber).map((m) => m.beachNumber!).join('/')
-            : e.beachNumber ?? ''))
-          .filter((id) => id !== '')
-          .sort((a, b) => sortKeyOf(a).localeCompare(sortKeyOf(b)))
-
-        if (identifiers.length === 0) continue
-        heats.push({ heatNumber: h.number, identifiers })
+    for (const session of sessions) {
+      for (const ev of session.events) {
+        if (ev.isAdmin || !wanted.has(ev.id)) continue
+        const entryCount = ev.heats.reduce((n, h) => n + h.entries.filter((e) => e.lane > 0).length, 0)
+        if (entryCount === 0) continue
+        sheetEvents.push({
+          eventNumber: ev.number,
+          eventName: l === 'en' ? ev.nameEn : ev.nameFr,
+          genderLabel: genderLabel(ev.gender),
+          entryCount,
+          maxPositions: ev.positionLimit,
+        })
       }
-
-      if (heats.length === 0) continue
-      sheetEvents.push({
-        eventNumber: ev.number,
-        eventName: ev.nameFr,
-        genderLabel: genderLabel(ev.gender),
-        heats,
-      })
     }
 
-    const html = generatePositionSheetsHtml(sheetEvents)
-    return { ok: true, html }
+    if (sheetEvents.length === 0) {
+      return {
+        ok: false,
+        error: l === 'en'
+          ? 'No entries to print: generate the heats of the selected events first.'
+          : 'Aucune inscription à imprimer : générez d\'abord les séries des épreuves sélectionnées.',
+      }
+    }
+    return { ok: true, html: generatePositionSheetsHtml(sheetEvents, l) }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }

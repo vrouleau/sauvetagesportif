@@ -99,7 +99,7 @@ function phaseTag(phase: 'Finale' | 'Eliminatoire' | 'Finale directe'): string {
   return ''
 }
 
-type ReportType = 'heatList' | 'startList' | 'timingSheets' | 'blankTimingSheets' | 'combinedResults' | 'beachNumbers' | 'entriesByEvent' | 'pointStandings' | 'resultsList'
+type ReportType = 'heatList' | 'startList' | 'timingSheets' | 'blankTimingSheets' | 'positionSheets' | 'combinedResults' | 'beachNumbers' | 'entriesByEvent' | 'pointStandings' | 'resultsList'
 
 /** Reports that need no event selection to generate */
 const NO_SELECTION_REPORTS: ReportType[] = ['beachNumbers', 'blankTimingSheets']
@@ -110,6 +110,7 @@ const REPORT_LABELS: Record<'fr' | 'en', Record<ReportType, string>> = {
     startList: 'Fiche de Départs',
     timingSheets: 'Fiches Chrono',
     blankTimingSheets: 'Fiches Chrono Vierges',
+    positionSheets: 'Fiches positions',
     entriesByEvent: 'Liste des inscriptions par épreuves',
     resultsList: 'Liste des Résultats',
     combinedResults: 'Résultat Combiné',
@@ -121,6 +122,7 @@ const REPORT_LABELS: Record<'fr' | 'en', Record<ReportType, string>> = {
     startList: 'Start Sheet',
     timingSheets: 'Timing Sheets',
     blankTimingSheets: 'Blank Timing Sheets',
+    positionSheets: 'Position Sheets',
     entriesByEvent: 'Entries by Event',
     resultsList: 'Results List',
     combinedResults: 'Combined Results',
@@ -1544,7 +1546,17 @@ export default function ReportPage({ refreshKey = 0, meetType = 'POOL' }: { refr
     let exported: string
     let hdrInfo: PdfHeaderInfo
 
-    if (reportType === 'timingSheets' || reportType === 'blankTimingSheets') {
+    if (reportType === 'positionSheets') {
+      // Beach position entry sheets: one per selected event, rows = entries + 4 (max maxentries).
+      // Like the timing sheets they carry no page header.
+      const timing = (window as any).api?.timing
+      if (!timing) return
+      const res = await timing.generatePositionSheets([...selectedEventIds], lang)
+      if (!res.ok) { alert(`Erreur: ${res.error}`); return }
+      pdf = res.html
+      exported = '' // No HTML export
+      hdrInfo = { line1: '', line2: '', today: '' }
+    } else if (reportType === 'timingSheets' || reportType === 'blankTimingSheets') {
       // Barcoded strips for the selected events' seeded heats, or blank hand-filled strips.
       // The sheets carry no page header (the OCR reads the strips), so the header stays empty.
       const timing = (window as any).api?.timing
@@ -1688,7 +1700,10 @@ export default function ReportPage({ refreshKey = 0, meetType = 'POOL' }: { refr
           <option value="combinedResults">{REPORT_LABELS[lang].combinedResults}</option>
           <option value="pointStandings">{REPORT_LABELS[lang].pointStandings}</option>
           {meetType === 'BEACH' && (
-            <option value="beachNumbers">{REPORT_LABELS[lang].beachNumbers}</option>
+            <>
+              <option value="positionSheets">{REPORT_LABELS[lang].positionSheets}</option>
+              <option value="beachNumbers">{REPORT_LABELS[lang].beachNumbers}</option>
+            </>
           )}
         </select>
         <button
