@@ -254,3 +254,30 @@ describe('getAvailableAthletesForEvent', () => {
     }
   })
 })
+
+describe('late-entry candidates are filtered by age category', () => {
+  it('offers only athletes who may enter the event, and the refused ones would be refused by addLateEntry', async () => {
+    const t = createTestDb()
+    const db = t.db
+    try {
+      db.exec(`INSERT INTO bsglobal (name, data) VALUES ('MEET_TYPE', 'BEACH')`)
+      db.exec(`INSERT INTO club (clubid, code, name, nation) VALUES (1, 'ABC', 'Alpha Club', 'CAN')`)
+      db.exec(`INSERT INTO swimsession (swimsessionid, sessionnumber, name, lanemin, lanemax) VALUES (1, 1, 'S', 1, 8)`)
+      db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (601, 16, 'Drapeau', 1, 1, 1)`)
+      db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent) VALUES (1, 1, 601, 1, 1, 5, 1, 'F')`)
+      db.exec(`INSERT INTO agegroup (agegroupid, swimeventid, agemin, agemax, gender, sortcode) VALUES (10, 1, 15, 18, 1, 1)`)
+      const year = new Date().getFullYear()
+      db.exec(`INSERT INTO athlete (athleteid, clubid, firstname, lastname, gender, birthdate, nation) VALUES (1, 1, 'Y', 'Teen', 1, '${year - 16}-06-01', 'CAN')`)
+      db.exec(`INSERT INTO athlete (athleteid, clubid, firstname, lastname, gender, birthdate, nation) VALUES (2, 1, 'O', 'Senior', 1, '${year - 40}-06-01', 'CAN')`)
+
+      const list = await getAvailableAthletesForEvent(1, db)
+      expect(list.map((a) => a.lastName)).toEqual(['Teen'])
+
+      db.exec(`INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode) VALUES (1, 1, 1, 4, 100)`)
+      await expect(addLateEntry(2, 1, 1, 1, null, db)).rejects.toThrow(/cat/i)
+      await addLateEntry(1, 1, 1, 1, null, db)
+    } finally {
+      t.cleanup()
+    }
+  })
+})

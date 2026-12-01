@@ -1243,8 +1243,13 @@ ipcMain.handle('db:swap-relay-lanes', async (_event, relayIdA: number, heatIdA: 
 })
 
 ipcMain.handle('db:add-late-entry', async (_event, athleteId: number, eventId: number, heatId: number, lane: number, entryTime: number | null) => {
-  const id = await addLateEntry(athleteId, eventId, heatId, lane, entryTime)
-  return { ok: true, swimresultId: id }
+  // Refusals (no admissible age category, validated heat…) go back to the page as a message, not a console error
+  try {
+    const id = await addLateEntry(athleteId, eventId, heatId, lane, entryTime)
+    return { ok: true, swimresultId: id }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
 })
 
 ipcMain.handle('db:available-athletes-for-event', async (_event, eventId: number) => {

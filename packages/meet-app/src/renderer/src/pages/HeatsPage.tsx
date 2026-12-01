@@ -804,27 +804,19 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         [selectedHeatId!]: [...(prev[selectedHeatId!] ?? []), newEntry],
       }))
     } else {
-      const ath = athletes.find((a) => a.id === id)
       const result = await api.addLateEntry(id, selectedEvent.id, selectedHeatId, lateEntryDialog.lane, null)
-      if (result?.ok && ath) {
-        const newEntry: LaneEntry = {
-          swimresultId: result.swimresultId,
-          lane: lateEntryDialog.lane,
-          athleteId: ath.id,
-          lastName: ath.lastName,
-          firstName: ath.firstName,
-          birthYear: 2000,
-          nation: ath.nation ?? '',
-          clubCode: ath.clubCode ?? '',
-          clubName: ath.clubName ?? '',
-          category: '',
-          entryTime: ath.entryTime ?? 'NT',
-        }
-        setHeatData((prev) => ({
-          ...prev,
-          [selectedHeatId!]: [...(prev[selectedHeatId!] ?? []), newEntry],
-        }))
+      if (!result?.ok) {
+        // Refused (e.g. no admissible age category): tell the user, keep the dialog open to pick someone else
+        alert(result?.error ?? 'Inscription tardive refusée')
+        return
       }
+      // Reload from the database: it knows the real category and birth year, and (beach) whether
+      // the entry started absent because the event is already full
+      const sess = await api.getHeatListSessions() as HeatListSession[]
+      setSessions(sess)
+      const state: HeatState = {}
+      sess.forEach((s) => s.events.forEach((ev) => ev.heats.forEach((h) => { state[h.id] = h.entries.map((e) => ({ ...e })) })))
+      setHeatData(state)
     }
     setLateEntryDialog(null)
     setLateSearchQuery('')

@@ -1204,7 +1204,12 @@ function _pushInvalidatedHeats(db: DbBackend, heatIds: number[]): void {
 
 // ── Write: heat lane management ───────────────────────────────────────────────
 
-/** Get athletes available for late entry in a specific event (not already seeded in any heat) */
+/**
+ * Get athletes available for late entry in a specific event (not already seeded in any heat).
+ * Only athletes who may enter it: the same age-category rule `addLateEntry` applies (their own
+ * group, else the one category up when the meet allows it), so a wrong-category athlete is
+ * never offered.
+ */
 export async function getAvailableAthletesForEvent(eventId: number, injectedDb?: ReturnType<typeof getLocalDb>): Promise<Array<{
   id: number; lastName: string; firstName: string; clubCode: string; clubName: string; nation: string; entryTime: string | undefined
   /** Beach number (bib), when assigned */
@@ -1214,7 +1219,7 @@ export async function getAvailableAthletesForEvent(eventId: number, injectedDb?:
   // Athletes who have an entry for this event but are NOT assigned to a heat,
   // OR athletes who have no entry at all for this event (truly late arrivals)
   const rows = db.prepare(`
-    SELECT a.athleteid, a.firstname, a.lastname, a.nation, a.nameprefix AS beachnumber,
+    SELECT a.athleteid, a.firstname, a.lastname, a.nation, a.nameprefix AS beachnumber, a.birthdate,
            c.code AS clubcode, c.name AS clubname,
            r.entrytime
     FROM athlete a
@@ -1228,10 +1233,18 @@ export async function getAvailableAthletesForEvent(eventId: number, injectedDb?:
   `).all(eventId, eventId) as Array<{
     athleteid: number; firstname: string | null; lastname: string | null
     nation: string | null; clubcode: string | null; clubname: string | null
-    entrytime: number | null; beachnumber: string | null
+    entrytime: number | null; beachnumber: string | null; birthdate: string | number | null
   }>
 
-  return rows.map(r => ({
+  const ageGroups = db.prepare(
+    `SELECT agegroupid, agemin, agemax FROM agegroup WHERE swimeventid = ? ORDER BY sortcode`
+  ).all(eventId) as Array<{ agegroupid: number; agemin: number | null; agemax: number | null }>
+  const allowUp = upCategoryAllowed(db)
+  const eligible = ageGroups.length === 0
+    ? rows
+    : rows.filter(r => pickAgeGroupForAthlete(ageGroups, athleteMatchingAge(db, r.birthdate), allowUp) !== null)
+
+  return eligible.map(r => ({
     id: r.athleteid,
     beachNumber: r.beachnumber || undefined,
     lastName: r.lastname ?? '',
