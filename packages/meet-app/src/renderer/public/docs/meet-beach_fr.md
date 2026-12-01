@@ -12,9 +12,9 @@ SauvetageMeet gère les épreuves de sauvetage sportif en **plage (classées)** 
 |--------|---------|-------|
 | Résultats | Temps en M:SS.CC | Position (1er, 2e, 3e…) |
 | Couloirs | Assignation centre-extérieur | Pas de couloirs (numérotation séquentielle) |
-| Capacité par série | Nombre de couloirs de la session | Max inscriptions de l'épreuve (ou défaut du gabarit) |
-| Placement | Par temps d'inscription | Aléatoire |
-| Qualification finales | Meilleur temps préliminaire | Meilleure position préliminaire (la plus basse) |
+| Séries | Selon le nombre de couloirs | **Une seule série par épreuve** (les éliminatoires se font sur la plage) |
+| Places | Nombre de couloirs de la session | Max inscriptions de l'épreuve (`maxentries`, défaut 16) = positions 1 à N |
+| Éliminatoires | Dans l'application | **Sur la plage** — seule la finale est saisie |
 | Onglets Scanner/OCR | Visibles | **Masqués** |
 | Meilleurs temps | Affichés | Non applicable |
 
@@ -69,19 +69,33 @@ L'inscription aux épreuves plage est simplifiée :
 
 ---
 
-## Onglet Séries — Placement aléatoire
+## Onglet Séries — Une série par épreuve
+
+Les éliminatoires plage se déroulent sur la plage, sans intervention de l'application : on ne saisit que les **résultats de la finale**.
 
 ### Générer les séries
 
 1. Naviguer vers l'onglet **Séries**
 2. Cliquer **Générer séries**
-3. Les séries plage utilisent le **placement aléatoire** :
-   - Les athlètes sont mélangés aléatoirement
-   - Distribués uniformément entre les séries
-   - Maximum de participants par série selon la config de l'épreuve (défaut : 16)
+3. Chaque épreuve plage reçoit **une seule série** contenant tous les inscrits (finales A et B : positions 1-8 et 9-16) :
+   - Le nombre de places est le **max inscriptions** de l'épreuve (16 par défaut)
+   - S'il y a plus d'inscrits que de places, la série est quand même créée : l'excédent est mis **DNS** au hasard (voir *Présences*)
    - Pas d'assignation de couloirs (numérotation séquentielle comme placeholders)
 
 ![Générer séries plage](assets/meet-beach-generate-heats.png)
+
+---
+
+### Présences (marshalling)
+
+Imprimer la fiche **Présences marshalling** (onglet Rapport) : une page par épreuve, une case à cocher par inscrit. Les athlètes cochent leur présence en arrivant.
+
+Dans l'onglet Séries, la colonne **Présent** correspond au statut : **présent = pas DNS**.
+
+- Décocher un athlète le marque **DNS** (absent)
+- Cocher un athlète absent le remet en course — **refusé si l'épreuve est pleine** : marquez d'abord un autre inscrit absent
+- Une inscription tardive dans une épreuve pleine commence **DNS**
+- Une série ne peut pas être validée s'il reste plus d'athlètes en course que de places
 
 ---
 
@@ -111,27 +125,14 @@ La saisie des positions a une interface spécialisée :
 
 - **Position en double** → les positions des deux athlètes sont **échangées** automatiquement
 - **Prévention des trous** → impossible d'entrer une position supérieure au nombre total d'athlètes ayant déjà une position
+- **Limite de places** → impossible d'entrer une position supérieure au max inscriptions de l'épreuve
 - **Colonne de rang** masquée (la position EST le résultat)
 
 ---
 
-## Finales — Qualification par position
+## Finales
 
-### Fonctionnement de la qualification
-
-Pour les épreuves plage avec préliminaires + finales :
-
-1. Après la saisie des positions préliminaires, naviguer vers l'onglet **Finales**
-2. La qualification est basée sur la **meilleure position** (nombre le plus bas = meilleur)
-3. Les athlètes avec la position 1 en préliminaires sont classés premiers
-
----
-
-### Générer les séries de finales
-
-1. Cliquer **Générer finales**
-2. Les séries de finales sont générées avec les athlètes qualifiés
-3. Saisir les positions de finales de la même façon que les préliminaires
+Les éliminatoires plage sont gérées sur la plage : l'application ne qualifie personne. Saisir directement les positions de la finale (1 à N, voir *Saisir les positions*). Les épreuves ne sont pas converties en éliminatoires + finale en mode plage.
 
 ---
 
@@ -154,6 +155,11 @@ L'onglet rapport fonctionne de la même façon mais affiche :
 - Résultats par position (1er, 2e, 3e…) au lieu des temps
 - Classement des épreuves combinées (points basés sur la position)
 - Classement par club
+
+Rapports propres à la plage :
+- **Fiches positions** — une fiche par épreuve, positions 1 à N (inscrits + 4 lignes pour les retardataires, jamais plus que le max inscriptions) avec une case pour écrire le numéro de plage
+- **Présences marshalling** — une page par épreuve, une case à cocher par inscrit (voir *Présences*)
+- **Identifiants plage** — liste des numéros de plage
 
 ![Rapports plage](assets/meet-pool-reports.png)
 

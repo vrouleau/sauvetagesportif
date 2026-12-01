@@ -18,9 +18,9 @@ Beach events are **ranked** (1st, 2nd, 3rd) instead of **timed**. Positions are 
 |--------|------|-------|
 | Results | Time in ms | Position integer (×1000 ms) |
 | Lanes | Center-out assignment | No lanes (sequential numbering) |
-| Heat capacity | `session.lanemax - lanemin + 1` | `swimevent.maxentries` or `swimstyle.distance` |
+| Heat capacity | `session.lanemax - lanemin + 1` | One heat per event; `swimevent.maxentries` (else `distance`, else 16) = number of places (position limit) |
 | Heat seeding | By entry time (circle/pyramid/straight) | Random assignment |
-| Finals qualification | Fastest prelim time | Best prelim position (lowest) |
+| Prelims | In the app | Run on the beach; only the final is entered |
 | Timing input | `M:SS.cc` | Integer position |
 | Scanner/OCR tabs | Visible | Hidden |
 | Best times | Stored and displayed | Skipped |
@@ -57,9 +57,23 @@ Display: HeatsPage, "Identifiants plage" PDF report.
 Concurrency note: beach-number assignment uses `SELECT MAX+1` without locking; safe only because a single station changes event structure per meet.
 
 ## Position entry UX (HeatsPage)
-- Click empty cell → pre-fills next available position, text selected for override.
+- Click empty cell → pre-fills next available position, text selected for override (blank once the limit is reached).
 - Duplicate position → **swaps** the two athletes' positions.
 - Gap prevention: can't enter a position > total athletes with positions.
-- Rank column hidden (position IS the result).
+- **Place limit**: can't enter a position > the event limit (`maxentries`, else `distance`, else 16; 0 = none). UI (`HeatsPage.saveEdit`, also refuses a cascade past it) and backend (`saveResult`, `assertBeachPositionAllowed`). The heat list exposes it as `positionLimit`.
+- Rank column hidden (position IS the result). Rows show every entry even when a heat holds more than the limit.
+
+## Presence = not DNS
+No presence column exists (Splash reads our tables), so **present = `resultstatus` not DNS/WDR**, and at most `limit` entries are present.
+- `generateHeats` sets the random overflow to DNS; a late entry into a full event starts DNS.
+- HeatsPage "Présent" checkbox = DNS toggle. Bringing an absent entry back into a full event is refused (UI `setStatus` + backend `assertBeachRoomToReturn`); other edits are never blocked.
+- `validateHeat/Event/Session` refuse while more entries than places are in the running (`assertBeachHeatsWithinLimit`).
+
+## Beach reports (Reports tab)
+- **Fiches positions** (`positionSheets.ts`): one sheet per event, rows = entries + 4, capped at the limit, pages of 16 rows. IPC `timing:generate-position-sheets(eventIds, lang)`.
+- **Présences marshalling** (`marshallingSheets.ts`): one page per event, tick box per registered athlete/team, built from registrations. IPC `timing:generate-marshalling-sheets(eventIds, lang)`.
+- **Identifiants plage**: the bib list.
+
+Test data: `gen:team-backup --type beach` (roster carry-over works), `gen:results` on a beach DB makes ~10 % no-show DNS then trims to the limit (`test-data-generators` skill).
 
 More: `meet-app-details.md` (original beach number notes, tests).

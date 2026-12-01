@@ -2,6 +2,8 @@
 
 Branch: `feature/beach-final-only-entry`
 
+**Status: implemented** (commits 1-7 on the branch). This file is the design record; the living docs are the `beach-meet` and `heat-generation` skills and `packages/meet-app/docs/HEAT_GENERATION_RULES.md`.
+
 ## Goal
 Beach prelims are run on the beach with no meet-app involvement. The app only handles the
 **final**: one series per event, positions 1..`maxentries` (A final = 1-8, B final = 9-16).

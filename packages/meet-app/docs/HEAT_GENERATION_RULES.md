@@ -170,6 +170,17 @@ Enforces that no heat has fewer than the specified number of swimmers (except wh
 
 ---
 
+## Beach Meets
+
+Beach prelims are run on the beach, so beach heat generation is much simpler (`generateHeatsBeach`, `db.ts`):
+
+- **One heat per event** (individual and relay), holding every entry in random order, even when there are more entries than places. An event with no entries still gets an empty heat.
+- No lanes: `lane` is a sequential placeholder (1, 2, 3…), not a position.
+- **`maxentries` is a position limit, not a heat size.** Limit = `swimevent.maxentries`, else `swimstyle.distance`, else 16; `0` = no limit.
+- When more entries than the limit are not DNS/WDR, the overflow is chosen at random among entries with no status and set to DNS (`resultstatus = 3`). DSQ, EXH/HC, existing DNS and WDR are never overwritten; regenerating keeps earlier toggles and only tops up if the event is still over the limit.
+- "Present" = not DNS/WDR. Bringing an absent entry back into a full event is refused (`saveResult` / `saveRelayResult`); a late entry into a full event starts as DNS.
+- A result position above the limit is refused, and a heat cannot be validated while more entries than places are in the running.
+
 ## Configuration Hierarchy
 
 Parameters can be set at multiple levels. The effective value is determined by:

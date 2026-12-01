@@ -12,9 +12,9 @@ SauvetageMeet handles **beach (ranked)** lifesaving events where athletes are ra
 |--------|------|-------|
 | Results | Time in M:SS.CC | Position (1st, 2nd, 3rd…) |
 | Lanes | Center-out assignment | No lanes (sequential numbering) |
-| Heat capacity | Session lane count | Event max entries (or template default) |
-| Seeding | By entry time | Random |
-| Finals qualification | Fastest prelim time | Best prelim position (lowest) |
+| Heats | Depends on lane count | **One heat per event** (prelims are run on the beach) |
+| Places | Session lane count | Event max entries (`maxentries`, default 16) = positions 1 to N |
+| Prelims | In the app | **On the beach** — only the final is entered |
 | Scanner/OCR tabs | Visible | **Hidden** |
 | Best times | Displayed | Not applicable |
 
@@ -69,19 +69,33 @@ Registration for beach events is simplified:
 
 ---
 
-## Heats Tab — Random Seeding
+## Heats Tab — One Heat per Event
+
+Beach prelims are run on the beach, with no involvement of the app: only the **final results** are entered.
 
 ### Generate Heats
 
 1. Navigate to the **Séries** tab
 2. Click **Générer séries**
-3. Beach heats use **random seeding**:
-   - Athletes are shuffled randomly
-   - Distributed evenly across heats
-   - Max participants per heat from event config (default: 16)
+3. Every beach event gets **one heat** holding all its entries (A and B finals are positions 1-8 and 9-16):
+   - The number of places is the event's **max entries** (default 16)
+   - If more athletes are entered than there are places, the heat is still created: the excess is set to **DNS** at random (see *Presence*)
    - No lane assignment (sequential numbering as placeholders)
 
 ![Generate beach heats](assets/meet-beach-generate-heats.png)
+
+---
+
+### Presence (marshalling)
+
+Print the **Marshalling Check-in** sheet (Reports tab): one page per event, a tick box per entry. Athletes tick themselves in when they arrive.
+
+On the Heats tab, the **Present** column is the status: **present = not DNS**.
+
+- Unticking an athlete marks them **DNS** (absent)
+- Ticking an absent athlete brings them back — **refused when the event is full**: mark someone else absent first
+- A late entry into a full event starts as **DNS**
+- A heat cannot be validated while more athletes are still in the running than there are places
 
 ---
 
@@ -110,27 +124,14 @@ Position entry has a specialized UX:
 
 - **Duplicate position** → the two athletes' positions are **swapped** automatically
 - **Gap prevention** → you cannot enter a position greater than the total number of athletes who already have positions
+- **Place limit** → you cannot enter a position greater than the event's max entries
 - **Rank column** is hidden (position IS the result)
 
 ---
 
-## Finals — Qualification by Position
+## Finals
 
-### How Qualification Works
-
-For beach events with prelims + finals:
-
-1. After prelim positions are entered, navigate to the **Finales** tab
-2. Qualification is based on **best position** (lowest number = best)
-3. Athletes with position 1 in prelims rank highest
-
----
-
-### Generate Final Heats
-
-1. Click **Générer finales**
-2. Final heats are generated with qualified athletes
-3. Enter final positions the same way as prelims
+Beach prelims are handled on the beach: the app qualifies nobody. Enter the final positions directly (1 to N, see *Enter Positions*). Beach events are not converted to prelim + final in the app.
 
 ---
 
@@ -153,6 +154,11 @@ The reports tab works the same but shows:
 - Results by position (1st, 2nd, 3rd…) instead of times
 - Combined event standings (points based on position)
 - Club rankings
+
+Beach-only reports:
+- **Position Sheets** — one sheet per event, positions 1 to N (entries + 4 rows for late arrivals, never more than max entries) with a box to write the beach number
+- **Marshalling Check-in** — one page per event, a tick box per entry (see *Presence*)
+- **Beach Numbers** — list of beach numbers
 
 ![Beach reports](assets/meet-pool-reports.png)
 
