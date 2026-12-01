@@ -1586,7 +1586,9 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                               {lane}
                             </td>
                           )}
+                          {/* Non-breaking space keeps the row at full height now that beach rows have no lane-number cell */}
                           <td className="px-2 border-r border-gray-200 text-gray-300 italic" colSpan={10}>
+                            {' '}
                           </td>
                         </tr>
                       )
