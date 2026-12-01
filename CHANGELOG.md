@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.1] - 2026-12-01
+
+### 🔧 Chores
+
+- hide meets with no organizer (no invitation box when nothing is running) (`6879626`)
+
+### Other
+
+- Beach meets: final-only entry (one heat per event, place limit, presence, new reports) (#175) (`fe2a615`)
+- Integration test: import Meet in cleanup so the mapper resolves (`b026517`)
+- Integration test: self-invite meets list needs an organizer (`e1c251c`)
+- Beach template: Sprint 602 distance back to 0 (no heat generation) (`0cdf911`)
+
 ## [0.7.0] - 2026-11-30
 
 ### ✨ Features
