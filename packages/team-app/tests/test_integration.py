@@ -737,17 +737,37 @@ class TestSelfInvite:
             assert "id" in c
             assert "name" in c
 
-    def test_self_invite_meets_lists_open_meet_publicly(self, uploaded):
-        """Login screen's meet list: public, no auth, the open meet is in it
-        with its registration status fields."""
-        r = requests.get(f"{BASE_URL}/api/self-invite/meets", timeout=5)
-        r.raise_for_status()
-        meets = r.json()
-        assert isinstance(meets, list) and meets
-        assert any(m["registration_open"] for m in meets)
-        for m in meets:
-            assert set(m) == {"meet_id", "name", "place", "start_date", "meet_type",
-                              "registration_open", "closure_date"}
+    def test_self_invite_meets_lists_open_meet_publicly(self, uploaded, clubs, admin_headers):
+        """Login screen's meet list: public, no auth. A meet appears only once
+        it has an organizer (nobody to invite coaches otherwise); it then
+        carries its registration status fields."""
+        try:
+            r = requests.get(f"{BASE_URL}/api/self-invite/meets", timeout=5)
+            r.raise_for_status()
+            assert r.json() == []  # no organizer yet -> nothing offered
+
+            r = requests.post(f"{BASE_URL}/api/admin/set-organizer",
+                              json={"club_id": clubs[0]["id"]}, headers=admin_headers, timeout=5)
+            assert r.status_code == 200
+
+            r = requests.get(f"{BASE_URL}/api/self-invite/meets", timeout=5)
+            r.raise_for_status()
+            meets = r.json()
+            assert isinstance(meets, list) and meets
+            assert any(m["registration_open"] for m in meets)
+            for m in meets:
+                assert set(m) == {"meet_id", "name", "place", "start_date", "meet_type",
+                                  "registration_open", "closure_date"}
+        finally:
+            # No public endpoint clears organizer_club_id — same escape hatch
+            # as test_organizer_club_gets_organizer_role_in_meets.
+            exec_in_backend(
+                "from app.database import SessionLocal\n"
+                "from app.models import MeetConfig\n"
+                "db = SessionLocal()\n"
+                "db.query(MeetConfig).filter(MeetConfig.name == 'organizer_club_id').delete()\n"
+                "db.commit()\n"
+            )
 
     def test_self_invite_requires_club_id(self):
         r = requests.post(f"{BASE_URL}/api/self-invite",
