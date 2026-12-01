@@ -764,6 +764,7 @@ class TestSelfInvite:
             exec_in_backend(
                 "from app.database import SessionLocal\n"
                 "from app.models import MeetConfig\n"
+                "from app.models_team import Meet\n"
                 "db = SessionLocal()\n"
                 "db.query(MeetConfig).filter(MeetConfig.name == 'organizer_club_id').delete()\n"
                 "db.commit()\n"
