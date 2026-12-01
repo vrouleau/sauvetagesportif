@@ -1382,6 +1382,10 @@ def self_invite_meets(db: Session = Depends(get_db)):
         name = _get_meet_config(db, m.meetsid, "meet_name") or m.name
         if not name and event_count == 0:
             continue
+        # No organizer = nobody to invite coaches to (meet closed, next one not
+        # started): not a competition coaches can join, so don't list it.
+        if not _get_organizer_club_id(db, meetsid=m.meetsid):
+            continue
         start = m.mindate
         if start is None:
             first = (

@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent / "backend"))
 
 from app.models import Base, SwimSession  # noqa: E402
 from app.models_team import Meet as TeamMeet  # noqa: E402
-from app.meet_config import _set_meet_config  # noqa: E402
+from app.meet_config import _set_meet_config, _set_organizer_club_id  # noqa: E402
 from app.routers.api import self_invite_meets  # noqa: E402
 
 
@@ -51,7 +51,10 @@ def test_lists_active_meets_with_status_fields_and_skips_archived_and_empty():
             TeamMeet(meetsid=2, name="Archivé 2025", meetstate=3, registration_open=False),
             TeamMeet(meetsid=3, name="Régional", meetstate=0, registration_open=False),
             TeamMeet(meetsid=4, name=None, meetstate=0, registration_open=False),  # post-reset stub
+            TeamMeet(meetsid=5, name="Sans organisateur", meetstate=0, registration_open=True),
         ])
+        _set_organizer_club_id(db, 10, meetsid=1)
+        _set_organizer_club_id(db, 10, meetsid=3)
         _set_meet_config(db, 1, "closure_date", "2026-11-20")
         db.commit()
 
@@ -80,6 +83,7 @@ def test_start_date_falls_back_to_first_session_and_name_to_meet_config():
         db.add(TeamMeet(meetsid=1, name=None, meetstate=0, registration_open=True))
         db.add(SwimSession(meetsid=1, startdate=datetime(2027, 2, 14)))
         _set_meet_config(db, 1, "meet_name", "Invitation hivernale")
+        _set_organizer_club_id(db, 10, meetsid=1)
         db.commit()
 
         [m] = self_invite_meets(db=db)
