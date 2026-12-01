@@ -26,6 +26,7 @@ Run from the **repo root**; `scripts/run-python.js` picks `python3` / `python` /
 
 ## Structure rules shared by `gen:entries` and `gen:team-backup`
 - Events and their age groups come from the rulebook table `POOL_EVENT_BRACKETS` / `BEACH_EVENT_BRACKETS` in `generate_entries_lxf.py`: **fix that table when a rule changes** (e.g. 100m Portage mannequin plein + palmes and 200m Sauveteur d'acier are 15-18 / 19+ only). Entries only go to age groups the event has.
+- **Age brackets never mix across Junior events**: 10-, 11-12 and 13-14 are always disjoint (`BRACKET_GROUPS`) — a style open to several of them gets one event per bracket (10- open/ALL, the others split M/F), and only 15-18 + Open (19+) share an event. Relays follow the same split; SERC (530) is the only unrestricted event. `test_junior_age_brackets_never_share_an_event` guards it.
 - **Prelim → Final by heat count**: an individual event needing more than 6 heats (`ceil(entries / --lanes)`, `MAX_TIMED_FINAL_HEATS`, lanes default 8) becomes a Prelim + Final; otherwise a Finale directe. Relays are never split, and **beach events never are**: beach prelims are run on the beach, the app only handles the final (one heat, `maxentries` places). The beach event catalog (`BEACH_EVENTS`) is a copy of `config/template_beach.lxf`; `test_beach_event_catalog_matches_the_shipped_template` fails when they drift.
 - Age = age on Dec 31 of the competition year (`age-groups` skill).
 

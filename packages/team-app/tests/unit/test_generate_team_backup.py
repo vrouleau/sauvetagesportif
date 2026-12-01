@@ -172,6 +172,24 @@ def test_beach_backup_is_built(tmp_path):
     assert _meetvalues(db)["ALLOWUPCATEGORY"] == "T"
 
 
+@pytest.mark.parametrize("meet_type", ["pool", "beach"])
+def test_junior_age_brackets_never_share_an_event(tmp_path, meet_type):
+    """10-, 11-12 and 13-14 are always disjoint: no event mixes two of them, or a Junior bracket
+    with Senior (15-18 / 19+, which do share). Only SERC (530, unrestricted) is exempt."""
+    db, _ = _build(tmp_path, f"disjoint_{meet_type}.db", meet_type=meet_type, clubs=6, athletes=200)
+    by_event: dict[int, list[tuple[int, int]]] = {}
+    for eventid, amin, amax in _rows(db, "SELECT g.swimeventid, g.agemin, g.agemax FROM agegroup g "
+                                        "JOIN swimevent e ON e.swimeventid = g.swimeventid WHERE e.swimstyleid <> ?", SERC):
+        by_event.setdefault(eventid, []).append((amin, amax))
+    assert by_event
+    for eventid, groups in by_event.items():
+        juniors = [g for g in groups if g[1] is not None and 0 <= g[1] <= 14]
+        seniors = [g for g in groups if g not in juniors]
+        assert len(juniors) <= 1, f"event {eventid} mixes Junior brackets: {groups}"
+        assert not (juniors and seniors), f"event {eventid} mixes Junior and Senior: {groups}"
+        assert {g[0] for g in seniors} <= {15, 19}, f"event {eventid}: {groups}"
+
+
 def test_beach_event_catalog_matches_the_shipped_template():
     """The generators' beach catalog is a copy of config/template_beach.lxf: it must not drift
     again (601/602 went 16 -> 0 -> 16 by hand)."""
