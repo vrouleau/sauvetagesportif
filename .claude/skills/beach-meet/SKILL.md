@@ -18,9 +18,9 @@ Beach events are **ranked** (1st, 2nd, 3rd) instead of **timed**. Positions are 
 |--------|------|-------|
 | Results | Time in ms | Position integer (×1000 ms) |
 | Lanes | Center-out assignment | No lanes (sequential numbering) |
-| Heat capacity | `session.lanemax - lanemin + 1` | `swimevent.maxentries` or `swimstyle.distance` |
+| Heat capacity | `session.lanemax - lanemin + 1` | One heat per event; `swimevent.maxentries` (else `distance`, else 16) = number of places (position limit) |
 | Heat seeding | By entry time (circle/pyramid/straight) | Random assignment |
-| Finals qualification | Fastest prelim time | Best prelim position (lowest) |
+| Prelims | In the app | Run on the beach; only the final is entered |
 | Timing input | `M:SS.cc` | Integer position |
 | Scanner/OCR tabs | Visible | Hidden |
 | Best times | Stored and displayed | Skipped |
@@ -57,9 +57,25 @@ Display: HeatsPage, "Identifiants plage" PDF report.
 Concurrency note: beach-number assignment uses `SELECT MAX+1` without locking; safe only because a single station changes event structure per meet.
 
 ## Position entry UX (HeatsPage)
-- Click empty cell → pre-fills next available position, text selected for override.
+- Click empty cell → pre-fills next available position, text selected for override (blank once the limit is reached).
 - Duplicate position → **swaps** the two athletes' positions.
 - Gap prevention: can't enter a position > total athletes with positions.
-- Rank column hidden (position IS the result).
+- **Place limit**: can't enter a position > the event limit (`maxentries`, else `distance`, else 16; 0 = none). UI (`HeatsPage.saveEdit`, also refuses a cascade past it) and backend (`saveResult`, `assertBeachPositionAllowed`). The heat list exposes it as `positionLimit`.
+- Rank column hidden (position IS the result). Rows show every entry even when a heat holds more than the limit (the extra rows are amber, see below). The placeholder lane column is hidden; the identifier leads.
+
+## Places in the heat (marshalling workflow)
+A beach event is one heat holding **everybody registered**, even past the limit; nothing is marked DNS automatically. Marshalling decides:
+- Not marshalled → **"Retirer de la série"** (the entry stays registered, just out of the heat; it is not in the results export).
+- Marshalled but did not show → **DNS**.
+- Late arrival / put back → **"Ajouter"** (late-entry popup, searchable by beach number). `addLateEntry` reuses the athlete's existing unseeded entry — no duplicate row.
+- HeatsPage shows "N / M places" (N = entries in the heat not DNS/WDR); while N > M the counter and the rows past the Mth in the displayed (bib) order are amber. Taking entries out makes them go away.
+- Guards: `validateHeat/Event/Session` refuse while N > M (`assertBeachHeatsWithinLimit`); a position above M is refused; un-marking a DNS into a full heat is refused (UI `setStatus`, backend `assertBeachRoomToReturn`). Other edits are never blocked.
+
+## Beach reports (Reports tab)
+- **Fiches positions** (`positionSheets.ts`): one sheet per event, rows = entries + 4, capped at the limit, pages of 16 rows. IPC `timing:generate-position-sheets(eventIds, lang)`.
+- **Présences marshalling** (`marshallingSheets.ts`): one page per event, tick box per registered athlete/team, built from registrations. IPC `timing:generate-marshalling-sheets(eventIds, lang)`.
+- **Identifiants plage**: the bib list.
+
+Test data: `gen:team-backup --type beach` (roster carry-over works), `gen:results` on a beach DB makes ~10 % no-show DNS then trims to the limit (`test-data-generators` skill).
 
 More: `meet-app-details.md` (original beach number notes, tests).

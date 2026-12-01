@@ -129,6 +129,8 @@ src/renderer/src/
 | `timing:validate-scan` | Accept times → write to swimresult; optional flag `{status: DNS/DNF/DSQ, dsqCode}` writes the status instead (times optional) |
 | `timing:generate-sheets` | Generate timing sheet HTML for a list of event ids (Reports tab) |
 | `timing:generate-blank-sheets` | Blank (hand-identified, no barcode) timing sheet HTML |
+| `timing:generate-position-sheets` | Beach position entry sheets HTML for a list of event ids (Reports tab): one sheet per event, entries + 4 rows, capped at the position limit |
+| `timing:generate-marshalling-sheets` | Beach marshalling check-in sheets HTML for a list of event ids (Reports tab): one page per event, a tick box per registered athlete/team |
 | `timing:find-blank-targets` | Entries seeded at a blank sheet's event/heat/lane |
 | `timing:set-gemini-background` | Enable/disable background Gemini processing |
 | `timing:get-gemini-key` | Get masked API keys |

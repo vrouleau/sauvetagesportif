@@ -46,15 +46,14 @@ What it generates:
     the brackets the rulebook actually assigns it to -- see
     POOL_EVENT_BRACKETS / BEACH_EVENT_BRACKETS below, sourced from
     docs/Reglements-Competitions-Sauvetage-Sportif-Quebec-Edition-Septembre-
-    2025.pdf §5. The three Junior brackets (10-, 11-12, 13-14) essentially
-    never share a swimstyleid with each other (each has its own distance/
-    technique variant); 15-18 and Open always share theirs (the rulebook
-    treats them as one "15-18 ans, Senior et Maîtres" program). A couple of
-    Junior exercises are explicitly combined by rule where a footnote says
-    so, and SERC is unrestricted.
+    2025.pdf §5. The three Junior brackets (10-, 11-12, 13-14) are ALWAYS
+    disjoint: they never share an event, so a style open to several of them
+    gets one event per bracket (BRACKET_GROUPS). Only 15-18 and Open share an
+    event (the rulebook treats them as one "15-18 ans, Senior et Maîtres"
+    program). SERC is unrestricted: one event for everybody.
   - Individual (relaycount=1) events are gender-split: the "10-" bracket
-    stays a single open (gender=ALL) event, every other bracket the style is
-    open to gets separate M and F events instead -- matches
+    stays a single open (gender=ALL) event, every other bracket group the
+    style is open to gets separate M and F events instead -- matches
     config/combined-events-config.json's own per-gender "garçons"/"filles"
     categories for 11-12/13-14/15-18/Open (an always-ALL event can never
     feed those, leaving most of Résultat Combiné/Classement au points empty).
@@ -166,8 +165,8 @@ POOL_EVENTS = [
 SERC_EVENT = (1105, 21, 21, 530, "SERC", 0, 4)
 
 BEACH_EVENTS = [
-    (6001, 1, 1, 601, "Drapeau Sur Plage", 0, 1),
-    (6003, 2, 2, 602, "Sprint Sur Plage 90m", 0, 1),
+    (6001, 1, 1, 601, "Drapeau Sur Plage", 16, 1),
+    (6003, 2, 2, 602, "Sprint Sur Plage 90m", 16, 1),
     (6005, 3, 3, 603, "Surf Ski 800m", 16, 1),
     (6007, 4, 4, 604, "Relais Sprint  Sur Plage 4x90m", 10, 4),
     (6009, 5, 5, 605, "Aquaplane 200m", 16, 1),
@@ -204,16 +203,27 @@ SERC_SWIMSTYLE_ID = 530
 # ── Event -> eligible age brackets ──────────────────────────────────────────
 # Each swimstyleid is a distinct distance/technique variant tied to specific age
 # brackets by the rulebook (docs/Reglements-Competitions-Sauvetage-Sportif-Quebec-
-# Edition-Septembre-2025.pdf): pool §5.2/5.4-5.14, beach §5.15-5.27. The three
-# Junior brackets (10-, 11-12, 13-14) each get their own event for most exercises;
-# a few Junior exercises are explicitly shared by rule (10-+11-12 on the easier
-# obstacle/carry/tow/throw variants; beach Beach Flags/Sprint/Course-
-# Nage-Course are shared by all three). 15-18 and Open (Senior) always share their
-# events -- §5.1/5.15 present them as a single "15-18 ans, Senior et Maîtres"
-# program throughout, distinct from the Junior program. SERC (530) is unrestricted
+# Edition-Septembre-2025.pdf): pool §5.2/5.4-5.14, beach §5.15-5.27. A style lists the
+# brackets that may ENTER it; whether they share one event is decided by BRACKET_GROUPS
+# (below): the three Junior brackets (10-, 11-12, 13-14) are always disjoint -- each
+# gets its own event even when the style is open to several of them (500: 10- and
+# 11-12 swim the same exercise in two events, 601/602: three Junior events plus
+# one Senior event). 15-18 and Open (Senior) always share their events -- §5.1/5.15
+# present them as a single "15-18 ans, Senior et Maîtres" program, distinct from the
+# Junior program. SERC (530) is unrestricted
 # (docs/RELAY_TEAM_RULES.md). Some exercises (Sauveteur d'acier, Sauvetage combiné,
 # the pool team relays, Surf Ski, Sauveteur océanique for 10-, Sauvetage avec
 # aquaplane/bouée tube) simply have no Junior/10- entry at all per the rulebook.
+# Age brackets that may share ONE event: 10-, 11-12 and 13-14 are always disjoint (an event
+# never mixes them, nor mixes a Junior bracket with Senior); only 15-18 and Open share.
+BRACKET_GROUPS: list[list[str]] = [["10-"], ["11-12"], ["13-14"], ["15-18", "Open"]]
+
+
+def disjoint_bracket_groups(brackets: list[str]) -> list[list[str]]:
+    """Splits the brackets a style is open to into the groups that each get their own event."""
+    return [[b for b in group if b in brackets] for group in BRACKET_GROUPS if any(b in brackets for b in group)]
+
+
 POOL_EVENT_BRACKETS: dict[int, list[str]] = {
     500: ["10-", "11-12"],                    # Nage avec obstacles 50m -- §5.4.1
     501: ["13-14"],                           # Nage avec obstacles 100m -- §5.4.2
@@ -537,29 +547,23 @@ class EntriesGenerator:
             catalog.insert(len(catalog) - 1, SERC_EVENT)
         event_brackets = EVENT_BRACKETS[self.meet_type]
 
-        # Expand each relaycount=1 catalog row into its gender-specific sub-events:
-        # the "10-" bracket stays a single open (ALL) event -- real competitions run
-        # young kids together, and config/combined-events-config.json's own "10 ans
-        # et moins" category is gender=0 (combined). Every other bracket the style is
-        # open to gets split into separate M and F events instead, matching that same
-        # config's per-gender categories for 11-12/13-14/15-18/Open -- an event that's
-        # always gender=ALL can never feed a "garçons"/"filles" combined-results
-        # category, which otherwise leaves 8 of 10 categories permanently empty.
+        # Expand each catalog row into its sub-events. Age brackets are split into the disjoint
+        # groups of BRACKET_GROUPS first (10-, 11-12 and 13-14 never share an event; 15-18 and
+        # Open do). Then, for individual (relaycount=1) events, the "10-" group stays a single
+        # open (ALL) event -- real competitions run young kids together, and
+        # config/combined-events-config.json's own "10 ans et moins" category is gender=0
+        # (combined) -- while every other group gets separate M and F events, matching that same
+        # config's per-gender categories for 11-12/13-14/15-18/Open (an event that's always
+        # gender=ALL can never feed a "garçons"/"filles" combined-results category). Relay and
+        # pair events keep their single gender, one event per group. SERC is unrestricted: one
+        # event for everybody.
         # (eventid, number, name, swimstyleid, distance, relaycount, gender, brackets)
         expanded: list[tuple[int, int, str, int, int, int, str, list[str]]] = []
         next_split_eventid = SPLIT_EVENTID_BASE[self.meet_type]
         number = 1
         for (eventid, _number, _order, swimstyleid, name, distance, relaycount) in catalog:
             brackets = event_brackets[swimstyleid]
-
-            if relaycount != 1:
-                gender = RELAY_GENDER.get(swimstyleid, "MIXED") if relaycount == 4 else "ALL"
-                expanded.append((eventid, number, name, swimstyleid, distance, relaycount, gender, brackets))
-                number += 1
-                continue
-
-            open_brackets = [b for b in brackets if b == "10-"]
-            gendered_brackets = [b for b in brackets if b != "10-"]
+            groups = [list(brackets)] if swimstyleid == SERC_SWIMSTYLE_ID else disjoint_bracket_groups(brackets)
 
             # The original catalog eventid goes to the first sub-event produced
             # (whichever that is); any further sub-event mints a fresh id.
@@ -573,14 +577,18 @@ class EntriesGenerator:
                 next_split_eventid += 1
                 return next_split_eventid - 1
 
-            if open_brackets:
-                expanded.append((next_eventid(), number, name, swimstyleid, distance, relaycount, "ALL", open_brackets))
-                number += 1
-            for g in ("M", "F"):
-                if not gendered_brackets:
-                    continue
-                expanded.append((next_eventid(), number, name, swimstyleid, distance, relaycount, g, gendered_brackets))
-                number += 1
+            for group in groups:
+                if relaycount != 1:
+                    gender = RELAY_GENDER.get(swimstyleid, "MIXED") if relaycount == 4 else "ALL"
+                    expanded.append((next_eventid(), number, name, swimstyleid, distance, relaycount, gender, group))
+                    number += 1
+                elif group == ["10-"]:
+                    expanded.append((next_eventid(), number, name, swimstyleid, distance, relaycount, "ALL", group))
+                    number += 1
+                else:
+                    for g in ("M", "F"):
+                        expanded.append((next_eventid(), number, name, swimstyleid, distance, relaycount, g, group))
+                        number += 1
 
         # Every event starts as a Finale directe (TIM); assign_rounds() turns the big
         # individual ones into Prelim+Final once the entries (and so the heat counts)
@@ -597,7 +605,9 @@ class EntriesGenerator:
         """Turns an individual event into a Prelim+Final pair when its entries would
         need more than `max_timed_final_heats` heats (ceil(entries / lanes), all age
         groups together -- both apps default to COMBINEAGEGROUPS=T); otherwise it stays
-        a Finale directe (TIM). Relay/pair events never split. Entries target the
+        a Finale directe (TIM). Relay/pair events never split, and neither does any beach
+        event: beach prelims are run on the beach, the app only handles the final (one heat,
+        `maxentries` places). Entries target the
         prelim/TIM eventid, so event ids don't change -- only the FIN event and its age
         groups are allocated here. Returns {eventid: heat count} for every individual event."""
         entries_per_event: dict[int, int] = {}
@@ -608,7 +618,7 @@ class EntriesGenerator:
             if ev.relaycount != 1:
                 continue
             heats[ev.eventid] = -(-entries_per_event.get(ev.eventid, 0) // max(lanes, 1))
-            if heats[ev.eventid] > max_timed_final_heats and ev.final_eventid is None:
+            if self.meet_type != "BEACH" and heats[ev.eventid] > max_timed_final_heats and ev.final_eventid is None:
                 ev.round = "PRE"
                 ev.final_eventid = self._next_final_eventid
                 self._next_final_eventid += 1
@@ -861,6 +871,9 @@ def round_summary(gen: EntriesGenerator) -> str:
     """One-line-per-split description of the Prelim+Final decision (needs build_lxf to have run)."""
     heats = getattr(gen, "heats_per_event", {})
     total = len(gen.events)
+    if gen.meet_type == "BEACH":
+        return (f"  {total} beach events (all Finale directe: beach prelims are run on the beach, "
+                f"the app only enters the final)")
     split = [e for e in gen.events if e.final_eventid is not None]
     lines = [f"  {total} {gen.meet_type.lower()} events ({len(split)} split into Prelim+Final "
              f"[> {MAX_TIMED_FINAL_HEATS} heats], {total - len(split)} Finale directe)"]

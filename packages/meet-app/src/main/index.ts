@@ -89,7 +89,8 @@ import {
 import { applyScanFlag, type ScanFlag } from './scanResultFlag'
 import { generateTimingSheetsHtml, generateBlankTimingSheetsHtml, buildTimingSheetPages } from './timingSheets'
 import { isBlankScan, findBlankSheetCandidates, findBlankSheetAlternatives, listEventLabels } from './blankTimingSheet'
-import { generatePositionSheetsHtml, type PositionSheetEvent, type PositionSheetHeat } from './positionSheets'
+import { generatePositionSheetsHtml, type PositionSheetEvent } from './positionSheets'
+import { generateMarshallingSheetsHtml, buildMarshallingEvents } from './marshallingSheets'
 import { type OcrEngine } from './ocrEngine'
 import { startGeminiBackground, setGeminiBackgroundEnabled, isGeminiBackgroundEnabled, resetGeminiAttempted, recognizeScan } from './geminiBackground'
 import { GeminiOcrEngine, getCurrentGeminiTier, loadGeminiKeys, saveGeminiKeys } from './ocrGemini'
@@ -657,7 +658,7 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
   const teamsByEvent: Record<string, Array<{
     id: number; teamNumber: string; teamName: string | null
     ageGroup?: string
-    members: Array<{ position: number; athleteId: number | null; athleteName: string | null }>
+    members: Array<{ position: number; athleteId: number | null; athleteName: string | null; beachNumber?: string }>
     clubId?: number; clubName?: string; hc?: boolean; entryTimeMs?: number | null
   }>> = {}
 
@@ -688,11 +689,11 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
 
   // Load all relay positions for these relays
   const relayIds = relays.map(r => r.relayid)
-  let positions: Array<{ relayid: number; relaynumber: number; athleteid: number; firstname: string | null; lastname: string | null }> = []
+  let positions: Array<{ relayid: number; relaynumber: number; athleteid: number; firstname: string | null; lastname: string | null; beachnumber: string | null }> = []
   if (relayIds.length > 0) {
     const rph = relayIds.map(() => '?').join(',')
     positions = db.prepare(`
-      SELECT rp.relayid, rp.relaynumber, rp.athleteid, a.firstname, a.lastname
+      SELECT rp.relayid, rp.relaynumber, rp.athleteid, a.firstname, a.lastname, a.nameprefix AS beachnumber
       FROM relayposition rp
       LEFT JOIN athlete a ON rp.athleteid = a.athleteid
       WHERE rp.relayid IN (${rph})
@@ -756,7 +757,7 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
 
     // Build members list (fill empty positions)
     const relayPositions = positionsByRelay.get(r.relayid) ?? []
-    const members: Array<{ position: number; athleteId: number | null; athleteName: string | null }> = []
+    const members: Array<{ position: number; athleteId: number | null; athleteName: string | null; beachNumber?: string }> = []
     for (let pos = 1; pos <= relaycount; pos++) {
       const rp = relayPositions.find(p => p.relaynumber === pos)
       if (rp) {
@@ -764,6 +765,7 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
           position: pos,
           athleteId: rp.athleteid,
           athleteName: rp.lastname || rp.firstname ? `${rp.lastname ?? ''}, ${rp.firstname ?? ''}` : null,
+          beachNumber: rp.beachnumber || undefined,
         })
       } else {
         members.push({ position: pos, athleteId: null, athleteName: null })
@@ -804,11 +806,11 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
   }
 
   // 5. Compute eligible athletes per event/ageCode
-  type EligibleEntry = { id: number; name: string; gender: 'M' | 'F'; ageGroup?: string; realAgeGroup?: string }
+  type EligibleEntry = { id: number; name: string; beachNumber?: string; gender: 'M' | 'F'; ageGroup?: string; realAgeGroup?: string }
   const eligibleAthletes: Record<string, EligibleEntry[]> = {}
 
   // Get all athletes (filtered by club if specified)
-  let athleteQuery = `SELECT athleteid, clubid, firstname, lastname, gender, birthdate, externalid FROM athlete`
+  let athleteQuery = `SELECT athleteid, clubid, firstname, lastname, gender, birthdate, externalid, nameprefix FROM athlete`
   const athleteParams: unknown[] = []
   if (clubId != null) {
     athleteQuery += ` WHERE clubid = ?`
@@ -819,6 +821,7 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
   const athletes = db.prepare(athleteQuery).all(...athleteParams) as Array<{
     athleteid: number; clubid: number | null; firstname: string | null; lastname: string | null
     gender: number | null; birthdate: string | number | null; externalid: string | number | null
+    nameprefix: string | null
   }>
 
   // Up-categorized athletes (team-app wrote a shifted birthdate, #150): their real
@@ -854,6 +857,7 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
         eligible.push({
           id: ath.athleteid,
           name: `${ath.lastname ?? ''}, ${ath.firstname ?? ''}`,
+          ...(ath.nameprefix ? { beachNumber: ath.nameprefix } : {}),
           gender: athGender,
           ageGroup: regGroup,
           ...(regGroup && realGroup && realGroup !== regGroup ? { realAgeGroup: realGroup } : {}),
@@ -1242,8 +1246,13 @@ ipcMain.handle('db:swap-relay-lanes', async (_event, relayIdA: number, heatIdA: 
 })
 
 ipcMain.handle('db:add-late-entry', async (_event, athleteId: number, eventId: number, heatId: number, lane: number, entryTime: number | null) => {
-  const id = await addLateEntry(athleteId, eventId, heatId, lane, entryTime)
-  return { ok: true, swimresultId: id }
+  // Refusals (no admissible age category, validated heat…) go back to the page as a message, not a console error
+  try {
+    const id = await addLateEntry(athleteId, eventId, heatId, lane, entryTime)
+    return { ok: true, swimresultId: id }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
 })
 
 ipcMain.handle('db:available-athletes-for-event', async (_event, eventId: number) => {
@@ -2158,46 +2167,61 @@ ipcMain.handle('timing:generate-blank-sheets', (_event, pageCount?: number) => {
   }
 })
 
-ipcMain.handle('timing:generate-position-sheets', async (_event, sessionId: number) => {
+ipcMain.handle('timing:generate-position-sheets', async (_event, eventIds: number[], lang?: string) => {
   try {
-    const genderLabel = (g: 'ALL' | 'M' | 'F' | 'X'): string => (g === 'ALL' ? 'Tous' : g === 'M' ? 'Masculin' : g === 'F' ? 'Féminin' : 'Mixte')
+    const l = lang === 'en' ? 'en' : 'fr'
+    const genderLabel = (g: 'ALL' | 'M' | 'F' | 'X'): string => l === 'en'
+      ? (g === 'ALL' ? 'All' : g === 'M' ? 'Men' : g === 'F' ? 'Women' : 'Mixed')
+      : (g === 'ALL' ? 'Tous' : g === 'M' ? 'Masculin' : g === 'F' ? 'Féminin' : 'Mixte')
 
-    // Lowest member beach number for a relay team, so relay rows sort alongside individual ones
-    const sortKeyOf = (identifier: string): string => identifier.split('/')[0]
-
+    const wanted = new Set(eventIds)
     const sessions = await getHeatListSessions()
-    const session = sessions.find((s) => s.id === sessionId)
-    if (!session) return { ok: true, html: generatePositionSheetsHtml([]) }
 
+    // One sheet per event (a beach event is a single heat): registered entries + late rows,
+    // capped at the event's position limit. Needs the heats generated, like the timing sheets.
     const sheetEvents: PositionSheetEvent[] = []
-    for (const ev of session.events) {
-      if (ev.isAdmin) continue
-
-      const heats: PositionSheetHeat[] = []
-      for (const h of ev.heats) {
-        const identifiers = h.entries
-          .filter((e) => e.lane > 0)
-          .map((e) => (e.relayMembers && e.relayMembers.length > 0
-            ? e.relayMembers.filter((m) => m.beachNumber).map((m) => m.beachNumber!).join('/')
-            : e.beachNumber ?? ''))
-          .filter((id) => id !== '')
-          .sort((a, b) => sortKeyOf(a).localeCompare(sortKeyOf(b)))
-
-        if (identifiers.length === 0) continue
-        heats.push({ heatNumber: h.number, identifiers })
+    for (const session of sessions) {
+      for (const ev of session.events) {
+        if (ev.isAdmin || !wanted.has(ev.id)) continue
+        const entryCount = ev.heats.reduce((n, h) => n + h.entries.filter((e) => e.lane > 0).length, 0)
+        if (entryCount === 0) continue
+        sheetEvents.push({
+          eventNumber: ev.number,
+          eventName: l === 'en' ? ev.nameEn : ev.nameFr,
+          genderLabel: genderLabel(ev.gender),
+          entryCount,
+          maxPositions: ev.positionLimit,
+        })
       }
-
-      if (heats.length === 0) continue
-      sheetEvents.push({
-        eventNumber: ev.number,
-        eventName: ev.nameFr,
-        genderLabel: genderLabel(ev.gender),
-        heats,
-      })
     }
 
-    const html = generatePositionSheetsHtml(sheetEvents)
-    return { ok: true, html }
+    if (sheetEvents.length === 0) {
+      return {
+        ok: false,
+        error: l === 'en'
+          ? 'No entries to print: generate the heats of the selected events first.'
+          : 'Aucune inscription à imprimer : générez d\'abord les séries des épreuves sélectionnées.',
+      }
+    }
+    return { ok: true, html: generatePositionSheetsHtml(sheetEvents, l) }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+})
+
+ipcMain.handle('timing:generate-marshalling-sheets', async (_event, eventIds: number[], lang?: string) => {
+  try {
+    const l = lang === 'en' ? 'en' : 'fr'
+    const sessions = await getHeatListSessions()
+    const events = sessions.flatMap((s) => s.events)
+    const sheetEvents = buildMarshallingEvents(events, getEntriesByEvent(eventIds), eventIds, l)
+    if (sheetEvents.length === 0) {
+      return {
+        ok: false,
+        error: l === 'en' ? 'No entries to print for the selected events.' : 'Aucune inscription \u00e0 imprimer pour les \u00e9preuves s\u00e9lectionn\u00e9es.',
+      }
+    }
+    return { ok: true, html: generateMarshallingSheetsHtml(sheetEvents, l) }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }

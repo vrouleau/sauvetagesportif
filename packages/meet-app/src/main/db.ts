@@ -17,7 +17,7 @@
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
 import { assignLateBeachNumber } from './beachNumber'
-import { RS_DSQ, RS_EXH, decodeResultStatus, encodeResultStatus } from './resultStatus'
+import { RS_DSQ, RS_EXH, RS_DNS, RS_WDR, decodeResultStatus, encodeResultStatus } from './resultStatus'
 import { planQualification, FINAL_LETTERS } from './finalQualification'
 import { ROUND, phaseOfRound, roundFromPhase, roundFromRequest } from './rounds'
 import { COURSE, courseFromRequest, courseToName } from './courses'
@@ -335,6 +335,8 @@ export interface HeatListEventRow {
   gender: 'ALL' | 'M' | 'F' | 'X'
   distance: number
   maxEntries?: number | null
+  /** Beach only: highest finishing position that can be entered (maxentries, else distance, else 16); absent = no limit */
+  positionLimit?: number
   phase: 'Finale' | 'Eliminatoire' | 'Finale directe'
   isAdmin?: boolean
   scheduledTime?: string
@@ -745,6 +747,7 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
       gender: decodeGender(e.gender),
       distance: e.distance ?? 0,
       maxEntries: e.maxentries ?? null,
+      positionLimit: isBeachMeet && !isAdm ? (beachHeatCap(e.maxentries, e.distance) || undefined) : undefined,
       phase: decodePhase(e.round),
       isAdmin: isAdm,
       scheduledTime: formatDaytime(e.daytime),
@@ -990,6 +993,79 @@ function assertHeatIdNotValidated(db: ReturnType<typeof getLocalDb>, heatId: num
   }
 }
 
+/** True when this database holds a beach meet (MEET_TYPE = BEACH). */
+function isBeachDb(db: ReturnType<typeof getLocalDb>): boolean {
+  const row = db.prepare(`SELECT data FROM bsglobal WHERE name = 'MEET_TYPE'`).get() as { data: string } | undefined
+  return (row?.data || 'POOL').toUpperCase() === 'BEACH'
+}
+
+/** Highest finishing position an event accepts (maxentries, else distance, else 16); 0 = no limit. */
+function beachPositionLimit(db: ReturnType<typeof getLocalDb>, eventId: number): number {
+  const row = db.prepare(`
+    SELECT e.maxentries, ss.distance FROM swimevent e
+    LEFT JOIN swimstyle ss ON e.swimstyleid = ss.swimstyleid
+    WHERE e.swimeventid = ?
+  `).get(eventId) as { maxentries: number | null; distance: number | null } | undefined
+  return beachHeatCap(row?.maxentries, row?.distance)
+}
+
+/**
+ * Beach results are finishing positions (stored x1000 ms): refuse one above the event's limit —
+ * a final physically holds at most `maxentries` places. DNS/DNF/WDR carry no position and DSQ
+ * keeps a position that was valid when entered, so only a plain or EXH result is checked.
+ */
+function assertBeachPositionAllowed(
+  db: ReturnType<typeof getLocalDb>, table: 'swimresult' | 'relay', id: number,
+  swimtime: number | null, resultstatus: number | null,
+): void {
+  if (!swimtime || swimtime <= 0) return
+  if (resultstatus != null && resultstatus !== RS_EXH) return
+  if (!isBeachDb(db)) return
+  const idCol = table === 'relay' ? 'relayid' : 'swimresultid'
+  const ev = db.prepare(`SELECT swimeventid FROM ${table} WHERE ${idCol} = ?`).get(id) as { swimeventid: number | null } | undefined
+  if (!ev || ev.swimeventid == null) return
+  const limit = beachPositionLimit(db, ev.swimeventid)
+  const pos = Math.round(swimtime / 1000)
+  if (limit > 0 && pos > limit) {
+    throw new Error(`Position ${pos} > ${limit} (maximum de l'épreuve / event maximum).`)
+  }
+}
+
+/** Entries of a beach event that are in a heat and still in the running (not DNS/WDR): individuals + relay teams. */
+function beachInRunningCount(
+  db: ReturnType<typeof getLocalDb>, eventId: number, except?: { table: 'swimresult' | 'relay'; id: number },
+): number {
+  const count = (table: 'swimresult' | 'relay', idCol: string): number => {
+    const skip = except && except.table === table ? ` AND ${idCol} <> ${Number(except.id)}` : ''
+    const row = db.prepare(
+      `SELECT COUNT(*) AS c FROM ${table} WHERE swimeventid = ? AND heatid IS NOT NULL AND lane IS NOT NULL AND (resultstatus IS NULL OR resultstatus NOT IN (${RS_DNS}, ${RS_WDR}))${skip}`
+    ).get(eventId) as { c: number | string }
+    return Number(row.c)
+  }
+  return count('swimresult', 'swimresultid') + count('relay', 'relayid')
+}
+
+/**
+ * A beach heat holds at most `limit` entries in the running (not DNS/WDR). Un-marking a DNS (back
+ * into the running) when the heat already has all its places is refused: remove or mark somebody
+ * else first. Other edits are never blocked (an over-full heat stays editable).
+ */
+function assertBeachRoomToReturn(
+  db: ReturnType<typeof getLocalDb>, table: 'swimresult' | 'relay', id: number, newStatus: number | null,
+): void {
+  if (newStatus === RS_DNS || newStatus === RS_WDR) return
+  if (!isBeachDb(db)) return
+  const idCol = table === 'relay' ? 'relayid' : 'swimresultid'
+  const row = db.prepare(`SELECT swimeventid, resultstatus FROM ${table} WHERE ${idCol} = ?`).get(id) as
+    { swimeventid: number | null; resultstatus: number | null } | undefined
+  if (!row || row.swimeventid == null) return
+  if (row.resultstatus !== RS_DNS && row.resultstatus !== RS_WDR) return // not coming back
+  const limit = beachPositionLimit(db, row.swimeventid)
+  if (limit > 0 && beachInRunningCount(db, row.swimeventid, { table, id }) >= limit) {
+    throw new Error(`Épreuve complète (${limit} places) : marquez d'abord un autre inscrit absent. / Event full (${limit} places): mark someone else absent first.`)
+  }
+}
+
 export async function saveResult(
   swimresultId: number,
   finalTime: string | undefined,
@@ -1003,6 +1079,8 @@ export async function saveResult(
   assertHeatNotValidated(db, swimresultId)
   const swimtime = finalTime ? displayToMs(finalTime) : null
   const resultstatus = encodeResultStatus(status)
+  assertBeachPositionAllowed(db, 'swimresult', swimresultId, swimtime, resultstatus)
+  assertBeachRoomToReturn(db, 'swimresult', swimresultId, resultstatus)
   const reactiontime = reactionTimeSecs != null ? Math.round(reactionTimeSecs * 1000) : null
 
   db.prepare(
@@ -1126,15 +1204,22 @@ function _pushInvalidatedHeats(db: DbBackend, heatIds: number[]): void {
 
 // ── Write: heat lane management ───────────────────────────────────────────────
 
-/** Get athletes available for late entry in a specific event (not already seeded in any heat) */
-export async function getAvailableAthletesForEvent(eventId: number): Promise<Array<{
+/**
+ * Get athletes available for late entry in a specific event (not already seeded in any heat).
+ * Only athletes who may enter it: the same age-category rule `addLateEntry` applies (their own
+ * group, else the one category up when the meet allows it), so a wrong-category athlete is
+ * never offered.
+ */
+export async function getAvailableAthletesForEvent(eventId: number, injectedDb?: ReturnType<typeof getLocalDb>): Promise<Array<{
   id: number; lastName: string; firstName: string; clubCode: string; clubName: string; nation: string; entryTime: string | undefined
+  /** Beach number (bib), when assigned */
+  beachNumber?: string
 }>> {
-  const db = getLocalDb()
+  const db = injectedDb ?? getLocalDb()
   // Athletes who have an entry for this event but are NOT assigned to a heat,
   // OR athletes who have no entry at all for this event (truly late arrivals)
   const rows = db.prepare(`
-    SELECT a.athleteid, a.firstname, a.lastname, a.nation,
+    SELECT a.athleteid, a.firstname, a.lastname, a.nation, a.nameprefix AS beachnumber, a.birthdate,
            c.code AS clubcode, c.name AS clubname,
            r.entrytime
     FROM athlete a
@@ -1148,11 +1233,20 @@ export async function getAvailableAthletesForEvent(eventId: number): Promise<Arr
   `).all(eventId, eventId) as Array<{
     athleteid: number; firstname: string | null; lastname: string | null
     nation: string | null; clubcode: string | null; clubname: string | null
-    entrytime: number | null
+    entrytime: number | null; beachnumber: string | null; birthdate: string | number | null
   }>
 
-  return rows.map(r => ({
+  const ageGroups = db.prepare(
+    `SELECT agegroupid, agemin, agemax FROM agegroup WHERE swimeventid = ? ORDER BY sortcode`
+  ).all(eventId) as Array<{ agegroupid: number; agemin: number | null; agemax: number | null }>
+  const allowUp = upCategoryAllowed(db)
+  const eligible = ageGroups.length === 0
+    ? rows
+    : rows.filter(r => pickAgeGroupForAthlete(ageGroups, athleteMatchingAge(db, r.birthdate), allowUp) !== null)
+
+  return eligible.map(r => ({
     id: r.athleteid,
+    beachNumber: r.beachnumber || undefined,
     lastName: r.lastname ?? '',
     firstName: r.firstname ?? '',
     clubCode: r.clubcode ?? '',
@@ -1368,6 +1462,16 @@ export async function addLateEntry(
   const db = injectedDb ?? getLocalDb()
   assertHeatIdNotValidated(db, heatId)
 
+  // The athlete already has an entry in this event that is not in a heat (registered, then taken
+  // out with "Retirer de la série"): seat that entry again instead of creating a duplicate.
+  const existing = db.prepare(
+    `SELECT swimresultid FROM swimresult WHERE athleteid = ? AND swimeventid = ? AND heatid IS NULL ORDER BY swimresultid LIMIT 1`
+  ).get(athleteId, eventId) as { swimresultid: number } | undefined
+  if (existing) {
+    db.prepare(`UPDATE swimresult SET heatid = ?, lane = ? WHERE swimresultid = ?`).run(heatId, lane, existing.swimresultid)
+    return existing.swimresultid
+  }
+
   // Resolve the athlete's age-group bracket for this event by birthdate — mirrors the
   // fallback matching in the 'db:register' IPC handler (index.ts). Late entries skip the
   // normal registration flow entirely, so nothing else ever computes this for them; leaving
@@ -1432,6 +1536,8 @@ export async function saveRelayResult(
   assertRelayNotValidated(db, relayId)
   const swimtime = finalTime ? displayToMs(finalTime) : null
   const resultstatus = encodeResultStatus(status)
+  assertBeachPositionAllowed(db, 'relay', relayId, swimtime, resultstatus)
+  assertBeachRoomToReturn(db, 'relay', relayId, resultstatus)
   const reactiontime = reactionTimeSecs != null ? Math.round(reactionTimeSecs * 1000) : null
 
   db.prepare(
@@ -1456,8 +1562,10 @@ export async function removeRelayFromHeat(relayId: number): Promise<void> {
 }
 
 /** Assign a relay team to a specific heat and lane */
-export async function assignRelayToHeatLane(relayId: number, heatId: number, lane: number): Promise<void> {
-  const db = getLocalDb()
+export async function assignRelayToHeatLane(
+  relayId: number, heatId: number, lane: number, injectedDb?: ReturnType<typeof getLocalDb>,
+): Promise<void> {
+  const db = injectedDb ?? getLocalDb()
   assertHeatIdNotValidated(db, heatId)
   db.prepare(`UPDATE relay SET heatid=?, lane=? WHERE relayid=?`).run(heatId, lane, relayId)
 }
@@ -2193,10 +2301,15 @@ export async function generateHeats(eventId?: number, sessionId?: number, inject
 // ── Beach heat generation ─────────────────────────────────────────────────────
 
 /**
- * Beach mode heat generation:
- * - Max participants per heat = swimstyle.distance
- * - Random assignment (no seeding by time, no lanes)
- * - Athletes are shuffled and distributed into heats
+ * Beach mode heat generation. Beach prelims are run on the beach, outside the app: the app only
+ * handles the final, so every event gets exactly ONE heat holding all its entries (no splitting).
+ * - Entry order is random (no seeding by time, no lanes: sequential placeholder numbers)
+ * - The event's position limit (swimevent.maxentries, else swimstyle.distance, else 16; 0 = none) is
+ *   NOT a heat size and nothing is trimmed here: the heat holds everybody registered. The marshal
+ *   then removes from the heat whoever did not check in ("Retirer de la série"), adds latecomers
+ *   ("Ajouter") and marks DNS those who checked in but did not show; position entry (capped) and
+ *   heat validation (blocked while more are in the heat and in the running than places) keep it
+ *   within the limit.
  */
 function generateHeatsBeach(
   db: ReturnType<typeof getLocalDb>,
@@ -2247,37 +2360,23 @@ function generateHeatsBeach(
     // Delete existing heats for this event
     db.prepare(`DELETE FROM heat WHERE swimeventid=?`).run(evId)
 
-    let entryIds: number[]
+    let entries: Array<{ id: number; status: number | null }>
     if (isRelayEvent) {
       db.prepare(`UPDATE relay SET heatid=NULL, lane=NULL WHERE swimeventid=?`).run(evId)
-      entryIds = (db.prepare(
-        `SELECT relayid AS id FROM relay WHERE swimeventid=? ORDER BY relayid`
-      ).all(evId) as Array<{ id: number }>).map(r => r.id)
+      entries = db.prepare(
+        `SELECT relayid AS id, resultstatus AS status FROM relay WHERE swimeventid=? ORDER BY relayid`
+      ).all(evId) as Array<{ id: number; status: number | null }>
     } else {
       db.prepare(`UPDATE swimresult SET heatid=NULL, lane=NULL WHERE swimeventid=?`).run(evId)
-      entryIds = (db.prepare(
-        `SELECT swimresultid AS id FROM swimresult WHERE swimeventid=? ORDER BY swimresultid`
-      ).all(evId) as Array<{ id: number }>).map(r => r.id)
+      entries = db.prepare(
+        `SELECT swimresultid AS id, resultstatus AS status FROM swimresult WHERE swimeventid=? ORDER BY swimresultid`
+      ).all(evId) as Array<{ id: number; status: number | null }>
     }
+    const entryIds = entries.map(e => e.id)
 
-    // Heat size cap: swimevent.maxentries overrides swimstyle.distance. A cap of 0 means
-    // "no heat limit" (beach flags: one heat with everybody, order decided on the beach and
-    // entered as positions). An event with no entries still gets one empty heat so it
-    // shows on the schedule.
-    const cap = beachHeatCap(styleRow?.maxentries, styleRow?.distance)
-    if (entryIds.length === 0) {
-      if (cap === 0) {
-        const heatId = nextId('heat', 'heatid', db)
-        db.prepare(
-          `INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode)
-           VALUES (?, ?, 1, ${HEAT_SEEDED}, 100)`
-        ).run(heatId, evId)
-        totalHeats++
-      }
-      continue
-    }
-    const maxPerHeat = cap === 0 ? entryIds.length : cap
-
+    // Position limit: swimevent.maxentries overrides swimstyle.distance; 0 = no limit.
+    // Always ONE heat, even for an event with no entries (so it shows on the schedule).
+    const limit = beachHeatCap(styleRow?.maxentries, styleRow?.distance)
 
     // Shuffle entries randomly (Fisher-Yates)
     const shuffled = [...entryIds]
@@ -2286,37 +2385,23 @@ function generateHeatsBeach(
       ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
     }
 
-    // Distribute into heats — balanced evenly across heats
-    const numHeats = Math.ceil(shuffled.length / maxPerHeat)
-    // Distribute evenly: each heat gets roughly the same number
-    const baseSize = Math.floor(shuffled.length / numHeats)
-    const remainder = shuffled.length % numHeats
+    const heatId = nextId('heat', 'heatid', db)
+    db.prepare(
+      `INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode)
+       VALUES (?, ?, 1, ${HEAT_SEEDED}, 100)`
+    ).run(heatId, evId)
+    totalHeats++
 
     const updateEntry = db.prepare(
       isRelayEvent
         ? `UPDATE relay SET heatid=?, lane=? WHERE relayid=?`
         : `UPDATE swimresult SET heatid=?, lane=? WHERE swimresultid=?`
     )
-
-    let idx = 0
-    for (let h = 0; h < numHeats; h++) {
-      const heatSize = baseSize + (h < remainder ? 1 : 0)
-      const heatId = nextId('heat', 'heatid', db)
-      const heatNumber = h + 1
-
-      db.prepare(
-        `INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode)
-         VALUES (?, ?, ?, ${HEAT_SEEDED}, ?)`
-      ).run(heatId, evId, heatNumber, heatNumber * 100)
-      totalHeats++
-
-      for (let i = 0; i < heatSize; i++) {
-        const entryId = shuffled[idx++]
-        // No lane assignment for beach — use sequential number as placeholder
-        updateEntry.run(heatId, i + 1, entryId)
-        totalAssigned++
-      }
-    }
+    shuffled.forEach((entryId, i) => {
+      // No lane assignment for beach — use sequential number as placeholder
+      updateEntry.run(heatId, i + 1, entryId)
+      totalAssigned++
+    })
   }
   for (const evId of eventIds) fillHeatAgeGroups(db, evId)
 
@@ -3011,9 +3096,36 @@ export async function updateAgeGroup(agegroupId: number, data: AgeGroupUpdate, i
 
 const _SESSION_HEATS = `swimeventid IN (SELECT swimeventid FROM swimevent WHERE swimsessionid = ? AND internalevent = 'F')`
 
+/**
+ * Beach: a heat can only be validated when no more entries than the event's position limit are
+ * still in the running (not DNS/WDR) — the marshal marks the absentees DNS first.
+ */
+function assertBeachHeatsWithinLimit(db: DbBackend, heatIds: number[]): void {
+  if (heatIds.length === 0 || !isBeachDb(db as ReturnType<typeof getLocalDb>)) return
+  for (const heatId of heatIds) {
+    const heat = db.prepare(`SELECT swimeventid FROM heat WHERE heatid = ?`).get(heatId) as { swimeventid: number } | undefined
+    if (!heat) continue
+    const limit = beachPositionLimit(db as ReturnType<typeof getLocalDb>, heat.swimeventid)
+    if (limit <= 0) continue
+    const inRunning = (db.prepare(`
+      SELECT (SELECT COUNT(*) FROM swimresult WHERE heatid = ? AND lane IS NOT NULL AND (resultstatus IS NULL OR resultstatus NOT IN (${RS_DNS}, ${RS_WDR})))
+           + (SELECT COUNT(*) FROM relay WHERE heatid = ? AND lane IS NOT NULL AND (resultstatus IS NULL OR resultstatus NOT IN (${RS_DNS}, ${RS_WDR}))) AS c
+    `).get(heatId, heatId) as { c: number | string }).c
+    const n = Number(inRunning)
+    if (n > limit) {
+      const ev = db.prepare(`SELECT eventnumber FROM swimevent WHERE swimeventid = ?`).get(heat.swimeventid) as { eventnumber: number | null } | undefined
+      throw new Error(
+        `Épr. ${ev?.eventnumber ?? heat.swimeventid} : ${n} inscrits pour ${limit} places — marquez les absents DNS. / ` +
+        `Event ${ev?.eventnumber ?? heat.swimeventid}: ${n} entries for ${limit} places — mark the absentees DNS.`,
+      )
+    }
+  }
+}
+
 function _validate(db: DbBackend, where: string, arg: number): void {
   const ids = (db.prepare(`SELECT heatid FROM heat WHERE ${where} AND racestatus != 5`).all(arg) as Array<{ heatid: number }>)
     .map(r => r.heatid)
+  assertBeachHeatsWithinLimit(db, ids)
   db.prepare(`UPDATE heat SET racestatus = 5 WHERE ${where} AND racestatus != 5`).run(arg)
   _pushValidatedHeats(db, ids)
 }
@@ -3026,8 +3138,8 @@ function _invalidate(db: DbBackend, where: string, arg: number): void {
 }
 
 /** Validate a single heat (racestatus → 5) and push its results to team-app */
-export async function validateHeat(heatId: number): Promise<void> {
-  _validate(getLocalDb(), 'heatid = ?', heatId)
+export async function validateHeat(heatId: number, injectedDb?: ReturnType<typeof getLocalDb>): Promise<void> {
+  _validate(injectedDb ?? getLocalDb(), 'heatid = ?', heatId)
 }
 
 /** Invalidate a single heat (racestatus 5 → 4) */
@@ -3036,8 +3148,8 @@ export async function invalidateHeat(heatId: number): Promise<void> {
 }
 
 /** Validate all heats in an event (racestatus → 5) */
-export async function validateEvent(eventId: number): Promise<void> {
-  _validate(getLocalDb(), 'swimeventid = ?', eventId)
+export async function validateEvent(eventId: number, injectedDb?: ReturnType<typeof getLocalDb>): Promise<void> {
+  _validate(injectedDb ?? getLocalDb(), 'swimeventid = ?', eventId)
 }
 
 /** Invalidate all validated heats in an event (racestatus 5 → 4) */
@@ -3046,8 +3158,8 @@ export async function invalidateEvent(eventId: number): Promise<void> {
 }
 
 /** Validate all heats in all events of a session */
-export async function validateSession(sessionId: number): Promise<void> {
-  _validate(getLocalDb(), _SESSION_HEATS, sessionId)
+export async function validateSession(sessionId: number, injectedDb?: ReturnType<typeof getLocalDb>): Promise<void> {
+  _validate(injectedDb ?? getLocalDb(), _SESSION_HEATS, sessionId)
 }
 
 /** Invalidate all validated heats in all events of a session */

@@ -101,8 +101,9 @@ scripts/
                              Pairs with `npm run gen:results` (packages/meet-app/scripts/generate_results.py,
                              see packages/meet-app/CLAUDE.md) to fill in realistic results afterward,
                              or, with --sheets-pdf, to print hand-filled timing sheets (DNS/DNF/DSQ).
-                             An individual event needing more than 6 heats (ceil(entries / --lanes,
-                             default 8)) becomes a Prelim+Final, else a Finale directe.
+                             An individual pool event needing more than 6 heats (ceil(entries / --lanes,
+                             default 8)) becomes a Prelim+Final, else a Finale directe;
+                             beach events are always a Finale directe.
   generate_team_backup.py  — Testing tool: generates a complete team-app SQLite backup (structure,
                              clubs, athletes, registrations, relay teams, optional SERC data) —
                              restore via Admin → Restore DB. Built on generate_entries_lxf.py and

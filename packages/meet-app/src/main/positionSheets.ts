@@ -17,61 +17,76 @@
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
 /**
- * Beach position entry sheet PDF generator.
+ * Beach position entry sheet PDF generator (Reports tab → "Fiches positions").
  *
  * Beach events are ranked (finish order), not timed — officials watch the
  * finish and write down each athlete's beach number next to the FINISH
  * POSITION they crossed in (position is known first — it's the order they
  * watch athletes finish in — the beach number is what they read off the
- * athlete and write down). One heat per page: a pre-printed position number
- * (1, 2, 3, ...) per row with a blank box to write the beach number in, plus
- * a few extra blank rows past the heat's entry count for late arrivals.
+ * athlete and write down). Beach prelims are run on the beach, so an event is
+ * a single heat: ONE sheet per event, with a pre-printed position number
+ * (1, 2, 3, ...) per row and a blank box to write the beach number in.
  *
- * Rows are a fixed, uniform size (up to MAX_ROWS_PER_PAGE per page) rather
- * than computed to stretch across the page — beach heats are capped at 16
- * entries app-wide (see HEAT_GENERATION_RULES.md), so a flat 16-row table
- * always has room, and a fixed size avoids depending on exactly how a given
- * print pipeline resolves relative page height (100vh and computed-to-fill
- * inline heights both proved unreliable against Electron's real print path).
+ * Row count = registered entries + EXTRA_ROWS (late marshalled athletes), never
+ * more than the event's position limit (maxentries): a final cannot physically
+ * hold more, and the app refuses a position above it.
+ *
+ * Rows are a fixed, uniform size, ROWS_PER_PAGE per page (a 16-place final is
+ * exactly one page); a longer event (e.g. 40 places) continues on the next
+ * page(s) with the numbering carried on. Fixed `in` heights rather than
+ * computed-to-fill ones: 100vh and stretch-to-fit inline heights proved
+ * unreliable against Electron's real print path.
  */
 
-export interface PositionSheetHeat {
-  heatNumber: number
-  identifiers: string[] // beach numbers/teams assigned to this heat — only the count is used (row total)
-}
+export type PositionSheetLang = 'fr' | 'en'
 
 export interface PositionSheetEvent {
   eventNumber: number
   eventName: string
   genderLabel: string
-  heats: PositionSheetHeat[]
+  /** Registered entries in the event (DNS ones included: they may still turn up) */
+  entryCount: number
+  /** Position limit (maxentries); the sheet never has more rows than this. Absent/0 = no limit */
+  maxPositions?: number
 }
 
-const EXTRA_ROWS = 4
-const MAX_ROWS_PER_PAGE = 16
+export const EXTRA_ROWS = 4
+export const ROWS_PER_PAGE = 16
 const ROW_HEIGHT_IN = 0.55
+
+const TEXT: Record<PositionSheetLang, { event: string; position: string; beachNo: string; cont: string }> = {
+  fr: { event: 'Épr.', position: 'Position', beachNo: '# plage', cont: 'suite' },
+  en: { event: 'Event', position: 'Position', beachNo: 'Beach #', cont: 'cont.' },
+}
 
 function escHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
+/** Number of position rows an event's sheet gets. */
+export function positionSheetRowCount(entryCount: number, maxPositions?: number): number {
+  const rows = entryCount + EXTRA_ROWS
+  return maxPositions && maxPositions > 0 ? Math.min(rows, maxPositions) : rows
+}
+
 /**
- * Generate the HTML content for beach position entry sheets.
- * One full page per heat: a numbered position list (position pre-printed,
- * beach number blank), fixed-size rows, up to 16 rows per page.
+ * Generate the HTML content for beach position entry sheets: one numbered position list per
+ * event (position pre-printed, beach number blank), continuing on further pages past
+ * ROWS_PER_PAGE rows.
  */
-export function generatePositionSheetsHtml(events: PositionSheetEvent[]): string {
+export function generatePositionSheetsHtml(events: PositionSheetEvent[], lang: PositionSheetLang = 'fr'): string {
+  const tx = TEXT[lang]
   const styles = `
     <style>
       @page { size: letter portrait; }
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body { font-family: Arial, Helvetica, sans-serif; }
-      .heat-page {
+      .sheet-page {
         page-break-after: always;
         break-after: page;
       }
-      .heat-page:last-child { page-break-after: auto; break-after: auto; }
-      .heat-title {
+      .sheet-page:last-child { page-break-after: auto; break-after: auto; }
+      .sheet-title {
         font-weight: bold;
         font-size: 13pt;
         padding: 6pt 8pt;
@@ -108,27 +123,32 @@ export function generatePositionSheetsHtml(events: PositionSheetEvent[]): string
   `
 
   const pagesHtml = events.map((ev) => {
-    const eventTitle = `Épr. ${ev.eventNumber}: ${ev.genderLabel}, ${escHtml(ev.eventName)}`
-    return ev.heats.map((h) => {
-      const rowCount = Math.min(h.identifiers.length + EXTRA_ROWS, MAX_ROWS_PER_PAGE)
+    const eventTitle = `${tx.event} ${ev.eventNumber}: ${escHtml(ev.genderLabel)}, ${escHtml(ev.eventName)}`
+    const rowCount = positionSheetRowCount(ev.entryCount, ev.maxPositions)
+    const pageCount = Math.max(1, Math.ceil(rowCount / ROWS_PER_PAGE))
 
-      const rows = Array.from({ length: rowCount }, (_, i) => {
-        const late = i >= h.identifiers.length
+    return Array.from({ length: pageCount }, (_, page) => {
+      const first = page * ROWS_PER_PAGE
+      const last = Math.min(first + ROWS_PER_PAGE, rowCount)
+      const rows = Array.from({ length: last - first }, (_, k) => {
+        const idx = first + k
+        const late = idx >= ev.entryCount
         return `
           <tr${late ? ' class="late-row"' : ''}>
-            <td class="pos-col">${i + 1}</td>
+            <td class="pos-col">${idx + 1}</td>
             <td class="id-box"></td>
           </tr>
         `
       }).join('')
+      const cont = page > 0 ? ` (${tx.cont} ${page + 1}/${pageCount})` : ''
 
       return `
-        <div class="heat-page">
-          <div class="heat-title">${eventTitle} — Série ${h.heatNumber}</div>
+        <div class="sheet-page">
+          <div class="sheet-title">${eventTitle}${cont}</div>
           <table>
             <colgroup><col class="pos-col"><col class="id-col"></colgroup>
             <thead>
-              <tr><th class="pos-col">Position</th><th class="id-col"># plage</th></tr>
+              <tr><th class="pos-col">${tx.position}</th><th class="id-col">${tx.beachNo}</th></tr>
             </thead>
             <tbody>
               ${rows}

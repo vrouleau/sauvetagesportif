@@ -52,11 +52,9 @@ Custom: `swimsession.lanesbyplace` (comma-separated lane numbers).
 5. No-time entries (NT)
 
 ### Beach mode
-- Max participants per heat = `swimevent.maxentries` → `swimstyle.distance` → 16 (fallback)
-- Athletes shuffled randomly and distributed evenly across heats
-- No lane assignment (sequential numbers as placeholders)
-- Auto-assigns beach numbers to athletes missing one before generating heats
-- Beach heat cap = `swimevent.maxentries`, else `swimstyle.distance`, else 16. A cap of **0** (beach Flags 601; template `distance=0`) means no limit: ONE heat holding every entry, order decided on the beach and entered as positions. No entries → one empty heat shell. Template: Flags 601 and Sprint 602 both `distance=0` — beach heats for those are run on the beach, not generated; only the final (16 slots, 8 A + 8 B numbered 1-16 in one heat) is entered. Set `maxentries` per event if heats are wanted (e.g. 7 on a narrow beach).
+Beach prelims are run on the beach: **one heat per event** (individual and relay), every entry in it in random order, no lane assignment (sequential placeholder numbers), beach numbers auto-assigned to athletes missing one. Details in `docs/HEAT_GENERATION_RULES.md` ("Beach Meets") and the `beach-meet` skill.
+- `swimevent.maxentries` (else `swimstyle.distance`, else 16; `0` = no limit) is the **position limit**, not a heat size. Template: Flags 601 and Sprint 602 `distance=16`.
+- Nothing is trimmed at generation: the heat holds everybody registered, even past the limit. The marshal takes entries out ("Retirer de la série") or marks DNS until N ≤ M; the UI flags the extra rows and validation is blocked meanwhile. A regenerate keeps statuses.
 
 ## Prelim/Final event numbering
 

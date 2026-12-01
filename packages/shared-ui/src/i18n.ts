@@ -208,6 +208,9 @@ const fr = {
     genderLabel: (g: string) => g === 'ALL' ? 'Tous' : g === 'M' ? 'Messieurs' : g === 'F' ? 'Dames' : 'Mixte',
     adminLabel: 'Pause',
     heatLabel: 'Série',
+    eventFull: (max: number) => `Série complète (${max} places) : retirez ou marquez d'abord un autre inscrit.`,
+    placesCount: (n: number, max: number) => `${n} / ${max} places`,
+    positionOverLimit: (max: number) => `Position impossible : cette épreuve a ${max} places au maximum.`,
     columns: {
       lane: 'DC',
       identifier: 'Identifiant',
@@ -578,6 +581,9 @@ const en = {
     genderLabel: (g: string) => g === 'ALL' ? 'All' : g === 'M' ? 'Men' : g === 'F' ? 'Women' : 'Mixed',
     adminLabel: 'Break',
     heatLabel: 'Heat',
+    eventFull: (max: number) => `Heat full (${max} places): remove or mark someone else first.`,
+    placesCount: (n: number, max: number) => `${n} / ${max} places`,
+    positionOverLimit: (max: number) => `Position not allowed: this event has ${max} places at most.`,
     columns: {
       lane: 'Lane',
       identifier: 'ID',

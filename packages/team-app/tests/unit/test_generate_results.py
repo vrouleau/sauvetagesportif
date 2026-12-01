@@ -18,7 +18,7 @@ DDL = """
 CREATE TABLE bsglobal (name TEXT, data TEXT);
 CREATE TABLE swimstyle (swimstyleid INTEGER PRIMARY KEY, distance INTEGER, relaycount INTEGER, name TEXT);
 CREATE TABLE swimevent (swimeventid INTEGER PRIMARY KEY, swimstyleid INTEGER, internalevent TEXT,
-  eventnumber INTEGER, roundname TEXT);
+  eventnumber INTEGER, roundname TEXT, maxentries INTEGER);
 CREATE TABLE athlete (athleteid INTEGER PRIMARY KEY, clubid INTEGER, firstname TEXT, lastname TEXT);
 CREATE TABLE club (clubid INTEGER PRIMARY KEY, code TEXT, name TEXT);
 CREATE TABLE heat (heatid INTEGER PRIMARY KEY, racestatus INTEGER, heatnumber INTEGER, name TEXT);
@@ -33,13 +33,13 @@ CREATE TABLE relaysplit (relayid INTEGER, distance INTEGER, swimtime INTEGER);
 """
 
 
-def _db(tmp_path, meet_type="POOL"):
+def _db(tmp_path, meet_type="POOL", maxentries=None):
     path = tmp_path / "meet.db"
     con = sqlite3.connect(path)
     con.executescript(DDL)
     con.execute("INSERT INTO bsglobal VALUES ('MEET_TYPE', ?)", (meet_type,))
     con.executemany("INSERT INTO swimstyle VALUES (?,?,?,?)", [(1, 200, 1, "200m Obstacles"), (2, 50, 4, "4x50m Relais")])
-    con.executemany("INSERT INTO swimevent VALUES (?,?,'F',?,NULL)", [(10, 1, 1), (20, 2, 2)])
+    con.executemany("INSERT INTO swimevent VALUES (?,?,'F',?,NULL,?)", [(10, 1, 1, maxentries), (20, 2, 2, None)])
     con.executemany("INSERT INTO heat VALUES (?,?,?,NULL)", [(100, 2, 1), (200, 2, 1), (300, 5, 2)])
     con.execute("INSERT INTO dsqitem VALUES (1,'7','I'), (2,'9','R')")
     rows = [(i, 10, 100, 120000, None, None) for i in range(1, 41)]
@@ -104,6 +104,41 @@ def test_rerun_is_idempotent_for_beach(tmp_path):
     heat = [t for (t,) in _q(db, "SELECT swimtime FROM swimresult WHERE heatid=100 AND resultstatus IN (0,4) "
                                  "ORDER BY swimtime")]
     assert heat == [i * 1000 for i in range(1, len(heat) + 1)], "positions sequential and gap-free"
+
+
+def _beach_positions(db):
+    return [t for (t,) in _q(db, "SELECT swimtime FROM swimresult WHERE heatid=100 AND swimeventid=10 "
+                                 "AND resultstatus IN (0,4) AND swimtime > 0 ORDER BY swimtime")]
+
+
+def test_beach_trims_to_maxentries_with_positions_one_to_maxentries(tmp_path):
+    db = _db(tmp_path, "BEACH", maxentries=8)
+    out = _run(db, "--dsq-pct", "0", "--dns-pct", "0", "--dnf-pct", "0", "--noshow-pct", "0").stdout
+    # 40 plain entries + 1 exhibition (keeps its status, takes a place) for 8 places: 8 ranked, the rest DNS
+    assert _beach_positions(db) == [i * 1000 for i in range(1, 9)]
+    assert _q(db, "SELECT COUNT(*) FROM swimresult WHERE heatid=100 AND resultstatus=3")[0][0] == 41 - 8 + 1  # + the earlier DNS (42)
+    assert "more DNS trimmed" in out
+
+
+def test_beach_noshows_are_made_dns_before_the_trim(tmp_path):
+    db = _db(tmp_path, "BEACH", maxentries=None)   # distance 200 -> no trim, so only the no-shows are out
+    _run(db, "--dsq-pct", "0", "--dns-pct", "0", "--dnf-pct", "0", "--noshow-pct", "100")
+    assert _beach_positions(db) == []
+    assert _q(db, "SELECT COUNT(*) FROM swimresult WHERE heatid=100 AND resultstatus=3")[0][0] == 42
+
+    other = tmp_path / "second"
+    other.mkdir()
+    db2 = _db(other, "BEACH")
+    _run(db2, "--dsq-pct", "0", "--dns-pct", "0", "--dnf-pct", "0", "--noshow-pct", "25")
+    ranked = _beach_positions(db2)
+    dns = _q(db2, "SELECT COUNT(*) FROM swimresult WHERE heatid=100 AND resultstatus=3 AND swimeventid=10")[0][0]
+    assert 1 <= dns - 1 < 40 and ranked == [i * 1000 for i in range(1, len(ranked) + 1)]
+
+
+def test_beach_maxentries_zero_means_no_trim(tmp_path):
+    db = _db(tmp_path, "BEACH", maxentries=0)
+    _run(db, "--dsq-pct", "0", "--dns-pct", "0", "--dnf-pct", "0", "--noshow-pct", "0")
+    assert len(_beach_positions(db)) == 41
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")

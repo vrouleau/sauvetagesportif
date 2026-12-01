@@ -45,6 +45,11 @@ For each swimresult/relay row with a real heatid and no result yet:
   - Beach: positions sequential and gap-free within each heat (1, 2, 3, ...),
     stored as position*1000 ms (see top-level CLAUDE.md, "Beach Meets").
     DSQ'd athletes/teams are excluded from the sequence (no position).
+    A beach event is ONE heat holding at most `maxentries` places (event maxentries, else
+    swimstyle.distance, else 16; 0 = no limit): --noshow-pct (default 10) of the athletes
+    still in the running are first made DNS (they never came to the marshal), then, if more
+    than `maxentries` remain, random extra ones are made DNS too, so positions only ever go
+    from 1 to `maxentries`.
   - --dsq-pct chance (default 5) of DSQ (resultstatus=2, the time is kept, as in
     Splash and meet-app), with a dsqitemid drawn from the meet's own seeded
     dsqitem table (config/dsq-codes.json), filtered to reason codes valid for
@@ -304,20 +309,62 @@ def _write_splits(conn, row, swim_time, rng, table, id_col, split_table):
                      (row[id_col], mark, t))
 
 
-def _fill_beach_rows(conn, rows, pcts, dsq_pool, rng, table, id_col, split_table):
-    """Beach: sequential gap-free positions (stored as position*1000) per heat; DNS/DNF/DSQ
+def _beach_limit(maxentries, distance) -> int:
+    """Highest position of a beach event: maxentries, else swimstyle.distance, else 16; 0 = no limit."""
+    v = maxentries if maxentries is not None else distance
+    if v is None:
+        return 16
+    return max(int(v), 0)
+
+
+def _fixed_present(conn: sqlite3.Connection, table: str, id_col: str, heat_ids) -> dict[int, int]:
+    """Entries already in the running (DSQ/DNF: not DNS/WDR) that this run will not touch, per heat."""
+    out: dict[int, int] = {}
+    for heat_id in heat_ids:
+        out[heat_id] = conn.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE heatid=? AND resultstatus IS NOT NULL "
+            f"AND resultstatus NOT IN (0, 3, 4, 6)", (heat_id,)).fetchone()[0]
+    return out
+
+
+def _fill_beach_rows(conn, rows, pcts, dsq_pool, rng, table, id_col, split_table, noshow_pct=10.0):
+    """Beach: sequential gap-free positions (stored as position*1000) per heat, 1..maxentries.
+    A share (noshow_pct) of the athletes still in the running never showed up (DNS), anything
+    beyond maxentries is trimmed to DNS too (random), then DNS/DNF/DSQ draws as usual; DNS/DNF/DSQ
     are unranked (swimtime 0)."""
     by_heat: dict[int, list] = defaultdict(list)
     for row in rows:
         by_heat[row["heatid"]].append(row)
+    fixed = _fixed_present(conn, table, id_col, by_heat.keys())
 
-    total = dsq_total = 0
-    for heat_rows in by_heat.values():
+    total = dsq_total = noshow_total = trimmed_total = 0
+    for heat_id, heat_rows in by_heat.items():
         shuffled = list(heat_rows)
         rng.shuffle(shuffled)
+        limit = _beach_limit(shuffled[0]["maxentries"], shuffled[0]["distance"])
+
+        # 1. who is out: no-shows first, then the usual DNS/DNF/DSQ draw
+        status_of: dict[int, int] = {}
+        for row in shuffled:
+            if rng.random() * 100 < noshow_pct:
+                status_of[row[id_col]] = RS_DNS
+                noshow_total += 1
+            else:
+                status_of[row[id_col]] = _draw_status(rng, *pcts)
+
+        # 2. still too many in the running for the places? trim random ones to DNS
+        running = [r for r in shuffled if status_of[r[id_col]] in (0, RS_EXH)]
+        in_running = fixed[heat_id] + sum(1 for r in shuffled if status_of[r[id_col]] in (0, RS_EXH, RS_DNF, RS_DSQ))
+        if limit > 0 and in_running > limit:
+            excess = in_running - limit
+            for row in running[:excess]:
+                status_of[row[id_col]] = RS_DNS
+                trimmed_total += 1
+
+        # 3. positions for the ones left
         position = 0
         for row in shuffled:
-            status = _draw_status(rng, *pcts)
+            status = status_of[row[id_col]]
             if status:
                 dsqitemid = rng.choice(dsq_pool) if (status == RS_DSQ and dsq_pool) else None
                 conn.execute(f"UPDATE {table} SET swimtime=0, resultstatus=?, dsqitemid=? WHERE {id_col}=?",
@@ -329,6 +376,7 @@ def _fill_beach_rows(conn, rows, pcts, dsq_pool, rng, table, id_col, split_table
                 conn.execute(f"UPDATE {table} SET swimtime=?, resultstatus=?, dsqitemid=NULL WHERE {id_col}=?",
                              (position * 1000, resultstatus, row[id_col]))
             total += 1
+    print(f"  {table}: {noshow_total} no-show DNS, {trimmed_total} more DNS trimmed to maxentries")
     return total, dsq_total
 
 
@@ -338,6 +386,9 @@ def main() -> None:
     parser.add_argument("--dsq-pct", type=float, default=5.0, help="Percent chance of DSQ per result (default 5)")
     parser.add_argument("--dns-pct", type=float, default=2.0, help="Percent chance of DNS per result (default 2)")
     parser.add_argument("--dnf-pct", type=float, default=1.0, help="Percent chance of DNF per result (default 1)")
+    parser.add_argument("--noshow-pct", type=float, default=10.0,
+                        help="Beach only: percent of athletes still in the running made DNS before the "
+                             "maxentries trim (they never came to the marshal; default 10)")
     parser.add_argument("--sheets-pdf", metavar="FILE", default=None,
                         help="Instead of filling the DB, write hand-filled timing sheets (pool only) to FILE.pdf")
     parser.add_argument("--max-pages", type=int, default=5,
@@ -353,6 +404,8 @@ def main() -> None:
             parser.error(f"--{name.replace('_', '-')} must be between 0 and 100")
     if args.dsq_pct + args.dns_pct + args.dnf_pct > 100:
         parser.error("--dsq-pct + --dns-pct + --dnf-pct must not exceed 100")
+    if not (0 <= args.noshow_pct <= 100):
+        parser.error("--noshow-pct must be between 0 and 100")
     if not (0 <= args.blank_pct <= 100):
         parser.error("--blank-pct must be between 0 and 100")
     if args.max_pages < 0:
@@ -392,7 +445,7 @@ def main() -> None:
     # (NULL/0) or exhibition (4). DNS/DNF/WDR/DSQ rows are final -- never touched, so a re-run
     # (and the beach DSQ, whose swimtime stays 0) is idempotent. Validated heats are skipped.
     individual_rows = conn.execute("""
-        SELECT sr.swimresultid, sr.entrytime, sr.heatid, sr.resultstatus, st.distance, st.relaycount
+        SELECT sr.swimresultid, sr.entrytime, sr.heatid, sr.resultstatus, st.distance, st.relaycount, e.maxentries
         FROM swimresult sr
         JOIN swimevent e ON e.swimeventid = sr.swimeventid
         JOIN heat h ON h.heatid = sr.heatid
@@ -405,7 +458,7 @@ def main() -> None:
     """).fetchall()
 
     relay_rows = conn.execute("""
-        SELECT r.relayid, r.entrytime, r.heatid, r.resultstatus, st.distance, st.relaycount
+        SELECT r.relayid, r.entrytime, r.heatid, r.resultstatus, st.distance, st.relaycount, e.maxentries
         FROM relay r
         JOIN swimevent e ON e.swimeventid = r.swimeventid
         JOIN heat h ON h.heatid = r.heatid
@@ -417,7 +470,11 @@ def main() -> None:
           AND COALESCE(h.racestatus, 0) != 5
     """).fetchall()
 
-    fill = _fill_beach_rows if meet_type == "BEACH" else _fill_pool_rows
+    if meet_type == "BEACH":
+        def fill(*a):
+            return _fill_beach_rows(*a, noshow_pct=args.noshow_pct)
+    else:
+        fill = _fill_pool_rows
     ind_total, ind_dsq = fill(conn, individual_rows, pcts, dsq_pool_individual, rng,
                               "swimresult", "swimresultid", "split")
     relay_total, relay_dsq = fill(conn, relay_rows, pcts, dsq_pool_relay, rng,

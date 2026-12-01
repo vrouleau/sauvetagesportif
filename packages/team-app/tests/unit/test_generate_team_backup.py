@@ -172,6 +172,61 @@ def test_beach_backup_is_built(tmp_path):
     assert _meetvalues(db)["ALLOWUPCATEGORY"] == "T"
 
 
+@pytest.mark.parametrize("meet_type", ["pool", "beach"])
+def test_junior_age_brackets_never_share_an_event(tmp_path, meet_type):
+    """10-, 11-12 and 13-14 are always disjoint: no event mixes two of them, or a Junior bracket
+    with Senior (15-18 / 19+, which do share). Only SERC (530, unrestricted) is exempt."""
+    db, _ = _build(tmp_path, f"disjoint_{meet_type}.db", meet_type=meet_type, clubs=6, athletes=200)
+    by_event: dict[int, list[tuple[int, int]]] = {}
+    for eventid, amin, amax in _rows(db, "SELECT g.swimeventid, g.agemin, g.agemax FROM agegroup g "
+                                        "JOIN swimevent e ON e.swimeventid = g.swimeventid WHERE e.swimstyleid <> ?", SERC):
+        by_event.setdefault(eventid, []).append((amin, amax))
+    assert by_event
+    for eventid, groups in by_event.items():
+        juniors = [g for g in groups if g[1] is not None and 0 <= g[1] <= 14]
+        seniors = [g for g in groups if g not in juniors]
+        assert len(juniors) <= 1, f"event {eventid} mixes Junior brackets: {groups}"
+        assert not (juniors and seniors), f"event {eventid} mixes Junior and Senior: {groups}"
+        assert {g[0] for g in seniors} <= {15, 19}, f"event {eventid}: {groups}"
+
+
+def test_beach_event_catalog_matches_the_shipped_template():
+    """The generators' beach catalog is a copy of config/template_beach.lxf: it must not drift
+    again (601/602 went 16 -> 0 -> 16 by hand)."""
+    import re
+    import zipfile
+    import generate_entries_lxf as gel
+    with zipfile.ZipFile(REPO / "config" / "template_beach.lxf") as z:
+        xml = z.read(z.namelist()[0]).decode("utf-8")
+    template = {int(sid): (int(d), int(rc)) for d, rc, sid in re.findall(
+        r'<SWIMSTYLE distance="(\d+)" relaycount="(\d+)" swimstyleid="(\d+)"', xml)}
+    for _eid, _no, _order, sid, _name, distance, relaycount in gel.BEACH_EVENTS:
+        assert template[sid] == (distance, relaycount), f"swimstyle {sid}"
+    assert template[601][0] == 16 and template[602][0] == 16
+
+
+def test_beach_events_are_never_split_into_prelim_and_final(tmp_path):
+    # 500 athletes -> the busiest beach event is far above 6 heats of 8; a pool meet this size splits
+    db, stats = _build(tmp_path, "beach_big.db", meet_type="beach", clubs=8, athletes=500, lanes=8)
+    assert all(r[0] != ROUND_PRE and r[0] != ROUND_FIN for r in _rows(db, "SELECT round FROM swimevent"))
+    entries = dict(_rows(db, "SELECT swimeventid, COUNT(*) FROM swimresult GROUP BY swimeventid"))
+    assert max(entries.values()) > 6 * 8, "the meet is big enough that a pool event would have split"
+
+
+def test_successive_beach_meets_reuse_roster(tmp_path):
+    first = tmp_path / "b1.db"
+    gtb.generate(3, 60, "beach", first, seed=7, season_year=YEAR)
+    roster = gtb.load_roster(first)
+    second = tmp_path / "b2.db"
+    stats = gtb.generate(0, 0, "beach", second, seed=8, season_year=YEAR + 1, roster=roster, turnover=0.2)
+    ids1 = {r[0] for r in _rows(first, "select membersid from members")}
+    ids2 = {r[0] for r in _rows(second, "select membersid from members")}
+    assert len(ids2) == stats["athletes"] and 0 < len(ids1 - ids2) < len(ids1)
+    assert _rows(first, "select clubsid, pin from clubs order by 1") == _rows(second, "select clubsid, pin from clubs order by 1")
+    assert _rows(second, "SELECT COUNT(*) FROM swimresult")[0][0] > 0
+    assert _meetvalues(second)["AGEDATE"].startswith(f"{YEAR + 1}1231")  # season moved on a year
+
+
 def test_refuses_to_overwrite_without_force(tmp_path):
     out, _ = _build(tmp_path, "x.db", clubs=2, athletes=20)
     with pytest.raises(SystemExit):

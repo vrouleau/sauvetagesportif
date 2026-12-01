@@ -27,6 +27,7 @@ import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from
 import * as fc from 'fast-check'
 import { createTestDb, createPgTestDb, isPgTestAvailable, resetTestDb, type TestBackendKind } from './helpers'
 import { generateBeachNumbers, assignLateBeachNumber } from '../src/main/beachNumber'
+import { RS_DSQ, RS_DNS, RS_EXH } from '../src/main/resultStatus'
 import type Database from 'better-sqlite3'
 import type { DbBackend } from '../src/main/dbBackend'
 
@@ -938,10 +939,21 @@ describe('Beach heat generation respects swimstyle.distance as max per heat', ()
     `).all(eventId) as Array<{ heatid: number; heatnumber: number; athlete_count: number }>
   }
 
-  it('creates one heat when entries fit within distance capacity', async () => {
-    // distance=16 means max 16 per heat; 10 entries should fit in 1 heat
-    db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (601, 16, 'Drapeau Sur Plage', 1, 1, 1)`)
-    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent) VALUES (1, 1, 601, 1, 1, 5, 1, 'F')`)
+  function statusCount(eventId: number, status: number | null): number {
+    return (db.prepare(
+      status === null
+        ? `SELECT COUNT(*) AS c FROM swimresult WHERE swimeventid = ? AND resultstatus IS NULL`
+        : `SELECT COUNT(*) AS c FROM swimresult WHERE swimeventid = ? AND resultstatus = ${status}`
+    ).get(eventId) as { c: number }).c
+  }
+
+  function addEvent(eventId: number, styleId: number, distance: number, maxentries: number | null = null) {
+    db.exec(`INSERT OR IGNORE INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (${styleId}, ${distance}, 'Beach ${styleId}', 1, 1, 1)`)
+    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent, maxentries) VALUES (${eventId}, 1, ${styleId}, ${eventId}, 1, 5, ${eventId}, 'F', ${maxentries === null ? 'NULL' : maxentries})`)
+  }
+
+  it('creates one heat with everybody when entries fit within the position limit', async () => {
+    addEvent(1, 601, 16)
     insertAthletes(10)
     insertEntries(1, 10)
 
@@ -952,112 +964,69 @@ describe('Beach heat generation respects swimstyle.distance as max per heat', ()
     const heats = getHeats(1)
     expect(heats).toHaveLength(1)
     expect(heats[0].athlete_count).toBe(10)
+    expect(statusCount(1, RS_DNS)).toBe(0)
   })
 
-  it('splits into multiple heats when entries exceed distance capacity', async () => {
-    // distance=10 means max 10 per heat; 17 entries → 2 heats (9+8, balanced)
-    db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (602, 10, 'Sprint Sur Plage 90m', 1, 1, 1)`)
-    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent) VALUES (2, 1, 602, 2, 1, 5, 2, 'F')`)
+  it('never splits into several heats: 17 entries over a limit of 10 all stay in one heat, nobody is marked DNS', async () => {
+    addEvent(2, 602, 10)
     insertAthletes(17)
     insertEntries(2, 17)
 
     const result = await generateHeats(2, undefined, db)
 
-    expect(result.heatsCreated).toBe(2)
+    expect(result.heatsCreated).toBe(1)
     expect(result.entriesAssigned).toBe(17)
     const heats = getHeats(2)
-    expect(heats).toHaveLength(2)
-    // Balanced: 9+8
-    expect(heats[0].athlete_count).toBe(9)
-    expect(heats[1].athlete_count).toBe(8)
-    // Neither heat exceeds max per heat
-    expect(heats[0].athlete_count).toBeLessThanOrEqual(10)
-    expect(heats[1].athlete_count).toBeLessThanOrEqual(10)
-  })
-
-  it('respects distance=32 for course-nage-course events', async () => {
-    // distance=32; 28 entries should fit in 1 heat
-    db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (612, 32, 'Course-nage-course', 1, 1, 1)`)
-    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent) VALUES (3, 1, 612, 3, 1, 5, 3, 'F')`)
-    insertAthletes(28)
-    insertEntries(3, 28)
-
-    const result = await generateHeats(3, undefined, db)
-
-    expect(result.heatsCreated).toBe(1)
-    expect(result.entriesAssigned).toBe(28)
-    const heats = getHeats(3)
     expect(heats).toHaveLength(1)
-    expect(heats[0].athlete_count).toBe(28)
+    expect(heats[0].athlete_count).toBe(17)
+    expect(statusCount(2, RS_DNS)).toBe(0)
+    expect(statusCount(2, null)).toBe(17)
   })
 
-  it('splits into heats when entries exceed distance=32', async () => {
-    // distance=32; 40 entries → 2 heats (20+20, balanced)
-    db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (612, 32, 'Course-nage-course', 1, 1, 1)`)
-    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent) VALUES (3, 1, 612, 3, 1, 5, 3, 'F')`)
+  it('applies to course/swim events too (distance=32: 40 entries → one heat of 40)', async () => {
+    addEvent(3, 612, 32)
     insertAthletes(40)
     insertEntries(3, 40)
 
     const result = await generateHeats(3, undefined, db)
 
-    expect(result.heatsCreated).toBe(2)
-    expect(result.entriesAssigned).toBe(40)
-    const heats = getHeats(3)
-    expect(heats).toHaveLength(2)
-    // Neither heat exceeds 32
-    expect(heats[0].athlete_count).toBeLessThanOrEqual(32)
-    expect(heats[1].athlete_count).toBeLessThanOrEqual(32)
-    // Balanced distribution
-    expect(heats[0].athlete_count).toBe(20)
-    expect(heats[1].athlete_count).toBe(20)
+    expect(result.heatsCreated).toBe(1)
+    expect(getHeats(3)[0].athlete_count).toBe(40)
+    expect(statusCount(3, RS_DNS)).toBe(0)
   })
 
-  it('uses different maxPerHeat for different events based on their swimstyle', async () => {
-    // Two events: Sprint (distance=10) and Drapeau (distance=16)
-    db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (601, 16, 'Drapeau', 1, 1, 1)`)
-    db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (602, 10, 'Sprint', 1, 1, 2)`)
-    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent) VALUES (1, 1, 601, 1, 1, 5, 1, 'F')`)
-    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent) VALUES (2, 1, 602, 2, 1, 5, 2, 'F')`)
+  it('uses a different limit per event based on its swimstyle', async () => {
+    addEvent(1, 601, 16)
+    addEvent(2, 602, 10)
     insertAthletes(15)
     insertEntries(1, 15)
     insertEntries(2, 15)
 
     await generateHeats(undefined, 1, db)
 
-    // Drapeau (distance=16): 15 entries → 1 heat of 15
-    const heatsDrapeau = getHeats(1)
-    expect(heatsDrapeau).toHaveLength(1)
-    expect(heatsDrapeau[0].athlete_count).toBe(15)
-
-    // Sprint (distance=10): 15 entries → 2 heats (8+7, balanced)
-    const heatsSprint = getHeats(2)
-    expect(heatsSprint).toHaveLength(2)
-    expect(heatsSprint[0].athlete_count).toBeLessThanOrEqual(10)
-    expect(heatsSprint[1].athlete_count).toBeLessThanOrEqual(10)
-    expect(heatsSprint[0].athlete_count + heatsSprint[1].athlete_count).toBe(15)
+    expect(getHeats(1)).toHaveLength(1)
+    expect(statusCount(1, RS_DNS)).toBe(0)
+    expect(getHeats(2)).toHaveLength(1)
+    expect(getHeats(2)[0].athlete_count).toBe(15)
+    expect(statusCount(2, RS_DNS)).toBe(0)
   })
 
-  it('uses maxentries override when set on the event', async () => {
+  it('uses the maxentries override when set on the event', async () => {
     // swimstyle.distance=16 but event.maxentries=6 overrides
-    db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (601, 16, 'Drapeau', 1, 1, 1)`)
-    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent, maxentries) VALUES (1, 1, 601, 1, 1, 5, 1, 'F', 6)`)
+    addEvent(1, 601, 16, 6)
     insertAthletes(12)
     insertEntries(1, 12)
 
     const result = await generateHeats(1, undefined, db)
 
-    expect(result.heatsCreated).toBe(2)
-    const heats = getHeats(1)
-    expect(heats).toHaveLength(2)
-    // Each heat ≤ 6 (the maxentries override)
-    expect(heats[0].athlete_count).toBeLessThanOrEqual(6)
-    expect(heats[1].athlete_count).toBeLessThanOrEqual(6)
-    expect(heats[0].athlete_count + heats[1].athlete_count).toBe(12)
+    expect(result.heatsCreated).toBe(1)
+    expect(getHeats(1)[0].athlete_count).toBe(12)
+    expect(statusCount(1, RS_DNS)).toBe(0)
+    expect(statusCount(1, null)).toBe(12)
   })
 
-  it('puts everybody in one heat when maxentries=0 (beach flags: order decided on the beach)', async () => {
-    db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (601, 16, 'Drapeau', 1, 1, 1)`)
-    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent, maxentries) VALUES (1, 1, 601, 1, 1, 5, 1, 'F', 0)`)
+  it('maxentries=0 means no limit: one heat, nobody DNS', async () => {
+    addEvent(1, 601, 16, 0)
     insertAthletes(30)
     insertEntries(1, 30)
 
@@ -1065,14 +1034,12 @@ describe('Beach heat generation respects swimstyle.distance as max per heat', ()
 
     expect(result.heatsCreated).toBe(1)
     expect(result.entriesAssigned).toBe(30)
-    const heats = getHeats(1)
-    expect(heats).toHaveLength(1)
-    expect(heats[0].athlete_count).toBe(30)
+    expect(getHeats(1)[0].athlete_count).toBe(30)
+    expect(statusCount(1, RS_DNS)).toBe(0)
   })
 
-  it('does not hang on a template style with distance=0 and no maxentries (Flags/Sprint, #165 B3)', async () => {
-    db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (601, 0, 'Drapeau', 1, 1, 1)`)
-    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent) VALUES (1, 1, 601, 1, 1, 5, 1, 'F')`)
+  it('does not hang on a style with distance=0 and no maxentries', async () => {
+    addEvent(1, 601, 0)
     insertAthletes(12)
     insertEntries(1, 12)
 
@@ -1080,36 +1047,50 @@ describe('Beach heat generation respects swimstyle.distance as max per heat', ()
 
     expect(result.heatsCreated).toBe(1)
     expect(result.entriesAssigned).toBe(12)
+    expect(statusCount(1, RS_DNS)).toBe(0)
   }, 5000)
 
-  it('creates a single empty heat when maxentries=0 even with no entries', async () => {
-    db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (601, 16, 'Drapeau', 1, 1, 1)`)
-    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent, maxentries) VALUES (1, 1, 601, 1, 1, 5, 1, 'F', 0)`)
+  it('creates a single empty heat shell for an event with no entries, with or without a limit', async () => {
+    addEvent(1, 601, 16)
+    addEvent(2, 602, 16, 0)
 
-    const result = await generateHeats(1, undefined, db)
+    const result = await generateHeats(undefined, 1, db)
 
-    expect(result.heatsCreated).toBe(1)
+    expect(result.heatsCreated).toBe(2)
     expect(result.entriesAssigned).toBe(0)
     expect(getHeats(1)).toHaveLength(1)
+    expect(getHeats(2)).toHaveLength(1)
   })
 
-  it('no heat ever exceeds swimstyle.distance', async () => {
-    // distance=10; 28 entries → 3 heats, none exceeding 10
-    db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (602, 10, 'Sprint', 1, 1, 1)`)
-    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent) VALUES (1, 1, 602, 1, 1, 5, 1, 'F')`)
-    insertAthletes(28)
-    insertEntries(1, 28)
+  it('leaves existing statuses alone (DSQ, EXH, DNS) and adds none', async () => {
+    addEvent(1, 601, 16, 4)
+    insertAthletes(8)
+    insertEntries(1, 8)
+    db.exec(`UPDATE swimresult SET resultstatus = ${RS_DSQ} WHERE swimresultid = 1001`)
+    db.exec(`UPDATE swimresult SET resultstatus = ${RS_EXH} WHERE swimresultid = 1002`)
+    db.exec(`UPDATE swimresult SET resultstatus = ${RS_DNS} WHERE swimresultid = 1003`)
 
     await generateHeats(1, undefined, db)
 
-    const heats = getHeats(1)
-    expect(heats).toHaveLength(3) // ceil(28/10) = 3
-    for (const heat of heats) {
-      expect(heat.athlete_count).toBeLessThanOrEqual(10)
-      expect(heat.athlete_count).toBeGreaterThan(0)
-    }
-    const total = heats.reduce((sum, h) => sum + h.athlete_count, 0)
-    expect(total).toBe(28)
+    expect(statusCount(1, RS_DSQ)).toBe(1)
+    expect(statusCount(1, RS_EXH)).toBe(1)
+    expect(statusCount(1, RS_DNS)).toBe(1)
+    expect(statusCount(1, null)).toBe(5)
+    expect(getHeats(1)[0].athlete_count).toBe(8)
+  })
+
+  it('regenerating keeps an earlier DNS and still puts everybody in the one heat', async () => {
+    addEvent(1, 601, 16, 5)
+    insertAthletes(8)
+    insertEntries(1, 8)
+    await generateHeats(1, undefined, db)
+    db.exec(`UPDATE swimresult SET resultstatus = ${RS_DNS} WHERE swimresultid = 1004`)
+
+    await generateHeats(1, undefined, db)
+
+    expect(statusCount(1, RS_DNS)).toBe(1)
+    expect(getHeats(1)).toHaveLength(1)
+    expect(getHeats(1)[0].athlete_count).toBe(8)
   })
 })
 
@@ -1162,18 +1143,19 @@ describe('Beach relay heat generation', () => {
     expect(total).toBe(5)
   })
 
-  it('splits relay teams across heats respecting the distance cap', async () => {
-    // distance=4 → max 4 teams per heat; 9 teams → 3 heats
+  it('keeps all relay teams in one heat, none marked DNS', async () => {
+    // distance=4 → at most 4 teams can be placed; 9 teams still all go in the one heat
     insertRelayTeams(1, 9)
 
     const result = await generateHeats(1, undefined, db)
 
-    expect(result.heatsCreated).toBe(3)
+    expect(result.heatsCreated).toBe(1)
     expect(result.entriesAssigned).toBe(9)
     const heats = getRelayHeats(1)
-    for (const heat of heats) {
-      expect(heat.team_count).toBeLessThanOrEqual(4)
-    }
+    expect(heats).toHaveLength(1)
+    expect(heats[0].team_count).toBe(9)
+    const dns = (db.prepare(`SELECT COUNT(*) AS c FROM relay WHERE swimeventid=1 AND resultstatus=${RS_DNS}`).get() as { c: number }).c
+    expect(dns).toBe(0)
   })
 
   it('writes heat/lane assignment onto the relay table, not swimresult', async () => {

@@ -267,8 +267,10 @@ const api = {
       ipcRenderer.invoke('timing:mark-error', scanId, notes),
     generateSheets: (eventIds: number[], lang?: string) =>
       ipcRenderer.invoke('timing:generate-sheets', eventIds, lang),
-    generatePositionSheets: (sessionId: number) =>
-      ipcRenderer.invoke('timing:generate-position-sheets', sessionId),
+    generatePositionSheets: (eventIds: number[], lang?: string) =>
+      ipcRenderer.invoke('timing:generate-position-sheets', eventIds, lang),
+    generateMarshallingSheets: (eventIds: number[], lang?: string) =>
+      ipcRenderer.invoke('timing:generate-marshalling-sheets', eventIds, lang),
     getGeminiKey: () =>
       ipcRenderer.invoke('timing:get-gemini-key'),
     setGeminiKey: (freeKey: string | null, paidKey: string | null) =>

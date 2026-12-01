@@ -404,7 +404,17 @@ function RelayTeamRow({
           // If current athlete is assigned but not in the eligible list, add them so they appear in the dropdown
           if (currentAthleteId != null && !filteredAthletes.some(a => a.id === currentAthleteId)) {
             const memberName = currentMember?.athleteName ?? `Athlete #${currentAthleteId}`
-            filteredAthletes.unshift({ id: currentAthleteId, name: memberName, gender: 'M' as const })
+            filteredAthletes.unshift({ id: currentAthleteId, name: memberName, beachNumber: currentMember?.beachNumber, gender: 'M' as const })
+          }
+
+          // Beach meets (meet-app): the bib comes first in each option and the list is in bib order —
+          // last-minute exhibition teams are called out by beach number, and typing a bib in the
+          // dropdown jumps straight to it. Athletes without a bib go last, by name.
+          if (filteredAthletes.some(a => a.beachNumber)) {
+            filteredAthletes.sort((a, b) => {
+              if (!a.beachNumber !== !b.beachNumber) return a.beachNumber ? -1 : 1
+              return (a.beachNumber ?? '').localeCompare(b.beachNumber ?? '') || a.name.localeCompare(b.name)
+            })
           }
 
           const hasOptions = filteredAthletes.length > 0 || currentAthleteId != null
@@ -424,7 +434,7 @@ function RelayTeamRow({
                   <option value="">{t.relay.emptyPosition}</option>
                   {filteredAthletes.map(athlete => (
                     <option key={athlete.id} value={athlete.id}>
-                      {athlete.name}{athlete.realAgeGroup && athlete.realAgeGroup !== athlete.ageGroup ? ' ↑' : ''}
+                      {athlete.beachNumber ? `${athlete.beachNumber}  ` : ''}{athlete.name}{athlete.realAgeGroup && athlete.realAgeGroup !== athlete.ageGroup ? ' ↑' : ''}
                     </option>
                   ))}
                 </select>

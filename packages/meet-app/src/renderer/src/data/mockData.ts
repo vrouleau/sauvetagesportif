@@ -70,6 +70,8 @@ export interface HeatListEvent {
   gender: 'M' | 'F' | 'X'
   distance: number
   maxEntries?: number | null
+  /** Beach only: highest finishing position that can be entered; absent = no limit */
+  positionLimit?: number
   phase: 'Finale' | 'Eliminatoire' | 'Finale directe'
   timingConnected?: boolean
   scheduledTime?: string
