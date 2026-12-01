@@ -187,6 +187,8 @@ export interface RelayTeamMember {
   position: number          // 1-based position (1 through relaycount)
   athleteId: number | null  // null = unassigned
   athleteName: string | null // "LastName, FirstName" or null
+  /** Beach number (bib) of the member. meet-app beach meets only; absent in team-app. */
+  beachNumber?: string
   /** This member's relay best time (ms) for the event's style and the meet's course: the
    *  fastest total of any past relay team they swam on. Team-app only; drives the suggested
    *  team entry time (average of members who have one). */
@@ -239,6 +241,8 @@ export interface RelayPageData {
 export interface EligibleAthlete {
   id: number
   name: string             // "LastName, FirstName"
+  /** Beach number (bib). meet-app beach meets only; absent in team-app. */
+  beachNumber?: string
   gender: 'M' | 'F'
   ageGroup?: string        // Registration age code (e.g., "15-18", "19+") from individual entries
   realAgeGroup?: string    // Real category from the birthdate (age on Dec 31, §1.1) when it differs

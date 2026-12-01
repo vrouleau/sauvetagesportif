@@ -658,7 +658,7 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
   const teamsByEvent: Record<string, Array<{
     id: number; teamNumber: string; teamName: string | null
     ageGroup?: string
-    members: Array<{ position: number; athleteId: number | null; athleteName: string | null }>
+    members: Array<{ position: number; athleteId: number | null; athleteName: string | null; beachNumber?: string }>
     clubId?: number; clubName?: string; hc?: boolean; entryTimeMs?: number | null
   }>> = {}
 
@@ -689,11 +689,11 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
 
   // Load all relay positions for these relays
   const relayIds = relays.map(r => r.relayid)
-  let positions: Array<{ relayid: number; relaynumber: number; athleteid: number; firstname: string | null; lastname: string | null }> = []
+  let positions: Array<{ relayid: number; relaynumber: number; athleteid: number; firstname: string | null; lastname: string | null; beachnumber: string | null }> = []
   if (relayIds.length > 0) {
     const rph = relayIds.map(() => '?').join(',')
     positions = db.prepare(`
-      SELECT rp.relayid, rp.relaynumber, rp.athleteid, a.firstname, a.lastname
+      SELECT rp.relayid, rp.relaynumber, rp.athleteid, a.firstname, a.lastname, a.nameprefix AS beachnumber
       FROM relayposition rp
       LEFT JOIN athlete a ON rp.athleteid = a.athleteid
       WHERE rp.relayid IN (${rph})
@@ -757,7 +757,7 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
 
     // Build members list (fill empty positions)
     const relayPositions = positionsByRelay.get(r.relayid) ?? []
-    const members: Array<{ position: number; athleteId: number | null; athleteName: string | null }> = []
+    const members: Array<{ position: number; athleteId: number | null; athleteName: string | null; beachNumber?: string }> = []
     for (let pos = 1; pos <= relaycount; pos++) {
       const rp = relayPositions.find(p => p.relaynumber === pos)
       if (rp) {
@@ -765,6 +765,7 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
           position: pos,
           athleteId: rp.athleteid,
           athleteName: rp.lastname || rp.firstname ? `${rp.lastname ?? ''}, ${rp.firstname ?? ''}` : null,
+          beachNumber: rp.beachnumber || undefined,
         })
       } else {
         members.push({ position: pos, athleteId: null, athleteName: null })
@@ -805,11 +806,11 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
   }
 
   // 5. Compute eligible athletes per event/ageCode
-  type EligibleEntry = { id: number; name: string; gender: 'M' | 'F'; ageGroup?: string; realAgeGroup?: string }
+  type EligibleEntry = { id: number; name: string; beachNumber?: string; gender: 'M' | 'F'; ageGroup?: string; realAgeGroup?: string }
   const eligibleAthletes: Record<string, EligibleEntry[]> = {}
 
   // Get all athletes (filtered by club if specified)
-  let athleteQuery = `SELECT athleteid, clubid, firstname, lastname, gender, birthdate, externalid FROM athlete`
+  let athleteQuery = `SELECT athleteid, clubid, firstname, lastname, gender, birthdate, externalid, nameprefix FROM athlete`
   const athleteParams: unknown[] = []
   if (clubId != null) {
     athleteQuery += ` WHERE clubid = ?`
@@ -820,6 +821,7 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
   const athletes = db.prepare(athleteQuery).all(...athleteParams) as Array<{
     athleteid: number; clubid: number | null; firstname: string | null; lastname: string | null
     gender: number | null; birthdate: string | number | null; externalid: string | number | null
+    nameprefix: string | null
   }>
 
   // Up-categorized athletes (team-app wrote a shifted birthdate, #150): their real
@@ -855,6 +857,7 @@ ipcMain.handle('db:get-relay-page-data', (_event, clubId?: number) => {
         eligible.push({
           id: ath.athleteid,
           name: `${ath.lastname ?? ''}, ${ath.firstname ?? ''}`,
+          ...(ath.nameprefix ? { beachNumber: ath.nameprefix } : {}),
           gender: athGender,
           ageGroup: regGroup,
           ...(regGroup && realGroup && realGroup !== regGroup ? { realAgeGroup: realGroup } : {}),

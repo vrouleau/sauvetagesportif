@@ -1559,10 +1559,23 @@ export async function removeRelayFromHeat(relayId: number): Promise<void> {
 }
 
 /** Assign a relay team to a specific heat and lane */
-export async function assignRelayToHeatLane(relayId: number, heatId: number, lane: number): Promise<void> {
-  const db = getLocalDb()
+export async function assignRelayToHeatLane(
+  relayId: number, heatId: number, lane: number, injectedDb?: ReturnType<typeof getLocalDb>,
+): Promise<void> {
+  const db = injectedDb ?? getLocalDb()
   assertHeatIdNotValidated(db, heatId)
+  const before = db.prepare(`SELECT swimeventid, heatid, resultstatus FROM relay WHERE relayid=?`).get(relayId) as
+    { swimeventid: number | null; heatid: number | null; resultstatus: number | null } | undefined
   db.prepare(`UPDATE relay SET heatid=?, lane=? WHERE relayid=?`).run(heatId, lane, relayId)
+
+  // Beach: a team added late (it had no heat yet) into an event whose places are all taken starts
+  // absent (DNS), like a late individual entry; the marshal brings it in by marking another absent.
+  if (before && before.swimeventid != null && before.heatid == null && !before.resultstatus && isBeachDb(db)) {
+    const limit = beachPositionLimit(db, before.swimeventid)
+    if (limit > 0 && beachInRunningCount(db, before.swimeventid, { table: 'relay', id: relayId }) >= limit) {
+      db.prepare(`UPDATE relay SET resultstatus=? WHERE relayid=?`).run(RS_DNS, relayId)
+    }
+  }
 }
 
 /** Swap two relay teams' lanes (can be in same or different heats) */

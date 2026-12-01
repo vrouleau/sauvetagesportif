@@ -11,7 +11,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import type Database from 'better-sqlite3'
 import { createTestDb } from './helpers'
-import { generateHeats, saveResult, addLateEntry, validateHeat, validateEvent, getHeatListSessions, getAvailableAthletesForEvent } from '../src/main/db'
+import { generateHeats, saveResult, addLateEntry, validateHeat, validateEvent, getHeatListSessions, getAvailableAthletesForEvent, assignRelayToHeatLane } from '../src/main/db'
 import { RS_DNS, RS_WDR } from '../src/main/resultStatus'
 
 describe('Beach position limit', () => {
@@ -276,6 +276,61 @@ describe('late-entry candidates are filtered by age category', () => {
       db.exec(`INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode) VALUES (1, 1, 1, 4, 100)`)
       await expect(addLateEntry(2, 1, 1, 1, null, db)).rejects.toThrow(/cat/i)
       await addLateEntry(1, 1, 1, 1, null, db)
+    } finally {
+      t.cleanup()
+    }
+  })
+})
+
+describe('relay team added late into a beach event', () => {
+  function setupRelay() {
+    const t = createTestDb()
+    const db = t.db
+    db.exec(`INSERT INTO bsglobal (name, data) VALUES ('MEET_TYPE', 'BEACH')`)
+    db.exec(`INSERT INTO club (clubid, code, name, nation) VALUES (1, 'ABC', 'Alpha Club', 'CAN')`)
+    db.exec(`INSERT INTO swimsession (swimsessionid, sessionnumber, name, lanemin, lanemax) VALUES (1, 1, 'S', 1, 8)`)
+    db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (604, 2, 'Relais', 4, 1, 1)`)
+    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent) VALUES (1, 1, 604, 1, 3, 5, 1, 'F')`)
+    db.exec(`INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode) VALUES (1, 1, 1, 4, 100)`)
+    for (let i = 1; i <= 3; i++) db.exec(`INSERT INTO relay (relayid, clubid, swimeventid, name, teamnumber) VALUES (${i}, 1, 1, 'T${i}', ${i})`)
+    return t
+  }
+  const status = (db: Database.Database, id: number) => (db.prepare(`SELECT resultstatus AS s FROM relay WHERE relayid = ?`).get(id) as { s: number | null }).s
+
+  const seat = (db: Database.Database, id: number, lane: number) =>
+    db.prepare(`UPDATE relay SET heatid = 1, lane = ? WHERE relayid = ?`).run(lane, id)
+
+  it('starts absent (DNS) when every place is taken', async () => {
+    const t = setupRelay() // limit = 2 places (distance 2); teams 1 and 2 already seeded
+    try {
+      seat(t.db, 1, 1)
+      seat(t.db, 2, 2)
+      await assignRelayToHeatLane(3, 1, 3, t.db)
+      expect(status(t.db, 3)).toBe(RS_DNS)
+    } finally {
+      t.cleanup()
+    }
+  })
+
+  it('starts present when there is room', async () => {
+    const t = setupRelay()
+    try {
+      t.db.exec(`DELETE FROM relay WHERE relayid = 3`) // two teams for two places
+      seat(t.db, 1, 1)
+      await assignRelayToHeatLane(2, 1, 2, t.db)
+      expect(status(t.db, 2)).toBeNull()
+    } finally {
+      t.cleanup()
+    }
+  })
+
+  it('moving a team that is already in a heat never flips its status', async () => {
+    const t = setupRelay()
+    try {
+      seat(t.db, 1, 1)
+      seat(t.db, 2, 2)
+      await assignRelayToHeatLane(1, 1, 5, t.db) // move within the heat (team 3 is still unseeded)
+      expect(status(t.db, 1)).toBeNull()
     } finally {
       t.cleanup()
     }

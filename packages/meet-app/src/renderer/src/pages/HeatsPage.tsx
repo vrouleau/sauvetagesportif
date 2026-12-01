@@ -774,6 +774,17 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     closeContextMenu()
   }
 
+  /** Re-read sessions, heats and entries from the database (after a change made in the main process). */
+  async function reloadHeatList() {
+    const api = dbApi()
+    if (!api) return
+    const sess = await api.getHeatListSessions() as HeatListSession[]
+    setSessions(sess)
+    const state: HeatState = {}
+    sess.forEach((s) => s.events.forEach((ev) => ev.heats.forEach((h) => { state[h.id] = h.entries.map((e) => ({ ...e })) })))
+    setHeatData(state)
+  }
+
   async function confirmLateEntry(id: number) {
     if (!lateEntryDialog || selectedHeatId === null || !selectedEvent) return
     const api = dbApi()
@@ -782,27 +793,14 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     if ((selectedEvent.relaycount ?? 1) > 1) {
       const team = relayTeams.find((t) => t.id === id)
       if (!team) return
-      await api.assignRelayToHeatLane(id, selectedHeatId, lateEntryDialog.lane)
-      const newEntry: LaneEntry = {
-        swimresultId: 0,
-        relayId: id,
-        lane: lateEntryDialog.lane,
-        athleteId: 0,
-        lastName: team.teamName,
-        firstName: '',
-        birthYear: 0,
-        nation: '',
-        clubCode: team.clubCode,
-        clubName: team.clubName,
-        category: team.category,
-        entryTime: team.entryTime ?? 'NT',
-        relayMembers: team.members,
-        relayTeamName: team.teamName,
+      try {
+        await api.assignRelayToHeatLane(id, selectedHeatId, lateEntryDialog.lane)
+      } catch (e) {
+        alert(e instanceof Error ? e.message : String(e))
+        return
       }
-      setHeatData((prev) => ({
-        ...prev,
-        [selectedHeatId!]: [...(prev[selectedHeatId!] ?? []), newEntry],
-      }))
+      // Reload from the database: it knows whether the team started absent (beach, event full)
+      await reloadHeatList()
     } else {
       const result = await api.addLateEntry(id, selectedEvent.id, selectedHeatId, lateEntryDialog.lane, null)
       if (!result?.ok) {
@@ -812,11 +810,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       }
       // Reload from the database: it knows the real category and birth year, and (beach) whether
       // the entry started absent because the event is already full
-      const sess = await api.getHeatListSessions() as HeatListSession[]
-      setSessions(sess)
-      const state: HeatState = {}
-      sess.forEach((s) => s.events.forEach((ev) => ev.heats.forEach((h) => { state[h.id] = h.entries.map((e) => ({ ...e })) })))
-      setHeatData(state)
+      await reloadHeatList()
     }
     setLateEntryDialog(null)
     setLateSearchQuery('')
