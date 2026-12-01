@@ -90,6 +90,7 @@ import { applyScanFlag, type ScanFlag } from './scanResultFlag'
 import { generateTimingSheetsHtml, generateBlankTimingSheetsHtml, buildTimingSheetPages } from './timingSheets'
 import { isBlankScan, findBlankSheetCandidates, findBlankSheetAlternatives, listEventLabels } from './blankTimingSheet'
 import { generatePositionSheetsHtml, type PositionSheetEvent } from './positionSheets'
+import { generateMarshallingSheetsHtml, buildMarshallingEvents } from './marshallingSheets'
 import { type OcrEngine } from './ocrEngine'
 import { startGeminiBackground, setGeminiBackgroundEnabled, isGeminiBackgroundEnabled, resetGeminiAttempted, recognizeScan } from './geminiBackground'
 import { GeminiOcrEngine, getCurrentGeminiTier, loadGeminiKeys, saveGeminiKeys } from './ocrGemini'
@@ -2195,6 +2196,24 @@ ipcMain.handle('timing:generate-position-sheets', async (_event, eventIds: numbe
       }
     }
     return { ok: true, html: generatePositionSheetsHtml(sheetEvents, l) }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+})
+
+ipcMain.handle('timing:generate-marshalling-sheets', async (_event, eventIds: number[], lang?: string) => {
+  try {
+    const l = lang === 'en' ? 'en' : 'fr'
+    const sessions = await getHeatListSessions()
+    const events = sessions.flatMap((s) => s.events)
+    const sheetEvents = buildMarshallingEvents(events, getEntriesByEvent(eventIds), eventIds, l)
+    if (sheetEvents.length === 0) {
+      return {
+        ok: false,
+        error: l === 'en' ? 'No entries to print for the selected events.' : 'Aucune inscription \u00e0 imprimer pour les \u00e9preuves s\u00e9lectionn\u00e9es.',
+      }
+    }
+    return { ok: true, html: generateMarshallingSheetsHtml(sheetEvents, l) }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }

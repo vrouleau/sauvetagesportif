@@ -1031,6 +1031,41 @@ function assertBeachPositionAllowed(
   }
 }
 
+/** Entries of a beach event still in the running (not DNS/WDR): individuals + relay teams. */
+function beachInRunningCount(
+  db: ReturnType<typeof getLocalDb>, eventId: number, except?: { table: 'swimresult' | 'relay'; id: number },
+): number {
+  const count = (table: 'swimresult' | 'relay', idCol: string): number => {
+    const skip = except && except.table === table ? ` AND ${idCol} <> ${Number(except.id)}` : ''
+    const row = db.prepare(
+      `SELECT COUNT(*) AS c FROM ${table} WHERE swimeventid = ? AND (resultstatus IS NULL OR resultstatus NOT IN (${RS_DNS}, ${RS_WDR}))${skip}`
+    ).get(eventId) as { c: number | string }
+    return Number(row.c)
+  }
+  return count('swimresult', 'swimresultid') + count('relay', 'relayid')
+}
+
+/**
+ * Beach "present" = not DNS/WDR, and at most `limit` entries may be present. Bringing an absent
+ * entry back (DNS/WDR → anything else) into an event that is already full is refused: mark
+ * somebody else absent first. Other edits are never blocked (a legacy over-full event stays editable).
+ */
+function assertBeachRoomToReturn(
+  db: ReturnType<typeof getLocalDb>, table: 'swimresult' | 'relay', id: number, newStatus: number | null,
+): void {
+  if (newStatus === RS_DNS || newStatus === RS_WDR) return
+  if (!isBeachDb(db)) return
+  const idCol = table === 'relay' ? 'relayid' : 'swimresultid'
+  const row = db.prepare(`SELECT swimeventid, resultstatus FROM ${table} WHERE ${idCol} = ?`).get(id) as
+    { swimeventid: number | null; resultstatus: number | null } | undefined
+  if (!row || row.swimeventid == null) return
+  if (row.resultstatus !== RS_DNS && row.resultstatus !== RS_WDR) return // not coming back
+  const limit = beachPositionLimit(db, row.swimeventid)
+  if (limit > 0 && beachInRunningCount(db, row.swimeventid, { table, id }) >= limit) {
+    throw new Error(`Épreuve complète (${limit} places) : marquez d'abord un autre inscrit absent. / Event full (${limit} places): mark someone else absent first.`)
+  }
+}
+
 export async function saveResult(
   swimresultId: number,
   finalTime: string | undefined,
@@ -1045,6 +1080,7 @@ export async function saveResult(
   const swimtime = finalTime ? displayToMs(finalTime) : null
   const resultstatus = encodeResultStatus(status)
   assertBeachPositionAllowed(db, 'swimresult', swimresultId, swimtime, resultstatus)
+  assertBeachRoomToReturn(db, 'swimresult', swimresultId, resultstatus)
   const reactiontime = reactionTimeSecs != null ? Math.round(reactionTimeSecs * 1000) : null
 
   db.prepare(
@@ -1436,11 +1472,18 @@ export async function addLateEntry(
     agegroupId = picked.agegroupid
   }
 
+  // Beach: a late entry into an event that already has all its places taken starts absent (DNS);
+  // the marshal can bring them in by marking somebody else absent.
+  const startsAbsent = meetType === 'BEACH' && (() => {
+    const limit = beachPositionLimit(db, eventId)
+    return limit > 0 && beachInRunningCount(db, eventId) >= limit
+  })()
+
   const id = nextId('swimresult', 'swimresultid', db)
   db.prepare(
-    `INSERT INTO swimresult (swimresultid, athleteid, swimeventid, agegroupid, heatid, lane, entrytime, lateentry, usetimetype)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'T', 0)`
-  ).run(id, athleteId, eventId, agegroupId, heatId, lane, entryTime)
+    `INSERT INTO swimresult (swimresultid, athleteid, swimeventid, agegroupid, heatid, lane, entrytime, lateentry, usetimetype, resultstatus)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'T', 0, ?)`
+  ).run(id, athleteId, eventId, agegroupId, heatId, lane, entryTime, startsAbsent ? RS_DNS : null)
 
   // Assign beach number if beach meet
   if (meetType === 'BEACH') {
@@ -1475,6 +1518,7 @@ export async function saveRelayResult(
   const swimtime = finalTime ? displayToMs(finalTime) : null
   const resultstatus = encodeResultStatus(status)
   assertBeachPositionAllowed(db, 'relay', relayId, swimtime, resultstatus)
+  assertBeachRoomToReturn(db, 'relay', relayId, resultstatus)
   const reactiontime = reactionTimeSecs != null ? Math.round(reactionTimeSecs * 1000) : null
 
   db.prepare(

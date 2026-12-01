@@ -21,6 +21,7 @@ import { type HeatListEvent, type HeatListSession, type Heat, type LaneEntry } f
 import { useLang } from '@shared/context/LangContext'
 import { parseLooseTimeInput } from '@shared/logic/timeFormat'
 import { eventDisplayName } from '@shared/logic/eventName'
+import HelpTip from '@shared/components/HelpTip'
 
 interface HeatState {
   [heatId: number]: LaneEntry[]
@@ -678,6 +679,20 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
 
   function setStatus(lane: number, status: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null) {
     if (isSelectedHeatValidated) return
+    // Beach: "present" = not DNS/WDR and an event holds at most positionLimit present entries —
+    // bringing an absent one back into a full event is refused (the backend enforces it too)
+    if (isBeach && positionLimit > 0 && status !== 'DNS' && status !== 'WDR') {
+      const cur = entries.find((e) => e.lane === lane)
+      if (cur && (cur.status === 'DNS' || cur.status === 'WDR')) {
+        const present = (selectedEvent?.heats ?? [])
+          .flatMap((h) => heatData[h.id] ?? [])
+          .filter((e) => e.status !== 'DNS' && e.status !== 'WDR').length
+        if (present >= positionLimit) {
+          alert(t.heats.eventFull(positionLimit))
+          return
+        }
+      }
+    }
     setHeatData((prev) => {
       if (selectedHeatId === null) return prev
       const updated = (prev[selectedHeatId] ?? []).map((e) => {
@@ -1537,6 +1552,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                     {!isBeach && <th className="px-2 py-0.5 text-center w-24 font-medium border-r border-gray-300">{t.heats.columns.splitTime}</th>}
                     <th className="px-2 py-0.5 text-center w-24 font-medium border-r border-gray-300 bg-blue-50">{isBeach ? 'Position' : t.heats.columns.finalTime}</th>
                     {!isBeach && <th className="px-2 py-0.5 text-center w-8 font-medium border-r border-gray-300">{t.heats.columns.rank}</th>}
+                    {isBeach && <th className="px-2 py-0.5 text-center w-14 font-medium border-r border-gray-300">{t.heats.present} <HelpTip>{t.heats.presentHelp}</HelpTip></th>}
                     <th className="px-2 py-0.5 text-center w-16 font-medium">{t.heats.columns.status}</th>
                   </tr>
                 </thead>
@@ -1674,6 +1690,20 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                         {!isBeach && (
                           <td className={`px-2 text-center font-bold border-r border-gray-200 ${rank === 1 ? 'text-yellow-600' : 'text-gray-600'}`}>
                             {isDsq ? <span className="text-red-600">{t.heats.resultStatus.DSQ}</span> : (rank ?? '')}
+                          </td>
+                        )}
+                        {isBeach && (
+                          <td className="px-1 text-center border-r border-gray-200">
+                            <input
+                              type="checkbox"
+                              checked={!isDns}
+                              disabled={isSelectedHeatValidated}
+                              onChange={(e) => {
+                                setSelectedLane(lane)
+                                setStatus(lane, e.target.checked ? null : 'DNS')
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                            />
                           </td>
                         )}
                         <td className="px-1 text-center">

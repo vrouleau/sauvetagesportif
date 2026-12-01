@@ -11,7 +11,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import type Database from 'better-sqlite3'
 import { createTestDb } from './helpers'
-import { generateHeats, saveResult, validateHeat, validateEvent, getHeatListSessions } from '../src/main/db'
+import { generateHeats, saveResult, addLateEntry, validateHeat, validateEvent, getHeatListSessions } from '../src/main/db'
 import { RS_DNS, RS_WDR } from '../src/main/resultStatus'
 
 describe('Beach position limit', () => {
@@ -159,5 +159,75 @@ describe('Beach position limit', () => {
       const sessions = await getHeatListSessions(db)
       expect(sessions[0].events[0].positionLimit).toBeUndefined()
     })
+  })
+})
+
+// ── Presence (= not DNS) ──────────────────────────────────────────────────────
+
+describe('Beach presence: present = not DNS, at most `limit` present', () => {
+  let db: Database.Database
+  let cleanup: () => void
+
+  beforeEach(() => {
+    const t = createTestDb()
+    db = t.db
+    cleanup = t.cleanup
+    db.exec(`INSERT INTO bsglobal (name, data) VALUES ('MEET_TYPE', 'BEACH')`)
+    db.exec(`INSERT INTO club (clubid, code, name, nation) VALUES (1, 'ABC', 'Alpha Club', 'CAN')`)
+    db.exec(`INSERT INTO swimsession (swimsessionid, sessionnumber, name, lanemin, lanemax) VALUES (1, 1, 'Session 1', 1, 8)`)
+    db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount, stroke, sortcode) VALUES (601, 16, 'Drapeau', 1, 1, 1)`)
+    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent, maxentries) VALUES (1, 1, 601, 1, 1, 5, 1, 'F', 4)`)
+    for (let i = 1; i <= 6; i++) {
+      db.exec(`INSERT INTO athlete (athleteid, clubid, firstname, lastname, gender, birthdate, nation, nameprefix) VALUES (${i}, 1, 'A', 'N${i}', 1, '2000-01-01', 'CAN', 'A${i}')`)
+      db.exec(`INSERT INTO swimresult (swimresultid, athleteid, swimeventid) VALUES (${1000 + i}, ${i}, 1)`)
+    }
+  })
+
+  afterEach(() => cleanup())
+
+  const dnsIds = () => (db.prepare(`SELECT swimresultid AS id FROM swimresult WHERE resultstatus = ${RS_DNS} ORDER BY swimresultid`).all() as Array<{ id: number }>).map((r) => r.id)
+
+  it('refuses to bring an absent entry back while the event is full, allows it after another is marked absent', async () => {
+    await generateHeats(1, undefined, db) // 6 entries, 4 places → 2 DNS
+    const [absent1, absent2] = dnsIds()
+
+    await expect(saveResult(absent1, undefined, null, null, undefined, null, db)).rejects.toThrow(/complète|full/i)
+    expect(dnsIds()).toContain(absent1)
+
+    // Mark a present one absent, then absent1 may come back
+    const present = (db.prepare(`SELECT swimresultid AS id FROM swimresult WHERE resultstatus IS NULL LIMIT 1`).get() as { id: number }).id
+    await saveResult(present, undefined, null, 'DNS', undefined, null, db)
+    await saveResult(absent1, undefined, null, null, undefined, null, db)
+    expect(dnsIds()).toEqual([absent2, present].sort((a, b) => a - b))
+  })
+
+  it('only guards the way back: other edits of an over-full event are never blocked', async () => {
+    // Nobody DNS: 6 present for 4 places (legacy state). Recording a status must still work.
+    await saveResult(1001, undefined, null, 'DNF', undefined, null, db)
+    await saveResult(1002, '3', null, null, undefined, null, db)
+    expect((db.prepare(`SELECT resultstatus AS s FROM swimresult WHERE swimresultid = 1001`).get() as { s: number }).s).not.toBeNull()
+  })
+
+  it('a late entry into a full event starts absent (DNS); into a non-full one it starts present', async () => {
+    await generateHeats(1, undefined, db) // full: 4 present
+    const heat = (db.prepare(`SELECT heatid FROM heat WHERE swimeventid = 1`).get() as { heatid: number }).heatid
+    db.exec(`INSERT INTO athlete (athleteid, clubid, firstname, lastname, gender, birthdate, nation) VALUES (50, 1, 'L', 'Late', 1, '2000-01-01', 'CAN')`)
+    db.exec(`INSERT INTO athlete (athleteid, clubid, firstname, lastname, gender, birthdate, nation) VALUES (51, 1, 'M', 'Later', 1, '2000-01-01', 'CAN')`)
+
+    const full = await addLateEntry(50, 1, heat, 7, null, db)
+    expect((db.prepare(`SELECT resultstatus AS s FROM swimresult WHERE swimresultid = ?`).get(full) as { s: number | null }).s).toBe(RS_DNS)
+
+    // One present marked absent → room for one more
+    const present = (db.prepare(`SELECT swimresultid AS id FROM swimresult WHERE resultstatus IS NULL LIMIT 1`).get() as { id: number }).id
+    await saveResult(present, undefined, null, 'DNS', undefined, null, db)
+    const room = await addLateEntry(51, 1, heat, 8, null, db)
+    expect((db.prepare(`SELECT resultstatus AS s FROM swimresult WHERE swimresultid = ?`).get(room) as { s: number | null }).s).toBeNull()
+  })
+
+  it('does not apply to pool meets', async () => {
+    db.exec(`UPDATE bsglobal SET data = 'POOL' WHERE name = 'MEET_TYPE'`)
+    db.exec(`UPDATE swimresult SET resultstatus = ${RS_DNS}`)
+    await saveResult(1001, undefined, null, null, undefined, null, db)
+    expect(dnsIds()).not.toContain(1001)
   })
 })
