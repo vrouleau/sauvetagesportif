@@ -208,9 +208,8 @@ const fr = {
     genderLabel: (g: string) => g === 'ALL' ? 'Tous' : g === 'M' ? 'Messieurs' : g === 'F' ? 'Dames' : 'Mixte',
     adminLabel: 'Pause',
     heatLabel: 'Série',
-    present: 'Présent',
-    presentHelp: 'Coché = présent. Décocher = absent (DNS). Un événement ne peut avoir plus de présents que de places.',
-    eventFull: (max: number) => `Épreuve complète (${max} places) : marquez d'abord un autre inscrit absent.`,
+    eventFull: (max: number) => `Série complète (${max} places) : retirez ou marquez d'abord un autre inscrit.`,
+    placesCount: (n: number, max: number) => `${n} / ${max} places`,
     positionOverLimit: (max: number) => `Position impossible : cette épreuve a ${max} places au maximum.`,
     columns: {
       lane: 'DC',
@@ -582,9 +581,8 @@ const en = {
     genderLabel: (g: string) => g === 'ALL' ? 'All' : g === 'M' ? 'Men' : g === 'F' ? 'Women' : 'Mixed',
     adminLabel: 'Break',
     heatLabel: 'Heat',
-    present: 'Present',
-    presentHelp: 'Ticked = present. Untick = absent (DNS). An event cannot have more present than places.',
-    eventFull: (max: number) => `Event full (${max} places): mark someone else absent first.`,
+    eventFull: (max: number) => `Heat full (${max} places): remove or mark someone else first.`,
+    placesCount: (n: number, max: number) => `${n} / ${max} places`,
     positionOverLimit: (max: number) => `Position not allowed: this event has ${max} places at most.`,
     columns: {
       lane: 'Lane',

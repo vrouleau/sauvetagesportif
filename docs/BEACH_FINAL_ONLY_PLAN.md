@@ -75,6 +75,8 @@ number of non-DNS entries ends up ≤ `maxentries`.
   absent = DNS, so non-DNS count ≤ maxentries (invariant in 5b, block in section 3).
 
 ### 5b. "Present" = not DNS (data model)
+
+> **Superseded** by the final design: no "Présent" column and no automatic DNS. The heat holds everybody registered; the marshal uses "Retirer de la série", DNS and "Ajouter"; the page shows "N / M places" and flags the extra rows. See the `beach-meet` skill, "Places in the heat". The text below is the original proposal.
 `swimresult`/`relay` have no presence column and Splash reads them directly, so no new column or
 status. Instead presence is derived: **present = `resultstatus` is not DNS (3)**; absent = DNS.
 Invariant: entries not DNS/WDR <= `maxentries` per beach event.

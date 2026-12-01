@@ -54,7 +54,7 @@ Custom: `swimsession.lanesbyplace` (comma-separated lane numbers).
 ### Beach mode
 Beach prelims are run on the beach: **one heat per event** (individual and relay), every entry in it in random order, no lane assignment (sequential placeholder numbers), beach numbers auto-assigned to athletes missing one. Details in `docs/HEAT_GENERATION_RULES.md` ("Beach Meets") and the `beach-meet` skill.
 - `swimevent.maxentries` (else `swimstyle.distance`, else 16; `0` = no limit) is the **position limit**, not a heat size. Template: Flags 601 and Sprint 602 `distance=16`.
-- Over the limit the overflow (random, among entries with no status) is set to DNS; DSQ/EXH/DNS/WDR are never overwritten, and a regenerate keeps earlier DNS toggles.
+- Nothing is trimmed at generation: the heat holds everybody registered, even past the limit. The marshal takes entries out ("Retirer de la série") or marks DNS until N ≤ M; the UI flags the extra rows and validation is blocked meanwhile. A regenerate keeps statuses.
 
 ## Prelim/Final event numbering
 

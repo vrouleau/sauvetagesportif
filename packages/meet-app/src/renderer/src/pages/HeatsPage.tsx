@@ -21,8 +21,6 @@ import { type HeatListEvent, type HeatListSession, type Heat, type LaneEntry } f
 import { useLang } from '@shared/context/LangContext'
 import { parseLooseTimeInput } from '@shared/logic/timeFormat'
 import { eventDisplayName } from '@shared/logic/eventName'
-import HelpTip from '@shared/components/HelpTip'
-
 /** Late-entry search: does the typed text match one of these beach numbers? (case and spaces ignored, partial ok) */
 function matchesBeachNumber(query: string, numbers: Array<string | undefined>): boolean {
   const q = query.replace(/\s+/g, '').toLowerCase()
@@ -456,6 +454,10 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   // Beach: one row per placeholder number — at least the position limit, and every entry even
   // when a heat holds more than that (the overflow is DNS, but must stay visible to toggle)
   const positionLimit = isBeach ? (selectedEvent?.positionLimit ?? 0) : 0
+  // Entries in the heat(s) of this event that are still in the running (not DNS/WDR)
+  const placesInRunning = (selectedEvent?.heats ?? [])
+    .flatMap((h) => heatData[h.id] ?? [])
+    .filter((e) => e.status !== 'DNS' && e.status !== 'WDR').length
   const laneMax = isBeach
     ? Math.max(positionLimit, ...entries.map((e) => e.lane), 0)
     : (selectedSession?.laneMax ?? 8)
@@ -486,6 +488,18 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         return idA.localeCompare(idB)
       })
     : allLanes
+
+  // Beach: the heat holds everybody registered; the rows past the last place (in the order shown,
+  // DNS/WDR ones don't count) are flagged as extra until enough are taken out with "Retirer de la série"
+  const extraLanes = new Set<number>()
+  if (isBeach && positionLimit > 0) {
+    let inRunning = 0
+    for (const { lane, entry } of displayLanes) {
+      if (!entry || entry.status === 'DNS' || entry.status === 'WDR') continue
+      inRunning++
+      if (inRunning > positionLimit) extraLanes.add(lane)
+    }
+  }
 
   const ranked = [...entries]
     .filter((e) => e.finalTime && e.status !== 'DNS' && e.status !== 'DNF' && e.status !== 'WDR' && e.status !== 'DSQ' && e.status !== 'EXH')
@@ -686,8 +700,8 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
 
   function setStatus(lane: number, status: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null) {
     if (isSelectedHeatValidated) return
-    // Beach: "present" = not DNS/WDR and an event holds at most positionLimit present entries —
-    // bringing an absent one back into a full event is refused (the backend enforces it too)
+    // Beach: a heat holds at most positionLimit entries in the running (not DNS/WDR) — un-marking a
+    // DNS when the heat already has all its places is refused (the backend enforces it too)
     if (isBeach && positionLimit > 0 && status !== 'DNS' && status !== 'WDR') {
       const cur = entries.find((e) => e.lane === lane)
       if (cur && (cur.status === 'DNS' || cur.status === 'WDR')) {
@@ -1519,6 +1533,11 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                 </span>
                 <span className="ml-3 text-gray-500">
                   {heatDisplayName(selectedPair.heat, t.heats.heatLabel, lang)}. {heatStatus()}
+                  {isBeach && positionLimit > 0 && (
+                    <span className={`ml-2 px-1.5 rounded font-medium ${placesInRunning > positionLimit ? 'bg-amber-200 text-amber-900' : 'text-gray-600'}`}>
+                      {t.heats.placesCount(placesInRunning, positionLimit)}
+                    </span>
+                  )}
                 </span>
                 {isSelectedHeatValidated && (
                   <span className="ml-2 px-1.5 py-0.5 bg-green-100 text-green-700 border border-green-300 rounded text-2xs font-medium">
@@ -1546,7 +1565,6 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                     {!isBeach && <th className="px-2 py-0.5 text-center w-24 font-medium border-r border-gray-300">{t.heats.columns.splitTime}</th>}
                     <th className="px-2 py-0.5 text-center w-24 font-medium border-r border-gray-300 bg-blue-50">{isBeach ? 'Position' : t.heats.columns.finalTime}</th>
                     {!isBeach && <th className="px-2 py-0.5 text-center w-8 font-medium border-r border-gray-300">{t.heats.columns.rank}</th>}
-                    {isBeach && <th className="px-2 py-0.5 text-center w-14 font-medium border-r border-gray-300">{t.heats.present} <HelpTip>{t.heats.presentHelp}</HelpTip></th>}
                     <th className="px-2 py-0.5 text-center w-16 font-medium">{t.heats.columns.status}</th>
                   </tr>
                 </thead>
@@ -1587,8 +1605,11 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                     const hasTime = !!entry.finalTime && !entry.status
                     const rank = rankOf(lane)
 
+                    const isExtra = extraLanes.has(lane)
                     const rowBg = isDragOver
                       ? 'bg-blue-200 ring-2 ring-blue-400 ring-inset'
+                      : isExtra
+                      ? 'bg-amber-100 hover:bg-amber-200 text-amber-900'
                       : isDsq
                       ? 'bg-red-50'
                       : isDns
@@ -1690,20 +1711,6 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                         {!isBeach && (
                           <td className={`px-2 text-center font-bold border-r border-gray-200 ${rank === 1 ? 'text-yellow-600' : 'text-gray-600'}`}>
                             {isDsq ? <span className="text-red-600">{t.heats.resultStatus.DSQ}</span> : (rank ?? '')}
-                          </td>
-                        )}
-                        {isBeach && (
-                          <td className="px-1 text-center border-r border-gray-200">
-                            <input
-                              type="checkbox"
-                              checked={!isDns}
-                              disabled={isSelectedHeatValidated}
-                              onChange={(e) => {
-                                setSelectedLane(lane)
-                                setStatus(lane, e.target.checked ? null : 'DNS')
-                              }}
-                              onClick={(e) => e.stopPropagation()}
-                            />
                           </td>
                         )}
                         <td className="px-1 text-center">

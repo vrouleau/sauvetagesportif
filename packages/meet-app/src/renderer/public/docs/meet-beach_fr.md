@@ -79,7 +79,7 @@ Les éliminatoires plage se déroulent sur la plage, sans intervention de l'appl
 2. Cliquer **Générer séries**
 3. Chaque épreuve plage reçoit **une seule série** contenant tous les inscrits (finales A et B : positions 1-8 et 9-16) :
    - Le nombre de places est le **max inscriptions** de l'épreuve (16 par défaut)
-   - S'il y a plus d'inscrits que de places, la série est quand même créée : l'excédent est mis **DNS** au hasard (voir *Présences*)
+   - S'il y a plus d'inscrits que de places, la série les contient tous : les lignes en trop sont en **orange** (voir *Présences*)
    - Pas d'assignation de couloirs (numérotation séquentielle comme placeholders)
 
 ![Générer séries plage](assets/meet-beach-generate-heats.png)
@@ -90,12 +90,13 @@ Les éliminatoires plage se déroulent sur la plage, sans intervention de l'appl
 
 Imprimer la fiche **Présences marshalling** (onglet Rapport) : une page par épreuve, une case à cocher par inscrit. Les athlètes cochent leur présence en arrivant.
 
-Dans l'onglet Séries, la colonne **Présent** correspond au statut : **présent = pas DNS**.
+Dans l'onglet Séries, l'en-tête de la série affiche **N / M places** (N = inscrits dans la série et encore en course, M = nombre de places). Tant que N dépasse M, ce compteur et les lignes en trop sont en **orange**.
 
-- Décocher un athlète le marque **DNS** (absent)
-- Cocher un athlète absent le remet en course — **refusé si l'épreuve est pleine** : marquez d'abord un autre inscrit absent
-- Une inscription tardive dans une épreuve pleine commence **DNS**
-- Une série ne peut pas être validée s'il reste plus d'athlètes en course que de places
+- Athlète pas passé au marshalling → clic droit → **Retirer de la série** (il reste inscrit, mais n'est plus dans la série)
+- Athlète passé au marshalling mais absent → statut **DNS**
+- Athlète manquant ou à remettre → clic droit sur une ligne vide → **Ajouter** (recherche par nom, club ou **numéro de plage**)
+- Remettre un DNS en course alors que la série est pleine est **refusé**
+- Une série ne peut pas être validée tant que N dépasse M
 
 ---
 

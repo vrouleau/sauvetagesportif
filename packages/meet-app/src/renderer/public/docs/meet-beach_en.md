@@ -79,7 +79,7 @@ Beach prelims are run on the beach, with no involvement of the app: only the **f
 2. Click **Générer séries**
 3. Every beach event gets **one heat** holding all its entries (A and B finals are positions 1-8 and 9-16):
    - The number of places is the event's **max entries** (default 16)
-   - If more athletes are entered than there are places, the heat is still created: the excess is set to **DNS** at random (see *Presence*)
+   - If more athletes are entered than there are places, the heat holds them all: the extra rows are shown in **amber** (see *Presence*)
    - No lane assignment (sequential numbering as placeholders)
 
 ![Generate beach heats](assets/meet-beach-generate-heats.png)
@@ -90,12 +90,13 @@ Beach prelims are run on the beach, with no involvement of the app: only the **f
 
 Print the **Marshalling Check-in** sheet (Reports tab): one page per event, a tick box per entry. Athletes tick themselves in when they arrive.
 
-On the Heats tab, the **Present** column is the status: **present = not DNS**.
+On the Heats tab the heat header shows **N / M places** (N = entries in the heat still in the running, M = number of places). While N is above M, this counter and the extra rows are shown in **amber**.
 
-- Unticking an athlete marks them **DNS** (absent)
-- Ticking an absent athlete brings them back — **refused when the event is full**: mark someone else absent first
-- A late entry into a full event starts as **DNS**
-- A heat cannot be validated while more athletes are still in the running than there are places
+- Athlete did not marshal → right-click → **Retirer de la série** (stays registered, but is out of the heat)
+- Athlete marshalled but did not show → status **DNS**
+- Athlete missing or to be put back → right-click an empty row → **Ajouter** (search by name, club or **beach number**)
+- Putting a DNS back in the running while the heat is full is **refused**
+- A heat cannot be validated while N is above M
 
 ---
 

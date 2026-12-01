@@ -100,22 +100,31 @@ describe('Beach position limit', () => {
   describe('validation block', () => {
     beforeEach(() => setup('BEACH'))
 
-    it('refuses to validate a heat with more entries in the running than places, allows it once absentees are DNS', async () => {
+    it('refuses to validate a heat with more entries in the running than places, allows it once the extras are DNS/WDR', async () => {
       addEvent(1, 601, 16, 4)
       addEntries(1, 6)
-      await generateHeats(1, undefined, db) // 6 entries, limit 4 → 2 are set to DNS automatically
+      await generateHeats(1, undefined, db) // everybody registered is in the heat: 6 for 4 places
       const heat = (db.prepare(`SELECT heatid FROM heat WHERE swimeventid = 1`).get() as { heatid: number }).heatid
 
-      // The marshal brings one back: 5 in the running for 4 places
-      const dns = db.prepare(`SELECT swimresultid FROM swimresult WHERE resultstatus = ${RS_DNS}`).all() as Array<{ swimresultid: number }>
-      expect(dns).toHaveLength(2)
-      db.prepare(`UPDATE swimresult SET resultstatus = NULL WHERE swimresultid = ?`).run(dns[0].swimresultid)
-
-      await expect(validateHeat(heat, db)).rejects.toThrow(/5 .*4/)
+      await expect(validateHeat(heat, db)).rejects.toThrow(/6 .*4/)
       expect(heatStatus(heat)).not.toBe(5)
 
-      // WDR counts as absent too
-      db.prepare(`UPDATE swimresult SET resultstatus = ${RS_WDR} WHERE swimresultid = ?`).run(dns[0].swimresultid)
+      // One DNS is not enough (5 left), a WDR counts as out too
+      db.prepare(`UPDATE swimresult SET resultstatus = ${RS_DNS} WHERE swimresultid = 1001`).run()
+      await expect(validateHeat(heat, db)).rejects.toThrow(/5 .*4/)
+      db.prepare(`UPDATE swimresult SET resultstatus = ${RS_WDR} WHERE swimresultid = 1002`).run()
+      await validateHeat(heat, db)
+      expect(heatStatus(heat)).toBe(5)
+    })
+
+    it('an entry taken out of the heat (Retirer de la serie) no longer counts', async () => {
+      addEvent(1, 601, 16, 4)
+      addEntries(1, 5)
+      await generateHeats(1, undefined, db)
+      const heat = (db.prepare(`SELECT heatid FROM heat WHERE swimeventid = 1`).get() as { heatid: number }).heatid
+      await expect(validateHeat(heat, db)).rejects.toThrow(/5 .*4/)
+
+      db.prepare(`UPDATE swimresult SET heatid = NULL, lane = NULL WHERE swimresultid = 1001`).run()
       await validateHeat(heat, db)
       expect(heatStatus(heat)).toBe(5)
     })
@@ -123,8 +132,7 @@ describe('Beach position limit', () => {
     it('the event-level validate is blocked the same way, and nothing gets validated', async () => {
       addEvent(1, 601, 16, 4)
       addEntries(1, 6)
-      await generateHeats(1, undefined, db)
-      db.prepare(`UPDATE swimresult SET resultstatus = NULL`).run() // everybody back in
+      await generateHeats(1, undefined, db) // 6 in the heat for 4 places
 
       await expect(validateEvent(1, db)).rejects.toThrow()
       expect((db.prepare(`SELECT COUNT(*) AS c FROM heat WHERE racestatus = 5`).get() as { c: number }).c).toBe(0)
@@ -162,9 +170,9 @@ describe('Beach position limit', () => {
   })
 })
 
-// ── Presence (= not DNS) ──────────────────────────────────────────────────────
+// ── Places in the heat ────────────────────────────────────────────────────────
 
-describe('Beach presence: present = not DNS, at most `limit` present', () => {
+describe('Beach heat places: un-marking a DNS needs a free place; adding back reuses the entry', () => {
   let db: Database.Database
   let cleanup: () => void
 
@@ -185,54 +193,57 @@ describe('Beach presence: present = not DNS, at most `limit` present', () => {
 
   afterEach(() => cleanup())
 
-  const dnsIds = () => (db.prepare(`SELECT swimresultid AS id FROM swimresult WHERE resultstatus = ${RS_DNS} ORDER BY swimresultid`).all() as Array<{ id: number }>).map((r) => r.id)
+  const status = (id: number) => (db.prepare(`SELECT resultstatus AS s FROM swimresult WHERE swimresultid = ${id}`).get() as { s: number | null }).s
 
-  it('refuses to bring an absent entry back while the event is full, allows it after another is marked absent', async () => {
-    await generateHeats(1, undefined, db) // 6 entries, 4 places → 2 DNS
-    const [absent1, absent2] = dnsIds()
+  it('refuses to un-mark a DNS while the heat has all its places, allows it once somebody is taken out', async () => {
+    await generateHeats(1, undefined, db) // 6 in the heat, 4 places
+    db.exec(`UPDATE swimresult SET resultstatus = ${RS_DNS} WHERE swimresultid IN (1005, 1006)`) // 4 left: full
 
-    await expect(saveResult(absent1, undefined, null, null, undefined, null, db)).rejects.toThrow(/complète|full/i)
-    expect(dnsIds()).toContain(absent1)
+    await expect(saveResult(1005, undefined, null, null, undefined, null, db)).rejects.toThrow(/compl|full/i)
+    expect(status(1005)).toBe(RS_DNS)
 
-    // Mark a present one absent, then absent1 may come back
-    const present = (db.prepare(`SELECT swimresultid AS id FROM swimresult WHERE resultstatus IS NULL LIMIT 1`).get() as { id: number }).id
-    await saveResult(present, undefined, null, 'DNS', undefined, null, db)
-    await saveResult(absent1, undefined, null, null, undefined, null, db)
-    expect(dnsIds()).toEqual([absent2, present].sort((a, b) => a - b))
+    db.exec(`UPDATE swimresult SET heatid = NULL, lane = NULL WHERE swimresultid = 1001`) // taken out of the heat
+    await saveResult(1005, undefined, null, null, undefined, null, db)
+    expect(status(1005)).toBeNull()
   })
 
-  it('only guards the way back: other edits of an over-full event are never blocked', async () => {
-    // Nobody DNS: 6 present for 4 places (legacy state). Recording a status must still work.
+  it('only guards the way back: other edits of an over-full heat are never blocked', async () => {
+    await generateHeats(1, undefined, db) // 6 in the running for 4 places
     await saveResult(1001, undefined, null, 'DNF', undefined, null, db)
     await saveResult(1002, '3', null, null, undefined, null, db)
-    expect((db.prepare(`SELECT resultstatus AS s FROM swimresult WHERE swimresultid = 1001`).get() as { s: number }).s).not.toBeNull()
+    expect(status(1001)).not.toBeNull()
   })
 
-  it('a late entry into a full event starts absent (DNS); into a non-full one it starts present', async () => {
-    await generateHeats(1, undefined, db) // full: 4 present
+  it('adding back an athlete taken out of the heat reuses their entry (no duplicate)', async () => {
+    await generateHeats(1, undefined, db)
+    const heat = (db.prepare(`SELECT heatid FROM heat WHERE swimeventid = 1`).get() as { heatid: number }).heatid
+    db.exec(`UPDATE swimresult SET heatid = NULL, lane = NULL WHERE swimresultid = 1001`)
+
+    const id = await addLateEntry(1, 1, heat, 9, null, db)
+
+    expect(id).toBe(1001)
+    expect((db.prepare(`SELECT COUNT(*) AS c FROM swimresult WHERE athleteid = 1 AND swimeventid = 1`).get() as { c: number }).c).toBe(1)
+    expect(db.prepare(`SELECT heatid, lane FROM swimresult WHERE swimresultid = 1001`).get()).toEqual({ heatid: heat, lane: 9 })
+  })
+
+  it('a late entry for an athlete with no entry creates one, with no automatic DNS even when full', async () => {
+    await generateHeats(1, undefined, db)
     const heat = (db.prepare(`SELECT heatid FROM heat WHERE swimeventid = 1`).get() as { heatid: number }).heatid
     db.exec(`INSERT INTO athlete (athleteid, clubid, firstname, lastname, gender, birthdate, nation) VALUES (50, 1, 'L', 'Late', 1, '2000-01-01', 'CAN')`)
-    db.exec(`INSERT INTO athlete (athleteid, clubid, firstname, lastname, gender, birthdate, nation) VALUES (51, 1, 'M', 'Later', 1, '2000-01-01', 'CAN')`)
 
-    const full = await addLateEntry(50, 1, heat, 7, null, db)
-    expect((db.prepare(`SELECT resultstatus AS s FROM swimresult WHERE swimresultid = ?`).get(full) as { s: number | null }).s).toBe(RS_DNS)
+    const id = await addLateEntry(50, 1, heat, 7, null, db)
 
-    // One present marked absent → room for one more
-    const present = (db.prepare(`SELECT swimresultid AS id FROM swimresult WHERE resultstatus IS NULL LIMIT 1`).get() as { id: number }).id
-    await saveResult(present, undefined, null, 'DNS', undefined, null, db)
-    const room = await addLateEntry(51, 1, heat, 8, null, db)
-    expect((db.prepare(`SELECT resultstatus AS s FROM swimresult WHERE swimresultid = ?`).get(room) as { s: number | null }).s).toBeNull()
+    expect(id).not.toBe(1001)
+    expect(status(id)).toBeNull()
   })
 
   it('does not apply to pool meets', async () => {
     db.exec(`UPDATE bsglobal SET data = 'POOL' WHERE name = 'MEET_TYPE'`)
     db.exec(`UPDATE swimresult SET resultstatus = ${RS_DNS}`)
     await saveResult(1001, undefined, null, null, undefined, null, db)
-    expect(dnsIds()).not.toContain(1001)
+    expect(status(1001)).toBeNull()
   })
 })
-
-// ── Late-entry candidates carry the beach number ──────────────────────────────
 
 describe('getAvailableAthletesForEvent', () => {
   it('returns each athlete with their beach number so the late-entry popup can show and search it', async () => {
@@ -282,7 +293,7 @@ describe('late-entry candidates are filtered by age category', () => {
   })
 })
 
-describe('relay team added late into a beach event', () => {
+describe('relay team added into a beach heat', () => {
   function setupRelay() {
     const t = createTestDb()
     const db = t.db
@@ -300,37 +311,14 @@ describe('relay team added late into a beach event', () => {
   const seat = (db: Database.Database, id: number, lane: number) =>
     db.prepare(`UPDATE relay SET heatid = 1, lane = ? WHERE relayid = ?`).run(lane, id)
 
-  it('starts absent (DNS) when every place is taken', async () => {
+  it('assigning a team into a full heat never marks it DNS (the page flags the extra rows instead)', async () => {
     const t = setupRelay() // limit = 2 places (distance 2); teams 1 and 2 already seeded
     try {
       seat(t.db, 1, 1)
       seat(t.db, 2, 2)
       await assignRelayToHeatLane(3, 1, 3, t.db)
-      expect(status(t.db, 3)).toBe(RS_DNS)
-    } finally {
-      t.cleanup()
-    }
-  })
-
-  it('starts present when there is room', async () => {
-    const t = setupRelay()
-    try {
-      t.db.exec(`DELETE FROM relay WHERE relayid = 3`) // two teams for two places
-      seat(t.db, 1, 1)
-      await assignRelayToHeatLane(2, 1, 2, t.db)
-      expect(status(t.db, 2)).toBeNull()
-    } finally {
-      t.cleanup()
-    }
-  })
-
-  it('moving a team that is already in a heat never flips its status', async () => {
-    const t = setupRelay()
-    try {
-      seat(t.db, 1, 1)
-      seat(t.db, 2, 2)
-      await assignRelayToHeatLane(1, 1, 5, t.db) // move within the heat (team 3 is still unseeded)
-      expect(status(t.db, 1)).toBeNull()
+      expect(status(t.db, 3)).toBeNull()
+      expect((t.db.prepare(`SELECT heatid FROM relay WHERE relayid = 3`).get() as { heatid: number }).heatid).toBe(1)
     } finally {
       t.cleanup()
     }

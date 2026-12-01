@@ -61,13 +61,15 @@ Concurrency note: beach-number assignment uses `SELECT MAX+1` without locking; s
 - Duplicate position → **swaps** the two athletes' positions.
 - Gap prevention: can't enter a position > total athletes with positions.
 - **Place limit**: can't enter a position > the event limit (`maxentries`, else `distance`, else 16; 0 = none). UI (`HeatsPage.saveEdit`, also refuses a cascade past it) and backend (`saveResult`, `assertBeachPositionAllowed`). The heat list exposes it as `positionLimit`.
-- Rank column hidden (position IS the result). Rows show every entry even when a heat holds more than the limit.
+- Rank column hidden (position IS the result). Rows show every entry even when a heat holds more than the limit (the extra rows are amber, see below). The placeholder lane column is hidden; the identifier leads.
 
-## Presence = not DNS
-No presence column exists (Splash reads our tables), so **present = `resultstatus` not DNS/WDR**, and at most `limit` entries are present.
-- `generateHeats` sets the random overflow to DNS; a late entry into a full event starts DNS.
-- HeatsPage "Présent" checkbox = DNS toggle. Bringing an absent entry back into a full event is refused (UI `setStatus` + backend `assertBeachRoomToReturn`); other edits are never blocked.
-- `validateHeat/Event/Session` refuse while more entries than places are in the running (`assertBeachHeatsWithinLimit`).
+## Places in the heat (marshalling workflow)
+A beach event is one heat holding **everybody registered**, even past the limit; nothing is marked DNS automatically. Marshalling decides:
+- Not marshalled → **"Retirer de la série"** (the entry stays registered, just out of the heat; it is not in the results export).
+- Marshalled but did not show → **DNS**.
+- Late arrival / put back → **"Ajouter"** (late-entry popup, searchable by beach number). `addLateEntry` reuses the athlete's existing unseeded entry — no duplicate row.
+- HeatsPage shows "N / M places" (N = entries in the heat not DNS/WDR); while N > M the counter and the rows past the Mth in the displayed (bib) order are amber. Taking entries out makes them go away.
+- Guards: `validateHeat/Event/Session` refuse while N > M (`assertBeachHeatsWithinLimit`); a position above M is refused; un-marking a DNS into a full heat is refused (UI `setStatus`, backend `assertBeachRoomToReturn`). Other edits are never blocked.
 
 ## Beach reports (Reports tab)
 - **Fiches positions** (`positionSheets.ts`): one sheet per event, rows = entries + 4, capped at the limit, pages of 16 rows. IPC `timing:generate-position-sheets(eventIds, lang)`.

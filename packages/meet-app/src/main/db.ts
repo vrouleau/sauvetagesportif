@@ -1031,14 +1031,14 @@ function assertBeachPositionAllowed(
   }
 }
 
-/** Entries of a beach event still in the running (not DNS/WDR): individuals + relay teams. */
+/** Entries of a beach event that are in a heat and still in the running (not DNS/WDR): individuals + relay teams. */
 function beachInRunningCount(
   db: ReturnType<typeof getLocalDb>, eventId: number, except?: { table: 'swimresult' | 'relay'; id: number },
 ): number {
   const count = (table: 'swimresult' | 'relay', idCol: string): number => {
     const skip = except && except.table === table ? ` AND ${idCol} <> ${Number(except.id)}` : ''
     const row = db.prepare(
-      `SELECT COUNT(*) AS c FROM ${table} WHERE swimeventid = ? AND (resultstatus IS NULL OR resultstatus NOT IN (${RS_DNS}, ${RS_WDR}))${skip}`
+      `SELECT COUNT(*) AS c FROM ${table} WHERE swimeventid = ? AND heatid IS NOT NULL AND lane IS NOT NULL AND (resultstatus IS NULL OR resultstatus NOT IN (${RS_DNS}, ${RS_WDR}))${skip}`
     ).get(eventId) as { c: number | string }
     return Number(row.c)
   }
@@ -1046,9 +1046,9 @@ function beachInRunningCount(
 }
 
 /**
- * Beach "present" = not DNS/WDR, and at most `limit` entries may be present. Bringing an absent
- * entry back (DNS/WDR → anything else) into an event that is already full is refused: mark
- * somebody else absent first. Other edits are never blocked (a legacy over-full event stays editable).
+ * A beach heat holds at most `limit` entries in the running (not DNS/WDR). Un-marking a DNS (back
+ * into the running) when the heat already has all its places is refused: remove or mark somebody
+ * else first. Other edits are never blocked (an over-full heat stays editable).
  */
 function assertBeachRoomToReturn(
   db: ReturnType<typeof getLocalDb>, table: 'swimresult' | 'relay', id: number, newStatus: number | null,
@@ -1462,6 +1462,16 @@ export async function addLateEntry(
   const db = injectedDb ?? getLocalDb()
   assertHeatIdNotValidated(db, heatId)
 
+  // The athlete already has an entry in this event that is not in a heat (registered, then taken
+  // out with "Retirer de la série"): seat that entry again instead of creating a duplicate.
+  const existing = db.prepare(
+    `SELECT swimresultid FROM swimresult WHERE athleteid = ? AND swimeventid = ? AND heatid IS NULL ORDER BY swimresultid LIMIT 1`
+  ).get(athleteId, eventId) as { swimresultid: number } | undefined
+  if (existing) {
+    db.prepare(`UPDATE swimresult SET heatid = ?, lane = ? WHERE swimresultid = ?`).run(heatId, lane, existing.swimresultid)
+    return existing.swimresultid
+  }
+
   // Resolve the athlete's age-group bracket for this event by birthdate — mirrors the
   // fallback matching in the 'db:register' IPC handler (index.ts). Late entries skip the
   // normal registration flow entirely, so nothing else ever computes this for them; leaving
@@ -1488,18 +1498,11 @@ export async function addLateEntry(
     agegroupId = picked.agegroupid
   }
 
-  // Beach: a late entry into an event that already has all its places taken starts absent (DNS);
-  // the marshal can bring them in by marking somebody else absent.
-  const startsAbsent = meetType === 'BEACH' && (() => {
-    const limit = beachPositionLimit(db, eventId)
-    return limit > 0 && beachInRunningCount(db, eventId) >= limit
-  })()
-
   const id = nextId('swimresult', 'swimresultid', db)
   db.prepare(
-    `INSERT INTO swimresult (swimresultid, athleteid, swimeventid, agegroupid, heatid, lane, entrytime, lateentry, usetimetype, resultstatus)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'T', 0, ?)`
-  ).run(id, athleteId, eventId, agegroupId, heatId, lane, entryTime, startsAbsent ? RS_DNS : null)
+    `INSERT INTO swimresult (swimresultid, athleteid, swimeventid, agegroupid, heatid, lane, entrytime, lateentry, usetimetype)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'T', 0)`
+  ).run(id, athleteId, eventId, agegroupId, heatId, lane, entryTime)
 
   // Assign beach number if beach meet
   if (meetType === 'BEACH') {
@@ -1564,18 +1567,7 @@ export async function assignRelayToHeatLane(
 ): Promise<void> {
   const db = injectedDb ?? getLocalDb()
   assertHeatIdNotValidated(db, heatId)
-  const before = db.prepare(`SELECT swimeventid, heatid, resultstatus FROM relay WHERE relayid=?`).get(relayId) as
-    { swimeventid: number | null; heatid: number | null; resultstatus: number | null } | undefined
   db.prepare(`UPDATE relay SET heatid=?, lane=? WHERE relayid=?`).run(heatId, lane, relayId)
-
-  // Beach: a team added late (it had no heat yet) into an event whose places are all taken starts
-  // absent (DNS), like a late individual entry; the marshal brings it in by marking another absent.
-  if (before && before.swimeventid != null && before.heatid == null && !before.resultstatus && isBeachDb(db)) {
-    const limit = beachPositionLimit(db, before.swimeventid)
-    if (limit > 0 && beachInRunningCount(db, before.swimeventid, { table: 'relay', id: relayId }) >= limit) {
-      db.prepare(`UPDATE relay SET resultstatus=? WHERE relayid=?`).run(RS_DNS, relayId)
-    }
-  }
 }
 
 /** Swap two relay teams' lanes (can be in same or different heats) */
@@ -2312,10 +2304,12 @@ export async function generateHeats(eventId?: number, sessionId?: number, inject
  * Beach mode heat generation. Beach prelims are run on the beach, outside the app: the app only
  * handles the final, so every event gets exactly ONE heat holding all its entries (no splitting).
  * - Entry order is random (no seeding by time, no lanes: sequential placeholder numbers)
- * - The event's position limit (swimevent.maxentries, else swimstyle.distance, else 16) is NOT a
- *   heat size: when more entries than that are not DNS, the overflow is picked at random and set
- *   to DNS ("not present" — toggled back by the marshal), so at most `limit` can ever be placed.
- *   Existing statuses (DSQ, EXH/HC, DNS, WDR) are kept and never overwritten.
+ * - The event's position limit (swimevent.maxentries, else swimstyle.distance, else 16; 0 = none) is
+ *   NOT a heat size and nothing is trimmed here: the heat holds everybody registered. The marshal
+ *   then removes from the heat whoever did not check in ("Retirer de la série"), adds latecomers
+ *   ("Ajouter") and marks DNS those who checked in but did not show; position entry (capped) and
+ *   heat validation (blocked while more are in the heat and in the running than places) keep it
+ *   within the limit.
  */
 function generateHeatsBeach(
   db: ReturnType<typeof getLocalDb>,
@@ -2408,22 +2402,6 @@ function generateHeatsBeach(
       updateEntry.run(heatId, i + 1, entryId)
       totalAssigned++
     })
-
-    // Over the limit: the overflow becomes DNS (random pick among entries with no status yet)
-    if (limit > 0) {
-      const statusOf = new Map(entries.map(e => [e.id, e.status]))
-      const present = entries.filter(e => e.status !== RS_DNS && e.status !== RS_WDR).length
-      const excess = present - limit
-      if (excess > 0) {
-        const candidates = shuffled.filter(id => !statusOf.get(id))
-        const setDns = db.prepare(
-          isRelayEvent
-            ? `UPDATE relay SET resultstatus=? WHERE relayid=?`
-            : `UPDATE swimresult SET resultstatus=? WHERE swimresultid=?`
-        )
-        for (const id of candidates.slice(0, excess)) setDns.run(RS_DNS, id)
-      }
-    }
   }
   for (const evId of eventIds) fillHeatAgeGroups(db, evId)
 

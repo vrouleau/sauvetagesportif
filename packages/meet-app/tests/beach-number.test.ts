@@ -967,7 +967,7 @@ describe('Beach heat generation respects swimstyle.distance as max per heat', ()
     expect(statusCount(1, RS_DNS)).toBe(0)
   })
 
-  it('never splits into several heats: 17 entries over a limit of 10 stay in one heat, 7 become DNS', async () => {
+  it('never splits into several heats: 17 entries over a limit of 10 all stay in one heat, nobody is marked DNS', async () => {
     addEvent(2, 602, 10)
     insertAthletes(17)
     insertEntries(2, 17)
@@ -979,11 +979,11 @@ describe('Beach heat generation respects swimstyle.distance as max per heat', ()
     const heats = getHeats(2)
     expect(heats).toHaveLength(1)
     expect(heats[0].athlete_count).toBe(17)
-    expect(statusCount(2, RS_DNS)).toBe(7)
-    expect(statusCount(2, null)).toBe(10)
+    expect(statusCount(2, RS_DNS)).toBe(0)
+    expect(statusCount(2, null)).toBe(17)
   })
 
-  it('applies to course/swim events too (distance=32: 40 entries → one heat, 8 DNS)', async () => {
+  it('applies to course/swim events too (distance=32: 40 entries → one heat of 40)', async () => {
     addEvent(3, 612, 32)
     insertAthletes(40)
     insertEntries(3, 40)
@@ -992,7 +992,7 @@ describe('Beach heat generation respects swimstyle.distance as max per heat', ()
 
     expect(result.heatsCreated).toBe(1)
     expect(getHeats(3)[0].athlete_count).toBe(40)
-    expect(statusCount(3, RS_DNS)).toBe(8)
+    expect(statusCount(3, RS_DNS)).toBe(0)
   })
 
   it('uses a different limit per event based on its swimstyle', async () => {
@@ -1008,7 +1008,7 @@ describe('Beach heat generation respects swimstyle.distance as max per heat', ()
     expect(statusCount(1, RS_DNS)).toBe(0)
     expect(getHeats(2)).toHaveLength(1)
     expect(getHeats(2)[0].athlete_count).toBe(15)
-    expect(statusCount(2, RS_DNS)).toBe(5)
+    expect(statusCount(2, RS_DNS)).toBe(0)
   })
 
   it('uses the maxentries override when set on the event', async () => {
@@ -1021,8 +1021,8 @@ describe('Beach heat generation respects swimstyle.distance as max per heat', ()
 
     expect(result.heatsCreated).toBe(1)
     expect(getHeats(1)[0].athlete_count).toBe(12)
-    expect(statusCount(1, RS_DNS)).toBe(6)
-    expect(statusCount(1, null)).toBe(6)
+    expect(statusCount(1, RS_DNS)).toBe(0)
+    expect(statusCount(1, null)).toBe(12)
   })
 
   it('maxentries=0 means no limit: one heat, nobody DNS', async () => {
@@ -1062,11 +1062,10 @@ describe('Beach heat generation respects swimstyle.distance as max per heat', ()
     expect(getHeats(2)).toHaveLength(1)
   })
 
-  it('keeps existing statuses: only entries with no status can be turned DNS', async () => {
+  it('leaves existing statuses alone (DSQ, EXH, DNS) and adds none', async () => {
     addEvent(1, 601, 16, 4)
     insertAthletes(8)
     insertEntries(1, 8)
-    // 1 DSQ + 1 EXH + 1 already-DNS: 5 left with no status; 7 count as present vs a limit of 4
     db.exec(`UPDATE swimresult SET resultstatus = ${RS_DSQ} WHERE swimresultid = 1001`)
     db.exec(`UPDATE swimresult SET resultstatus = ${RS_EXH} WHERE swimresultid = 1002`)
     db.exec(`UPDATE swimresult SET resultstatus = ${RS_DNS} WHERE swimresultid = 1003`)
@@ -1075,23 +1074,23 @@ describe('Beach heat generation respects swimstyle.distance as max per heat', ()
 
     expect(statusCount(1, RS_DSQ)).toBe(1)
     expect(statusCount(1, RS_EXH)).toBe(1)
-    // 7 present - limit 4 = 3 more DNS on top of the existing one
-    expect(statusCount(1, RS_DNS)).toBe(4)
-    expect(statusCount(1, null)).toBe(2)
+    expect(statusCount(1, RS_DNS)).toBe(1)
+    expect(statusCount(1, null)).toBe(5)
+    expect(getHeats(1)[0].athlete_count).toBe(8)
   })
 
-  it('regenerating keeps earlier DNS toggles and does not add more once under the limit', async () => {
+  it('regenerating keeps an earlier DNS and still puts everybody in the one heat', async () => {
     addEvent(1, 601, 16, 5)
     insertAthletes(8)
     insertEntries(1, 8)
     await generateHeats(1, undefined, db)
-    expect(statusCount(1, RS_DNS)).toBe(3)
-    const dnsBefore = db.prepare(`SELECT swimresultid FROM swimresult WHERE resultstatus = ${RS_DNS} ORDER BY swimresultid`).all()
+    db.exec(`UPDATE swimresult SET resultstatus = ${RS_DNS} WHERE swimresultid = 1004`)
 
     await generateHeats(1, undefined, db)
 
-    expect(db.prepare(`SELECT swimresultid FROM swimresult WHERE resultstatus = ${RS_DNS} ORDER BY swimresultid`).all()).toEqual(dnsBefore)
+    expect(statusCount(1, RS_DNS)).toBe(1)
     expect(getHeats(1)).toHaveLength(1)
+    expect(getHeats(1)[0].athlete_count).toBe(8)
   })
 })
 
@@ -1144,8 +1143,8 @@ describe('Beach relay heat generation', () => {
     expect(total).toBe(5)
   })
 
-  it('keeps all relay teams in one heat and sets the overflow beyond the limit to DNS', async () => {
-    // distance=4 → at most 4 teams can be placed; 9 teams → one heat, 5 DNS
+  it('keeps all relay teams in one heat, none marked DNS', async () => {
+    // distance=4 → at most 4 teams can be placed; 9 teams still all go in the one heat
     insertRelayTeams(1, 9)
 
     const result = await generateHeats(1, undefined, db)
@@ -1156,7 +1155,7 @@ describe('Beach relay heat generation', () => {
     expect(heats).toHaveLength(1)
     expect(heats[0].team_count).toBe(9)
     const dns = (db.prepare(`SELECT COUNT(*) AS c FROM relay WHERE swimeventid=1 AND resultstatus=${RS_DNS}`).get() as { c: number }).c
-    expect(dns).toBe(5)
+    expect(dns).toBe(0)
   })
 
   it('writes heat/lane assignment onto the relay table, not swimresult', async () => {
