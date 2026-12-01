@@ -17,7 +17,7 @@
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
 import { assignLateBeachNumber } from './beachNumber'
-import { RS_DSQ, RS_EXH, decodeResultStatus, encodeResultStatus } from './resultStatus'
+import { RS_DSQ, RS_EXH, RS_DNS, RS_WDR, decodeResultStatus, encodeResultStatus } from './resultStatus'
 import { planQualification, FINAL_LETTERS } from './finalQualification'
 import { ROUND, phaseOfRound, roundFromPhase, roundFromRequest } from './rounds'
 import { COURSE, courseFromRequest, courseToName } from './courses'
@@ -2193,10 +2193,13 @@ export async function generateHeats(eventId?: number, sessionId?: number, inject
 // ── Beach heat generation ─────────────────────────────────────────────────────
 
 /**
- * Beach mode heat generation:
- * - Max participants per heat = swimstyle.distance
- * - Random assignment (no seeding by time, no lanes)
- * - Athletes are shuffled and distributed into heats
+ * Beach mode heat generation. Beach prelims are run on the beach, outside the app: the app only
+ * handles the final, so every event gets exactly ONE heat holding all its entries (no splitting).
+ * - Entry order is random (no seeding by time, no lanes: sequential placeholder numbers)
+ * - The event's position limit (swimevent.maxentries, else swimstyle.distance, else 16) is NOT a
+ *   heat size: when more entries than that are not DNS, the overflow is picked at random and set
+ *   to DNS ("not present" — toggled back by the marshal), so at most `limit` can ever be placed.
+ *   Existing statuses (DSQ, EXH/HC, DNS, WDR) are kept and never overwritten.
  */
 function generateHeatsBeach(
   db: ReturnType<typeof getLocalDb>,
@@ -2247,37 +2250,23 @@ function generateHeatsBeach(
     // Delete existing heats for this event
     db.prepare(`DELETE FROM heat WHERE swimeventid=?`).run(evId)
 
-    let entryIds: number[]
+    let entries: Array<{ id: number; status: number | null }>
     if (isRelayEvent) {
       db.prepare(`UPDATE relay SET heatid=NULL, lane=NULL WHERE swimeventid=?`).run(evId)
-      entryIds = (db.prepare(
-        `SELECT relayid AS id FROM relay WHERE swimeventid=? ORDER BY relayid`
-      ).all(evId) as Array<{ id: number }>).map(r => r.id)
+      entries = db.prepare(
+        `SELECT relayid AS id, resultstatus AS status FROM relay WHERE swimeventid=? ORDER BY relayid`
+      ).all(evId) as Array<{ id: number; status: number | null }>
     } else {
       db.prepare(`UPDATE swimresult SET heatid=NULL, lane=NULL WHERE swimeventid=?`).run(evId)
-      entryIds = (db.prepare(
-        `SELECT swimresultid AS id FROM swimresult WHERE swimeventid=? ORDER BY swimresultid`
-      ).all(evId) as Array<{ id: number }>).map(r => r.id)
+      entries = db.prepare(
+        `SELECT swimresultid AS id, resultstatus AS status FROM swimresult WHERE swimeventid=? ORDER BY swimresultid`
+      ).all(evId) as Array<{ id: number; status: number | null }>
     }
+    const entryIds = entries.map(e => e.id)
 
-    // Heat size cap: swimevent.maxentries overrides swimstyle.distance. A cap of 0 means
-    // "no heat limit" (beach flags: one heat with everybody, order decided on the beach and
-    // entered as positions). An event with no entries still gets one empty heat so it
-    // shows on the schedule.
-    const cap = beachHeatCap(styleRow?.maxentries, styleRow?.distance)
-    if (entryIds.length === 0) {
-      if (cap === 0) {
-        const heatId = nextId('heat', 'heatid', db)
-        db.prepare(
-          `INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode)
-           VALUES (?, ?, 1, ${HEAT_SEEDED}, 100)`
-        ).run(heatId, evId)
-        totalHeats++
-      }
-      continue
-    }
-    const maxPerHeat = cap === 0 ? entryIds.length : cap
-
+    // Position limit: swimevent.maxentries overrides swimstyle.distance; 0 = no limit.
+    // Always ONE heat, even for an event with no entries (so it shows on the schedule).
+    const limit = beachHeatCap(styleRow?.maxentries, styleRow?.distance)
 
     // Shuffle entries randomly (Fisher-Yates)
     const shuffled = [...entryIds]
@@ -2286,35 +2275,37 @@ function generateHeatsBeach(
       ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
     }
 
-    // Distribute into heats — balanced evenly across heats
-    const numHeats = Math.ceil(shuffled.length / maxPerHeat)
-    // Distribute evenly: each heat gets roughly the same number
-    const baseSize = Math.floor(shuffled.length / numHeats)
-    const remainder = shuffled.length % numHeats
+    const heatId = nextId('heat', 'heatid', db)
+    db.prepare(
+      `INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode)
+       VALUES (?, ?, 1, ${HEAT_SEEDED}, 100)`
+    ).run(heatId, evId)
+    totalHeats++
 
     const updateEntry = db.prepare(
       isRelayEvent
         ? `UPDATE relay SET heatid=?, lane=? WHERE relayid=?`
         : `UPDATE swimresult SET heatid=?, lane=? WHERE swimresultid=?`
     )
+    shuffled.forEach((entryId, i) => {
+      // No lane assignment for beach — use sequential number as placeholder
+      updateEntry.run(heatId, i + 1, entryId)
+      totalAssigned++
+    })
 
-    let idx = 0
-    for (let h = 0; h < numHeats; h++) {
-      const heatSize = baseSize + (h < remainder ? 1 : 0)
-      const heatId = nextId('heat', 'heatid', db)
-      const heatNumber = h + 1
-
-      db.prepare(
-        `INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode)
-         VALUES (?, ?, ?, ${HEAT_SEEDED}, ?)`
-      ).run(heatId, evId, heatNumber, heatNumber * 100)
-      totalHeats++
-
-      for (let i = 0; i < heatSize; i++) {
-        const entryId = shuffled[idx++]
-        // No lane assignment for beach — use sequential number as placeholder
-        updateEntry.run(heatId, i + 1, entryId)
-        totalAssigned++
+    // Over the limit: the overflow becomes DNS (random pick among entries with no status yet)
+    if (limit > 0) {
+      const statusOf = new Map(entries.map(e => [e.id, e.status]))
+      const present = entries.filter(e => e.status !== RS_DNS && e.status !== RS_WDR).length
+      const excess = present - limit
+      if (excess > 0) {
+        const candidates = shuffled.filter(id => !statusOf.get(id))
+        const setDns = db.prepare(
+          isRelayEvent
+            ? `UPDATE relay SET resultstatus=? WHERE relayid=?`
+            : `UPDATE swimresult SET resultstatus=? WHERE swimresultid=?`
+        )
+        for (const id of candidates.slice(0, excess)) setDns.run(RS_DNS, id)
       }
     }
   }
