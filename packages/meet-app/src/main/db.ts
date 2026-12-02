@@ -308,6 +308,10 @@ export interface LaneEntryRow {
   entryTime: string
   finalTime?: string
   splitTimes?: Record<number, string>
+  /** Manual/backup timer times (Splash "Tps doublage" 1-3: 1-judge scan sheets, Quantum) */
+  backupTimes?: Array<string | undefined>
+  /** Touchpad time (Splash "Temps de plaque") */
+  padTime?: string
   status?: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null
   handicapex?: string
   dsqItemId?: number
@@ -495,6 +499,7 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
     entrytime: number | null; swimtime: number | null
     reactiontime: number | null; resultstatus: number | null; agegroupid: number | null
     dsqitemid: number | null
+    padtime: number | null; backuptime1: number | null; backuptime2: number | null; backuptime3: number | null
     athleteid: number; firstname: string | null; lastname: string | null
     birthdate: string | number | null; nation: string | null; handicapex: string | null
     beachnumber: string | null
@@ -506,6 +511,7 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
     entries = db.prepare(`
       SELECT r.swimresultid, r.heatid, r.lane,
              r.entrytime, r.swimtime, r.reactiontime, r.resultstatus, r.agegroupid, r.dsqitemid,
+             r.padtime, r.backuptime1, r.backuptime2, r.backuptime3,
              a.athleteid, a.firstname, a.lastname, a.birthdate, a.nation, a.handicapex,
              a.nameprefix AS beachnumber,
              c.code AS clubcode, c.name AS clubname,
@@ -526,6 +532,15 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
     splits = db.prepare(
       `SELECT swimresultid, distance, swimtime FROM split WHERE swimresultid IN (${rph})`
     ).all(...rphParams) as typeof splits
+  }
+
+  const timingExtras = (r: { padtime: number | null; backuptime1: number | null; backuptime2: number | null; backuptime3: number | null }):
+    { backupTimes?: Array<string | undefined>; padTime?: string } => {
+    const backupTimes = [r.backuptime1, r.backuptime2, r.backuptime3].map(t => msToDisplay(t))
+    return {
+      backupTimes: backupTimes.some(Boolean) ? backupTimes : undefined,
+      padTime: msToDisplay(r.padtime),
+    }
   }
 
   // Build split map
@@ -569,6 +584,7 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
       entryTime: isBeachMeet ? '' : (msToDisplay(r.entrytime) ?? 'NT'),
       finalTime: finalTimeDisplay,
       splitTimes: splitMap.get(r.swimresultid),
+      ...timingExtras(r),
       status,
       handicapex: r.handicapex ?? undefined,
       dsqItemId: r.dsqitemid ?? undefined,
@@ -584,6 +600,7 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
     const relayRows = db.prepare(`
       SELECT r.relayid, r.heatid, r.lane, r.swimeventid, r.clubid, r.name AS teamname,
              r.entrytime, r.swimtime, r.reactiontime, r.resultstatus, r.dsqitemid, r.agegroupid,
+             r.padtime, r.backuptime1, r.backuptime2, r.backuptime3,
              c.code AS clubcode, c.name AS clubname,
              COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CAST(ag.agemin AS TEXT) || '-' || CASE WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN '+' ELSE CAST(ag.agemax AS TEXT) END END, '???') AS agegroupname
       FROM relay r
@@ -595,10 +612,23 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
       relayid: number; heatid: number; lane: number | null; swimeventid: number; clubid: number | null; teamname: string | null
       entrytime: number | null; swimtime: number | null; reactiontime: number | null; resultstatus: number | null
       dsqitemid: number | null; agegroupid: number | null
+      padtime: number | null; backuptime1: number | null; backuptime2: number | null; backuptime3: number | null
       clubcode: string | null; clubname: string | null; agegroupname: string | null
     }>
 
     const relayIds = relayRows.map(r => r.relayid)
+    const relaySplitMap = new Map<number, Record<number, string>>()
+    if (relayIds.length > 0) {
+      const { clause: rsPh, params: rsParams } = inClause(relayIds)
+      const rs = db.prepare(`SELECT relayid, distance, swimtime FROM relaysplit WHERE relayid IN (${rsPh})`)
+        .all(...rsParams) as Array<{ relayid: number; distance: number; swimtime: number | null }>
+      for (const s of rs) {
+        const t = msToDisplay(s.swimtime)
+        if (!t) continue
+        if (!relaySplitMap.has(s.relayid)) relaySplitMap.set(s.relayid, {})
+        relaySplitMap.get(s.relayid)![s.distance] = t
+      }
+    }
     let relayMemberRows: Array<{ relayid: number; relaynumber: number; lastname: string | null; beachnumber: string | null }> = []
     if (relayIds.length > 0) {
       const { clause: rIdPh, params: rIdParams } = inClause(relayIds)
@@ -647,6 +677,8 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
         category: r.agegroupname ?? '',
         entryTime: isBeachMeet ? '' : (msToDisplay(r.entrytime) ?? 'NT'),
         finalTime: finalTimeDisplay,
+        splitTimes: relaySplitMap.get(r.relayid),
+        ...timingExtras(r),
         status,
         dsqItemId: r.dsqitemid ?? undefined,
         relayMembers: membersByRelay.get(r.relayid),

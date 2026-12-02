@@ -19,7 +19,7 @@
 import React, { useState, useRef, useEffect } from 'react'
 import { type HeatListEvent, type HeatListSession, type Heat, type LaneEntry } from '../data/mockData'
 import { useLang } from '@shared/context/LangContext'
-import { parseLooseTimeInput } from '@shared/logic/timeFormat'
+import { parseLooseTimeInput, displayToMs, msToDisplay } from '@shared/logic/timeFormat'
 import { eventDisplayName } from '@shared/logic/eventName'
 /** Late-entry search: does the typed text match one of these beach numbers? (case and spaces ignored, partial ok) */
 function matchesBeachNumber(query: string, numbers: Array<string | undefined>): boolean {
@@ -60,6 +60,27 @@ function heatDisplayName(
   if (!heat.finalCode) return `${heatLabel} ${heat.number}`
   const word = lang === 'en' ? 'Final' : 'Finale'
   return `${word} ${heat.finalCode}${heat.ageGroupName ? `, ${heat.ageGroupName}` : ''}`
+}
+
+/** Rows of the split table: each interim split, then the final time at the event distance. */
+function buildSplitRows(
+  entry: LaneEntry | undefined,
+  eventDistance: number | undefined,
+): Array<{ distance: number; time: string; delta?: string; isFinal: boolean }> {
+  if (!entry) return []
+  const rows: Array<{ distance: number; time: string; delta?: string; isFinal: boolean }> = []
+  let prevMs = 0
+  const push = (distance: number, time: string, isFinal: boolean) => {
+    const ms = displayToMs(time)
+    rows.push({ distance, time, delta: ms != null ? msToDisplay(ms - prevMs) : undefined, isFinal })
+    if (ms != null) prevMs = ms
+  }
+  const splits = Object.entries(entry.splitTimes ?? {})
+    .map(([d, t]) => [Number(d), t] as const)
+    .sort((a, b) => a[0] - b[0])
+  for (const [d, t] of splits) if (!eventDistance || d < eventDistance) push(d, t, false)
+  if (entry.finalTime && eventDistance && entry.status !== 'DNS' && entry.status !== 'DNF') push(eventDistance, entry.finalTime, true)
+  return rows
 }
 
 function saveEntryResult(
@@ -1748,34 +1769,91 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
               <div className="w-8 h-0.5 bg-gray-500 rounded" />
             </div>
 
-            {/* ── Bottom bar: DSQ ── */}
-            <div data-panel="bottom" className="bg-gray-50 shrink-0 p-2" style={{ height: bottomPanelHeight ?? 80 }}>
-              <div className="grid grid-cols-1 gap-y-1">
-                <div className="flex items-center gap-2">
-                  <label className="text-gray-600 w-24 shrink-0">{t.heats.dsq.reason}:</label>
-                  <DsqSearchDropdown
-                    items={dsqItems}
-                    value={selectedDsqItemId}
-                    onChange={(id) => {
-                      setDsqOverrideId(id)
-                      setDsqOverrideLane(selectedLane)
-                      const item = dsqItems.find(d => d.dsqitemid === id)
-                      setDsqCode(item?.code || '')
-                      setDsqReason(item?.name || '')
-                    }}
-                    disabled={selectedEntry?.status !== 'DSQ'}
-                    eventType={(selectedEvent?.relaycount ?? 1) > 1 ? 'RELAY' : 'INDIVIDUAL'}
-                  />
+            {/* ── Bottom bar: splits | DSQ | touchpad + backup timers ── */}
+            <div data-panel="bottom" className="bg-gray-50 shrink-0 flex" style={{ height: bottomPanelHeight ?? 120 }}>
+              {/* Splits (Quantum interim times) */}
+              {!isBeach && (
+                <div className="w-52 shrink-0 border-r border-gray-300 overflow-y-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="text-blue-700 text-right">
+                        <th className="px-2 py-0.5 font-normal">{t.heats.splitCols.distance}</th>
+                        <th className="px-2 py-0.5 font-normal">{t.heats.splitCols.time}</th>
+                        <th className="px-2 py-0.5 font-normal">{t.heats.splitCols.delta}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {buildSplitRows(selectedEntry, selectedEvent?.distance).map((r) => (
+                        <tr key={r.distance} className={`text-right tabular-nums ${r.isFinal ? 'font-semibold' : ''}`}>
+                          <td className="px-2 py-0.5">{r.distance}m</td>
+                          <td className="px-2 py-0.5">{r.time}</td>
+                          <td className="px-2 py-0.5">{r.delta ?? ''}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-                {(() => {
-                  const reason = dsqItems.find(d => d.dsqitemid === selectedDsqItemId)?.name || dsqReason
-                  return reason ? (
-                    <div className="ml-26 pl-24 text-xs text-gray-600 leading-tight max-h-12 overflow-y-auto">
-                      {reason}
-                    </div>
-                  ) : null
-                })()}
+              )}
+
+              {/* DSQ */}
+              {/* No overflow clipping here: the DSQ dropdown list is absolutely positioned */}
+              <div className="flex-1 min-w-0 p-2">
+                <div className="grid grid-cols-1 gap-y-1">
+                  <div className="flex items-center gap-2">
+                    <label className="text-gray-600 w-24 shrink-0">{t.heats.dsq.reason}:</label>
+                    <DsqSearchDropdown
+                      items={dsqItems}
+                      value={selectedDsqItemId}
+                      onChange={(id) => {
+                        setDsqOverrideId(id)
+                        setDsqOverrideLane(selectedLane)
+                        const item = dsqItems.find(d => d.dsqitemid === id)
+                        setDsqCode(item?.code || '')
+                        setDsqReason(item?.name || '')
+                      }}
+                      disabled={selectedEntry?.status !== 'DSQ'}
+                      eventType={(selectedEvent?.relaycount ?? 1) > 1 ? 'RELAY' : 'INDIVIDUAL'}
+                    />
+                  </div>
+                  {(() => {
+                    const reason = dsqItems.find(d => d.dsqitemid === selectedDsqItemId)?.name || dsqReason
+                    return reason ? (
+                      <div className="ml-26 pl-24 text-xs text-gray-600 leading-tight max-h-12 overflow-y-auto">
+                        {reason}
+                      </div>
+                    ) : null
+                  })()}
+                </div>
               </div>
+
+              {/* Touchpad + backup timers (1-judge scan sheets, Quantum) */}
+              {!isBeach && (
+                <div className="w-52 shrink-0 border-l border-gray-300 p-2 text-xs overflow-y-auto">
+                  {(() => {
+                    const finalMs = displayToMs(selectedEntry?.finalTime)
+                    const diff = (value?: string): string => {
+                      const ms = displayToMs(value)
+                      if (ms == null || finalMs == null || ms === finalMs) return ''
+                      const d = ms - finalMs
+                      return `${d > 0 ? '+' : '-'}${(Math.abs(d) / 1000).toFixed(2)}`
+                    }
+                    const row = (label: string, value?: string) => (
+                      <div key={label} className="flex items-center gap-2 py-0.5">
+                        <span className="text-gray-600 w-20 shrink-0">{label}</span>
+                        <span className="w-14 text-right tabular-nums">{value ?? '—'}</span>
+                        <span className="text-gray-400 tabular-nums">{diff(value)}</span>
+                      </div>
+                    )
+                    return (
+                      <>
+                        {row(t.heats.padTime, selectedEntry?.padTime)}
+                        <div className="text-gray-600 font-medium pt-1">{t.heats.backupTimes}</div>
+                        {[0, 1, 2].map((i) => row(`${i + 1}:`, selectedEntry?.backupTimes?.[i]))}
+                      </>
+                    )
+                  })()}
+                </div>
+              )}
             </div>
           </>
         ) : (
