@@ -27,7 +27,7 @@ import base64
 from html import escape as html_escape
 import re
 import zipfile
-from datetime import date
+from datetime import date, timedelta
 from io import BytesIO
 from pathlib import Path
 
@@ -422,13 +422,24 @@ class TestExport:
 class TestResultsUpload:
     @pytest.fixture(scope="class")
     def uploaded_results(self, results_path, admin_headers) -> dict:
-        with open(results_path, "rb") as f:
-            r = requests.post(
-                f"{BASE_URL}/api/admin/import-historical?force=true",
-                files={"file": ("results.lxf", f, "application/octet-stream")},
-                headers=admin_headers,
-                timeout=60,
-            )
+        # Best times expire 18 months after the meet's start date, so a fixed
+        # startdate in the fixture makes these tests fail once it ages out.
+        # Re-date the meet to two months ago before uploading.
+        with zipfile.ZipFile(results_path) as z:
+            lef_name = next(n for n in z.namelist() if n.endswith(".lef"))
+            xml = z.read(lef_name).decode("utf-8")
+        recent = (date.today() - timedelta(days=60)).isoformat()
+        xml = re.sub(r'(<MEET\b[^>]*?\bstartdate=")[^"]*(")',
+                     lambda m: m.group(1) + recent + m.group(2), xml, count=1)
+        buf = BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr(lef_name, xml)
+        r = requests.post(
+            f"{BASE_URL}/api/admin/import-historical?force=true",
+            files={"file": ("results.lxf", buf.getvalue(), "application/octet-stream")},
+            headers=admin_headers,
+            timeout=60,
+        )
         r.raise_for_status()
         return r.json()
 
