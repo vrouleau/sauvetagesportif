@@ -147,6 +147,7 @@ Detailed implementation knowledge lives in `.claude/skills/`:
 |---|---|
 | Age categories, AGEDATE, up-categorization (surclassement), allowed categories | `age-groups` |
 | Relay teams, composition rules, entry time/HC, SERC, relay IPC/API | `relay-entry` |
+| Masters: athlete flag (`handicapex='X'`), Masters events/category, heat-sheet X, Splash transfer script | `masters` |
 | Beach meets: bibs (`nameprefix`), ranked results, pool-vs-beach behavior, ID ranges (pool 500-531 / beach 601-624) | `beach-meet` |
 | LXF import/export, meet-level fields, templates, meet reset | `lxf-roundtrip` |
 | Choosing/benchmarking the Gemini OCR model (`npm run bench:ocr`) | `ocr-model-benchmark` |
