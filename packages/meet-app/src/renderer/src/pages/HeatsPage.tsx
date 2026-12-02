@@ -35,9 +35,10 @@ interface HeatState {
 interface QuantumResultEntry {
   lane: number
   swimtime: string
-  reactiontime: number
+  reactiontime: number | null
   status: string
   splits: Array<{ distance: number; swimtime: string }>
+  backuptimes?: [string, string, string]
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -438,25 +439,40 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         const lanes = (prev[hid] ?? []).map((e) => {
           const r = result.results.find((x) => x.lane === e.lane)
           if (!r) return e
+          // Quantum sends HH:MM:SS.cc ("00:00:31.25") → our M:SS.cc / SS.cc
+          const fmt = (t: string) => msToDisplay(displayToMs(t) ?? 0)
           const splitTimes: Record<number, string> = {}
-          r.splits.forEach((s) => { splitTimes[s.distance] = s.swimtime })
+          r.splits.forEach((s) => { const v = fmt(s.swimtime); if (v) splitTimes[s.distance] = v })
+          // Backup buttons 1-3 → "Tps doublage"
+          const backupTimes = (r.backuptimes ?? ['', '', '']).map((t) => (t ? fmt(t) : undefined))
           const updated: LaneEntry = {
             ...e,
-            finalTime: r.swimtime || undefined,
+            finalTime: fmt(r.swimtime) || undefined,
             status: (r.status || null) as LaneEntry['status'],
             splitTimes,
+            backupTimes: backupTimes.some(Boolean) ? backupTimes : undefined,
           }
           // Save to DB immediately
           saveEntryResult(e, updated.finalTime, r.reactiontime, updated.status ?? null, updated.splitTimes)
+          const db = dbApi()
+          if (db?.saveBackupTimes) {
+            if (e.relayId) db.saveBackupTimes('relay', e.relayId, backupTimes).catch(console.error)
+            else if (e.swimresultId) db.saveBackupTimes('swimresult', e.swimresultId, backupTimes).catch(console.error)
+          }
           return updated
         })
         return { ...prev, [hid]: lanes }
       })
     })
 
+    api.onResultsNotFound?.(() => {
+      alert('Quantum : aucun résultat pour cette série (pas encore chronométrée ?).')
+    })
+
     return () => {
       api.removeAllListeners('quantum:connected')
       api.removeAllListeners('quantum:result')
+      api.removeAllListeners('quantum:results-not-found')
       api.removeAllListeners('quantum:heat-status')
     }
   }, [])
@@ -1091,6 +1107,11 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     })
   }
 
+  function handleFetchFromQuantum() {
+    if (!selectedPair || !selectedEvent) return
+    quantumApi()?.askResults(selectedEvent.id, selectedPair.heat.id)
+  }
+
   const heatStatus = () => {
     const hasAll = entries.every((e) => e.finalTime || e.status)
     if (hasAll && entries.length > 0) return t.heats.statusLabel.completed
@@ -1365,6 +1386,14 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           className="border border-blue-600 bg-blue-800 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-default px-2 py-0 text-xs font-medium"
         >
           → Quantum
+        </button>
+        <button
+          onClick={handleFetchFromQuantum}
+          disabled={!selectedPair || !quantumConnected || isSelectedHeatValidated}
+          title="Récupérer les résultats de cette série dans Quantum (aussi automatique quand la série devient officielle dans Quantum)"
+          className="border border-blue-600 bg-blue-800 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-default px-2 py-0 text-xs font-medium"
+        >
+          ← Quantum
         </button>
         {quantumConnected && (
           <span className="text-blue-400 text-2xs ml-1 truncate">{quantumVersion}</span>

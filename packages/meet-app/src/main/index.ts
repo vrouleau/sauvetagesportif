@@ -37,7 +37,7 @@ import {
   saveResult,
   removeFromHeat, assignToHeatLane, swapLanes, addLateEntry,
   pickAgeGroupForAthlete, athleteMatchingAge, upCategoryAllowed, listOffCategoryEntries,
-  saveRelayResult, removeRelayFromHeat, assignRelayToHeatLane, swapRelayLanes,
+  saveRelayResult, saveBackupTimes, removeRelayFromHeat, assignRelayToHeatLane, swapRelayLanes,
   getAvailableAthletesForEvent, getAvailableRelayTeamsForEvent,
   createSession, deleteSession, updateSession, competitionYear, setDefaultAgeDate,
   createBreak,
@@ -178,6 +178,11 @@ ipcMain.handle('quantum:set-schedule', (_event, events: ScheduleEvent[]) => {
   return { ok: true }
 })
 
+ipcMain.handle('quantum:ask-results', (_event, eventId: number, heatId: number) => {
+  quantum?.askResults(eventId, heatId)
+  return { ok: true }
+})
+
 // ── DB IPC ────────────────────────────────────────────────────────────────────
 
 // ── DB IPC ────────────────────────────────────────────────────────────────────
@@ -217,6 +222,13 @@ ipcMain.handle('db:save-result', (
   splits: Record<number, string> | undefined,
   dsqItemId?: number | null,
 ) => saveResult(swimresultId, finalTime, reactionTimeSecs, status, splits, dsqItemId))
+
+ipcMain.handle('db:save-backup-times', (
+  _event,
+  kind: 'swimresult' | 'relay',
+  id: number,
+  times: Array<string | null | undefined>,
+) => saveBackupTimes(kind, id, times))
 
 ipcMain.handle('db:save-relay-result', (
   _event,

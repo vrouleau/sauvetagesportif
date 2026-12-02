@@ -1556,6 +1556,27 @@ function assertRelayNotValidated(db: ReturnType<typeof getLocalDb>, relayId: num
   }
 }
 
+/**
+ * Backup timer times ("Tps doublage" 1-3) from the timing system (Quantum's
+ * backup buttons). Display strings ("31.25"); missing/empty → NULL. Leaves the
+ * official time alone, unlike the scan path which also writes the average.
+ */
+export async function saveBackupTimes(
+  kind: 'swimresult' | 'relay',
+  id: number,
+  times: Array<string | null | undefined>,
+  injectedDb?: ReturnType<typeof getLocalDb>,
+): Promise<void> {
+  const db = injectedDb ?? getLocalDb()
+  if (kind === 'relay') assertRelayNotValidated(db, id)
+  else assertHeatNotValidated(db, id)
+  const ms = [0, 1, 2].map((i) => displayToMs(times[i] ?? null) || null)
+  const table = kind === 'relay' ? 'relay' : 'swimresult'
+  db.prepare(
+    `UPDATE ${table} SET backuptime1=?, backuptime2=?, backuptime3=? WHERE ${table}id=?`
+  ).run(ms[0], ms[1], ms[2], id)
+}
+
 export async function saveRelayResult(
   relayId: number,
   finalTime: string | undefined,

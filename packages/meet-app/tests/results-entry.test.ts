@@ -30,7 +30,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { createTestDb, createPgTestDb, isPgTestAvailable, seedMeet, type TestBackendKind } from './helpers'
-import { saveResult, getHeatListSessions } from '../src/main/db'
+import { saveResult, saveBackupTimes, getHeatListSessions } from '../src/main/db'
 
 const pgAvailable = await isPgTestAvailable()
 const BACKENDS: TestBackendKind[] = pgAvailable ? ['sqlite', 'pg'] : ['sqlite']
@@ -59,6 +59,21 @@ describe.each(BACKENDS)('saveResult / getHeatListSessions backend parity [%s]', 
       }
     }
   }
+
+  it('writes backup timer times (Quantum backup buttons) and reads them back', async () => {
+    await withDb(async (db) => {
+      seedMeet(db)
+      db.exec(`INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode) VALUES (1, 1, 1, 4, 1)`)
+      db.exec(`INSERT INTO swimresult (swimresultid, athleteid, swimeventid, heatid, lane, agegroupid) VALUES (1, 1, 1, 1, 4, 1)`)
+
+      await saveResult(1, '1:05.43', null, null, undefined, null, db)
+      await saveBackupTimes('swimresult', 1, ['1:05.40', '1:05.51', undefined], db)
+
+      const entry = (await getHeatListSessions(db))[0]?.events[0]?.heats[0]?.entries[0]
+      expect(entry!.finalTime).toBe('1:05.43')
+      expect(entry!.backupTimes).toEqual(['1:05.40', '1:05.51', undefined])
+    })
+  })
 
   it('writes a time + splits via saveResult and reads them back via getHeatListSessions', async () => {
     await withDb(async (db) => {

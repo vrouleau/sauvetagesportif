@@ -54,6 +54,10 @@ const api = {
       ipcRenderer.invoke('quantum:activate-heat', data),
     setSchedule: (events: unknown) =>
       ipcRenderer.invoke('quantum:set-schedule', events),
+    askResults: (eventId: number, heatId: number) =>
+      ipcRenderer.invoke('quantum:ask-results', eventId, heatId),
+    onResultsNotFound: (cb: (info: unknown) => void) =>
+      ipcRenderer.on('quantum:results-not-found', (_e, r) => cb(r)),
     onConnected: (cb: (version: string) => void) =>
       ipcRenderer.on('quantum:connected', (_e, v) => cb(v)),
     onResult: (cb: (result: unknown) => void) =>
@@ -84,6 +88,8 @@ const api = {
       splits: Record<number, string> | undefined,
       dsqItemId?: number | null,
     ) => ipcRenderer.invoke('db:save-relay-result', relayId, finalTime, reactionTimeSecs, status, splits, dsqItemId),
+    saveBackupTimes: (kind: 'swimresult' | 'relay', id: number, times: Array<string | null | undefined>) =>
+      ipcRenderer.invoke('db:save-backup-times', kind, id, times),
     createSession: (name: string, number: number) =>
       ipcRenderer.invoke('db:create-session', name, number),
     updateSession: (sessionId: number, data: unknown) =>

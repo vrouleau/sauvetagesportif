@@ -145,6 +145,8 @@ src/renderer/src/
 | `db:set-relay-team-hc` | Set/clear HC — `relay.resultstatus=4` |
 | `db:set-relay-team-entry-time` | Set/clear pool relay entry time (ms) — `relay.entrytime`, used for relay heat seeding |
 | `db:get-meet-type` | Get meet type (POOL/BEACH) from BSGLOBAL |
+| `db:save-backup-times` | Backup timer times 1-3 (`backuptime1-3`, "Tps doublage") of a swimresult or relay — from Quantum's backup buttons |
+| `quantum:ask-results` | Send `ASK RESULTS;EVENTID=n;HEATID=n` (Quantum never pushes results; also sent automatically on `STATUS;…;OFFICIAL`). Protocol notes: `docs/TIMING_CONSOLE_INTEGRATION.md` |
 | `db:transfer-masters` | Move the Masters (X) swims of the prelims into their Masters finals (`mastersTransfer.ts`); `true` = dry run (the plan only) — `masters` skill |
 | `db:get-matching-age` | Age to use for age-group matching (age on Dec 31 of the season year — `age-groups` skill) |
 | `menu:open-guide` | Open in-app workflow guide (pool/beach) |

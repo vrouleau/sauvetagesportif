@@ -34,6 +34,36 @@ workflow.
   either reverse-engineering a live Quantum console (not available to us) or
   a Swiss Timing/Splash partnership. Not worth pursuing further.
 
+### DH Splash file protocol — verified against Quantum-AQ 6.1.21.0 (Dec 2026)
+
+Tested end to end with Quantum's simulator (final times, splits, backup
+buttons); command handling read from QuantumSW.exe (`LSTSplashRead.AddOneElem`).
+
+- **Quantum never pushes results.** The meet manager writes
+  `ASK RESULTS;EVENTID=<id>;HEATID=<id>` (split on `;`, text after `=` of fields
+  1 and 2) and Quantum answers `SEND RESULTS;START … SEND RESULTS;END` or
+  `SEND RESULTS;NOT FOUND`. Commands Quantum accepts in `splash_send.txt`:
+  `VERSION`, `ASK RESULTS`, `DOWNLOAD EVENT`, `SEND NAMES`, `DEBUG`.
+- Quantum sends `STATUS;EVENTID=;HEATID=;READY|START|OFFICIAL`; meet-app asks
+  for the results on `OFFICIAL`.
+- Ids are the ones meet-app put in the start list (swimeventid / heatid).
+  Quantum looks a heat up by the first heat carrying that id, so an
+  `ASK NAMES;EVENTID=;HEATID=` must be answered with **that** heat — answering
+  with another one labels Quantum's heat N with heat M's id for good (fix: reload
+  the whole meet's start list in Quantum).
+- Result XML: `<HEAT heatid><RESULTS><RESULT lane swimtime reactiontime status
+  backuptime1..3><SPLITS><SPLIT distance swimtime/>`, times `HH:MM:SS.cc`.
+  Only timed races are exported; times typed into Quantum's list ("E" prefix)
+  are not.
+- Quantum notices `splash_send.txt` through a file watcher and deletes it after
+  reading: write only once it is gone, but overwrite our own file if it stays
+  unread (written while Quantum was closed).
+- While Quantum waits for an answer to its own `ASK NAMES`, it queues every
+  reply (state 4 in `WriteNextSplashWrite`).
+- Simulator: the "Simu" tab exists only when the meet setting `Enable_Simulator`
+  is on; race scripts are in `…\Quantum\Swimming\Simu\` (A/B/C = backup buttons,
+  T = touchpad, P = platform). Manual touches: Ctrl+Shift+lane; Official: F11.
+
 ### Daktronics OmniSport 2000
 
 - Connects over genuine RS-232 serial (J5 RTD PORT / J6 RESULTS PORT), not
