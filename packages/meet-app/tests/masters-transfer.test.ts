@@ -118,7 +118,7 @@ describe.each(BACKENDS)('transferMastersToFinals [%s]', (kind) => {
     expect(row(r4)).toMatchObject({ swimeventid: PRELIM_M, agegroupid: 101 })
     expect(row(r5)).toMatchObject({ swimeventid: PRELIM_M })
     // Splits travel with the row
-    expect(db.prepare(`SELECT COUNT(*) AS c FROM split WHERE swimresultid = ?`).get(r1).c).toEqual(kind === 'pg' ? '1' : 1)
+    expect(Number(db.prepare(`SELECT COUNT(*) AS c FROM split WHERE swimresultid = ?`).get(r1).c)).toBe(1)
 
     // New heat(s) on the final, lanes from the session (1-4), age group then time
     const placed = db.prepare(`SELECT r.swimresultid, h.heatnumber, r.lane FROM swimresult r JOIN heat h ON h.heatid = r.heatid
@@ -134,7 +134,7 @@ describe.each(BACKENDS)('transferMastersToFinals [%s]', (kind) => {
     const plan = transferMastersToFinals({ dryRun: true }, db)
     expect(plan.moves.map(m => m.id)).toEqual([r1])
     expect(db.prepare(`SELECT swimeventid FROM swimresult WHERE swimresultid = ?`).get(r1).swimeventid).toBe(PRELIM_M)
-    expect(db.prepare(`SELECT COUNT(*) AS c FROM heat WHERE swimeventid = ?`).get(MASTERS_M).c).toEqual(kind === 'pg' ? '0' : 0)
+    expect(Number(db.prepare(`SELECT COUNT(*) AS c FROM heat WHERE swimeventid = ?`).get(MASTERS_M).c)).toBe(0)
 
     transferMastersToFinals({ dryRun: false }, db)
     const again = transferMastersToFinals({ dryRun: false }, db)
@@ -191,6 +191,6 @@ describe.each(BACKENDS)('transferMastersToFinals [%s]', (kind) => {
     expect(db.prepare(`SELECT swimeventid, agegroupid FROM relay WHERE relayid = 7001`).get())
       .toMatchObject({ swimeventid: RELAY_MASTERS, agegroupid: R_100 })
     expect(db.prepare(`SELECT swimeventid FROM relay WHERE relayid = 7002`).get().swimeventid).toBe(RELAY_PRE)
-    expect(db.prepare(`SELECT COUNT(*) AS c FROM relayposition WHERE relayid = 7001`).get().c).toEqual(kind === 'pg' ? '4' : 4)
+    expect(Number(db.prepare(`SELECT COUNT(*) AS c FROM relayposition WHERE relayid = 7001`).get().c)).toBe(4)
   }))
 })
