@@ -128,8 +128,8 @@ export default function RegistrationPanel({
     const regs = individual_events
       .map(s => s.categories.find(c => c.registered))
       .filter(Boolean)
-    setCategory(regs[0]?.age_code || suggested_age_code)
-  }, [athleteId, individual_events, suggested_age_code])
+    setCategory(regs[0]?.age_code || data.preferred_age_code || suggested_age_code)
+  }, [athleteId, individual_events, suggested_age_code, data.preferred_age_code])
 
   // Compute available and dropdown categories
   const availableCategories = computeAvailableCategories(individual_events)

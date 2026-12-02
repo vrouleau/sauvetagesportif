@@ -43,6 +43,22 @@ L'onglet Compétition affiche la structure complète sous forme d'arbre :
 
 > **Important** : Téléverser une nouvelle structure remplace la structure actuelle. Toutes les inscriptions existantes seront supprimées.
 
+### Épreuves Masters
+
+Un athlète Senior de **25 ans et plus** (au 31 décembre) peut nager dans la catégorie **Masters**. Le responsable d'équipe choisit simplement la catégorie Masters ; il n'y a rien d'autre à cocher. Pour chaque épreuve individuelle, prévoyez l'une des deux mises en place :
+
+| Mise en place | Épreuves à créer | Ce qui se passe |
+|---|---|---|
+| **Les Masters nagent avec l'Open** | L'épreuve commune, avec les catégories **15-18**, **19 ans et plus** et **25-29 … 70-74, 75 ans et plus**. Si c'est une **préliminaire** : sa finale Open (15-18 et 19 ans et plus seulement) et une **finale Masters** : finale directe, case **Nages Maîtres** cochée, catégories 25-29 … 75 ans et plus, numérotée après le programme | Les Masters s'inscrivent dans l'épreuve commune. En finale directe, ils sont classés dans leurs catégories. En préliminaire, ils sont déplacés vers la finale Masters après les préliminaires (script de transfert de Splash) |
+| **Épreuve Masters seule** | Une épreuve avec la case **Nages Maîtres** cochée et les catégories 25-29 … 75 ans et plus. L'épreuve Open garde 15-18 et 19 ans et plus | Les Masters s'inscrivent directement dans l'épreuve Masters |
+
+- Ne cochez **jamais** « Nages Maîtres » sur l'épreuve commune : l'application n'y offrirait plus que la catégorie Masters, et le script de transfert ne la reconnaîtrait pas comme préliminaire.
+- La finale Masters d'une préliminaire n'est **pas offerte à l'inscription** : elle est remplie par le transfert.
+- Ne mettez **pas** les catégories Masters sur la finale Open.
+- Le fichier d'inscriptions (**Télécharger LXF**) marque chaque Masters d'un **X**, imprimé sur les listes de départ ; c'est ce X que le script de transfert utilise.
+- Exécutez le transfert après les préliminaires et **avant** de générer les séries des finales Open.
+- La case « Nages Maîtres » de la **compétition** ne change rien aux épreuves.
+
 ### Résumé des frais
 
 Après le téléversement d'une structure, la boîte **Résumé des frais** affiche :

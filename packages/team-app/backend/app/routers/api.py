@@ -35,6 +35,9 @@ import time as _time
 
 from ..age_codes import age_group_code, relay_age_code, age_code_to_range, age_range_key
 from ..age_group_rules import resolve_matching_age, code_for_age, allowed_age_codes
+from ..masters import (
+    EXCEPTION_MASTERS, event_accepts_masters, masters_event_replaced, shared_event_offers_masters,
+)
 from ..swimstyle_names import swimstyle_name_en
 from ..database import get_db
 from ..i18n import t as _t
@@ -286,18 +289,22 @@ def _get_event_native_age_code(db: Session, stylesid: int, eventnumb: int | None
     return next(iter(codes)) if len(codes) == 1 else None
 
 
-def _individual_age_codes(db: Session, athlete_id: int, meetsid: int) -> set[str]:
-    """Categories of the athlete's individual registrations in the meet, Masters
-    left out (same set `up_category_year_shift` judges). More than one = mixed."""
+def _individual_age_codes(db: Session, athlete_id: int, meetsid: int,
+                          include_masters: bool = False) -> set[str]:
+    """Categories of the athlete's individual registrations in the meet. Masters is
+    left out by default (same set `up_category_year_shift` judges); the one-category
+    rule passes include_masters=True. More than one = mixed."""
     from sqlalchemy import or_
+    filters = [SwimResult.meetsid == meetsid, SwimResult.athleteid == athlete_id,
+               or_(SwimStyle.relaycount.is_(None), SwimStyle.relaycount <= 1),
+               SwimResult.age_code.isnot(None), SwimResult.age_code != ""]
+    if not include_masters:
+        filters.append(SwimResult.age_code != "Masters")
     rows = (
         db.query(SwimResult.age_code)
         .join(SwimEvent, (SwimResult.swimeventid == SwimEvent.swimeventid) & (SwimResult.meetsid == SwimEvent.meetsid))
         .join(SwimStyle, SwimEvent.swimstyleid == SwimStyle.swimstyleid)
-        .filter(SwimResult.meetsid == meetsid, SwimResult.athleteid == athlete_id,
-                or_(SwimStyle.relaycount.is_(None), SwimStyle.relaycount <= 1),
-                SwimResult.age_code.isnot(None), SwimResult.age_code != "",
-                SwimResult.age_code != "Masters")
+        .filter(*filters)
         .all()
     )
     return {code for (code,) in rows}
@@ -1084,7 +1091,7 @@ def list_off_category_entries(request: Request, db: Session = Depends(get_db)):
     """Individual registrations whose category isn't the athlete's own (up-categorized,
     or breaking rulebook §1.4). The shared meet editor lists them before the organizer
     turns the meet's "allow up-categorization" toggle off (#152); nothing is changed.
-    `mixed`: the athlete is registered in more than one category (Masters aside)."""
+    `mixed`: the athlete is registered in more than one category (Masters included)."""
     from sqlalchemy import or_
     meetsid = resolve_meetsid(request, db)
     rows = (
@@ -1101,8 +1108,7 @@ def list_off_category_entries(request: Request, db: Session = Depends(get_db)):
     # their own is listed anyway; `mixed` says why it matters even with the toggle on.
     codes_by_athlete: dict[int, set[str]] = defaultdict(set)
     for sr, _ev, _style in rows:
-        if sr.age_code != "Masters":
-            codes_by_athlete[sr.athleteid].add(sr.age_code)
+        codes_by_athlete[sr.athleteid].add(sr.age_code)
     out = []
     for sr, ev, style in rows:
         member = db.get(Member, sr.athleteid)
@@ -2407,15 +2413,21 @@ def get_registration(athlete_id: int, request: Request, db: Session = Depends(ge
         if relay_count == 1 and ev.gender not in (0, 3) and ev.gender != ath_gender_int:
             continue
 
-        is_masters = ev.masters == "T"
-        if is_masters:
-            event_codes = ["Masters"]
+        if ev.masters == "T":
+            # A Masters event replaced by a shared event (Masters swim with Open, then
+            # are moved here) is not entered directly — see masters.py.
+            event_codes = [] if masters_event_replaced(ev, events, ath_gender_int) else ["Masters"]
         else:
             event_codes = []
             for ag in ev.agegroups:
+                # Splash prelims can be gender 0 with M- or F-only age groups.
+                if relay_count == 1 and ag.gender in (1, 2) and ag.gender != ath_gender_int:
+                    continue
                 code = age_group_code(ag.agemin, ag.agemax)
                 if code and code not in event_codes:
                     event_codes.append(code)
+            if relay_count == 1 and event_codes and shared_event_offers_masters(ev):
+                event_codes.append("Masters")
         if not event_codes:
             continue
 
@@ -2463,6 +2475,13 @@ def get_registration(athlete_id: int, request: Request, db: Session = Depends(ge
     # Suggested age_code: the athlete's own category ("Open" when the birthdate is unknown)
     athlete_age = _member_matching_age(db, member)
     suggested_age_code = code_for_age(athlete_age) if athlete_age is not None else "Open"
+    # The category an athlete chose before (the Masters flag on the member outlives
+    # a meet's registrations): the dropdown starts there in a new meet.
+    preferred_age_code = (
+        "Masters"
+        if member.handicapex == EXCEPTION_MASTERS and suggested_age_code == "Open"
+        else None
+    )
 
     meet_course = _get_meet_course(db, meetsid)
     meet_type = _get_meet_type(db)
@@ -2478,6 +2497,9 @@ def get_registration(athlete_id: int, request: Request, db: Session = Depends(ge
             "handicapex": member.handicapex or "",
         },
         "suggested_age_code": suggested_age_code,
+        "preferred_age_code": preferred_age_code,
+        # The Masters exception (X) follows the category: no checkbox in team-app.
+        "masters_from_category": True,
         "athlete_age": athlete_age,
         "allow_up_category": up_category_allowed(db, meetsid),
         "meet_course": meet_course,
@@ -2499,15 +2521,20 @@ def get_registration(athlete_id: int, request: Request, db: Session = Depends(ge
 # Registrations (CRUD)
 # ---------------------------------------------------------------------------
 
-def _update_exception(db: Session, athlete_id: int):
-    """Set handicapex='X' if member has any Masters registration."""
-    has_masters = db.query(SwimResult).filter(
-        SwimResult.athleteid == athlete_id,
-        SwimResult.age_code == "Masters",
-    ).first() is not None
+def _update_exception(db: Session, athlete_id: int, meetsid: int):
+    """Keep the member's Masters flag (handicapex='X') in step with the category of
+    their individual registrations in this meet: Masters sets it, another category
+    clears it, none at all leaves it (it is the athlete's remembered choice, which
+    pre-selects Masters in their next meet). The entries LXF writes the X from the
+    category itself (export.py). Other exception codes (Para) are never touched."""
     member = db.get(Member, athlete_id)
-    if member:
-        member.handicapex = "X" if has_masters else None
+    if not member or (member.handicapex and member.handicapex != EXCEPTION_MASTERS):
+        return
+    codes = _individual_age_codes(db, athlete_id, meetsid, include_masters=True)
+    if "Masters" in codes:
+        member.handicapex = EXCEPTION_MASTERS
+    elif codes:
+        member.handicapex = None
 
 
 @router.get("/athletes/{athlete_id}/history")
@@ -2640,7 +2667,10 @@ def create_registration(data: RegistrationCreate, request: Request, db: Session 
 
     # Validate age_code
     if age_code == "Masters":
-        if event.masters != "T":
+        meet_events = db.query(SwimEvent).options(joinedload(SwimEvent.agegroups)).filter(
+            SwimEvent.meetsid == meetsid).all()
+        this_event = next((e for e in meet_events if e.swimeventid == event_id), event)
+        if not event_accepts_masters(this_event, meet_events, member.gender):
             raise HTTPException(422, "Event does not accept Masters category")
     else:
         valid_codes = [age_group_code(ag.agemin, ag.agemax)
@@ -2668,7 +2698,7 @@ def create_registration(data: RegistrationCreate, request: Request, db: Session 
         if data.is_hc is not None:
             existing.resultstatus = 4 if data.is_hc else None
         db.commit()
-        _update_exception(db, athlete_id)
+        _update_exception(db, athlete_id, meetsid)
         db.commit()
         return {"id": existing.swimresultid, "updated": True}
 
@@ -2685,16 +2715,17 @@ def create_registration(data: RegistrationCreate, request: Request, db: Session 
     # with mixed categories it keeps the real one and Splash drops the up-categorized
     # swims (#150). The shared category dropdown moves every event at once (removing
     # the old registrations first), so only the API or older data can mix them.
-    if age_code != "Masters":
-        other_codes = _individual_age_codes(db, athlete_id, meetsid) - {age_code}
-        if other_codes:
-            other = ", ".join(sorted(other_codes))
-            raise HTTPException(409, {
-                "code": "mixed_age_codes",
-                "message": (f"Athlete is already registered in {other} in this meet: "
-                            f"all their individual events must be in one category"),
-                "registeredAgeCodes": sorted(other_codes),
-            })
+    # Masters counts too: the X it writes marks the athlete for the whole meet, so an
+    # athlete in Open and Masters events would be moved out of their Open swims.
+    other_codes = _individual_age_codes(db, athlete_id, meetsid, include_masters=True) - {age_code}
+    if other_codes:
+        other = ", ".join(sorted(other_codes))
+        raise HTTPException(409, {
+            "code": "mixed_age_codes",
+            "message": (f"Athlete is already registered in {other} in this meet: "
+                        f"all their individual events must be in one category"),
+            "registeredAgeCodes": sorted(other_codes),
+        })
 
     # An up-categorized athlete counts in the upper category on relays too (#150):
     # the entries LXF gives them a birth year that makes them that age, which is all
@@ -2716,7 +2747,7 @@ def create_registration(data: RegistrationCreate, request: Request, db: Session 
     db.flush()
 
     db.commit()
-    _update_exception(db, athlete_id)
+    _update_exception(db, athlete_id, meetsid)
     db.commit()
     return {"id": result.swimresultid, "updated": False}
 
@@ -2734,9 +2765,10 @@ def delete_registration(reg_id: int, request: Request, db: Session = Depends(get
         if not member or member.clubsid != caller_club:
             raise HTTPException(403, "Cannot modify registrations from another club")
     athlete_id = reg.athleteid
+    meetsid = reg.meetsid
     db.delete(reg)
     db.commit()
-    _update_exception(db, athlete_id)
+    _update_exception(db, athlete_id, meetsid)
     db.commit()
     return {"deleted": True}
 

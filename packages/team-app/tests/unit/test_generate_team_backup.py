@@ -300,94 +300,81 @@ def test_successive_meets_reuse_roster(tmp_path):
     assert all(bd(first)[i] == bd(second)[i] for i in ids1 & ids2)
 
 
-# ── Masters (--masters PCT) ──────────────────────────────────────────────────
+# ── Masters (--masters): Masters swim with Open, own final (`masters` skill) ──
 
-def _meet_config(path, key):
-    rows = _rows(path, "SELECT data FROM meet_config WHERE name=?", key)
-    return rows[0][0] if rows else None
-
-
-def test_no_masters_by_default(tmp_path):
-    db, stats = _build(tmp_path, "nomasters.db", athletes=120)
-    assert stats["masters_events"] == 0 and stats["masters_athletes"] == 0
-    assert _rows(db, "SELECT count(*) FROM swimevent WHERE masters='T'") == [(0,)]
-    assert _rows(db, "SELECT count(*) FROM members WHERE handicapex IS NOT NULL") == [(0,)]
-    assert _meet_config(db, "meet_masters") == "F"
-
-
-@pytest.mark.parametrize("meet_type", ["pool", "beach"])
-def test_masters_athletes_events_and_registrations(tmp_path, meet_type):
-    db, stats = _build(tmp_path, f"masters-{meet_type}.db", athletes=200, meet_type=meet_type, masters=0.5)
-    assert _meet_config(db, "meet_masters") == "T"
-    assert stats["masters_athletes"] > 5 and stats["masters_events"] > 0
-
-    # Masters events: Finale directe, M and F, never linked to a prelim, 5-year groups 25-29 .. 95-99.
-    events = _rows(db, "SELECT swimeventid, round, gender, preveventid FROM swimevent WHERE masters='T'")
-    assert len(events) == stats["masters_events"]
-    assert {r for _, r, _, _ in events} == {ROUND_TIM}
-    assert {g for _, _, g, _ in events} == {1, 2}
-    assert all(p in (None, -1, 0) for _, _, _, p in events)
-    for (eid, *_rest) in events:
-        groups = _rows(db, "SELECT agemin, agemax FROM agegroup WHERE swimeventid=? ORDER BY agemin", eid)
-        assert groups == [(lo, lo + 4) for lo in range(25, 100, 5)]
-
-    # Every X athlete is 25-75 on Dec 31, Open, has >= 1 Masters registration in their 5-year group,
-    # and still swims Open events; nobody else is X or has a Masters registration.
-    flagged = {mid: bd for mid, bd in _rows(db, "SELECT membersid, birthdate FROM members WHERE handicapex='X'")}
-    assert len(flagged) == stats["masters_athletes"]
-    for mid, bd in flagged.items():
-        age = resolve_matching_age(date.fromisoformat(bd[:10]), meet_type.upper(), YEAR)
-        assert 25 <= age <= 75
-        regs = _rows(db, "SELECT r.age_code, e.masters, a.agemin, a.agemax FROM swimresult r "
-                         "JOIN swimevent e ON e.swimeventid = r.swimeventid "
-                         "JOIN agegroup a ON a.agegroupid = r.agegroupid WHERE r.athleteid=?", mid)
-        masters_regs = [r for r in regs if r[0] == "Masters"]
-        assert masters_regs and all(m == "T" and lo <= age <= hi for _, m, lo, hi in masters_regs)
-        assert all(code == "Open" and m != "T" for code, m, _, _ in regs if code != "Masters")
-    others = _rows(db, "SELECT DISTINCT athleteid FROM swimresult WHERE age_code='Masters'")
-    assert {a for (a,) in others} == set(flagged)
+def test_masters_swim_in_the_shared_event_in_their_5_year_group(tmp_path):
+    out, stats = _build(tmp_path, "m.db", clubs=8, athletes=500, masters=0.4)
+    assert stats["masters_athletes"] > 0
+    rows = _rows(out, "SELECT m.membersid, m.handicapex, r.age_code, a.agemin, a.agemax, e.masters "
+                      "FROM swimresult r JOIN members m ON m.membersid = r.athleteid "
+                      "JOIN agegroup a ON a.meetsid = r.meetsid AND a.agegroupid = r.agegroupid "
+                      "JOIN swimevent e ON e.meetsid = r.meetsid AND e.swimeventid = r.swimeventid")
+    masters = [r for r in rows if r[2] == "Masters"]
+    assert masters and all(r[1] == "X" and r[3] >= 25 for r in masters)                  # 5-year group
+    assert {r[5] for r in masters} == {"F", "T"}            # shared events and Masters-only events
+    assert all(r[1] != "X" for r in rows if r[2] != "Masters")                           # X <=> Masters
+    by_athlete = {}
+    for r in rows:
+        by_athlete.setdefault(r[0], set()).add(r[2])
+    assert all(len(c) == 1 for c in by_athlete.values())                                 # one category
 
 
-def test_masters_option_leaves_the_other_athletes_unchanged(tmp_path):
-    off, _ = _build(tmp_path, "m-off.db", athletes=150)
-    on, _ = _build(tmp_path, "m-on.db", athletes=150, masters=0.5)
-    q = "SELECT membersid, lastname, firstname, birthdate, gender FROM members WHERE handicapex IS NULL"
-    on_rows = _rows(on, q)
-    assert set(on_rows) <= set(_rows(off, "SELECT membersid, lastname, firstname, birthdate, gender FROM members"))
-    assert len(on_rows) < len(_rows(off, q))
+def test_masters_prelims_get_a_masters_final_and_an_open_final_without_masters_groups(tmp_path):
+    out, _ = _build(tmp_path, "m.db", clubs=8, athletes=500, masters=0.4)
+    events = _rows(out, "SELECT swimeventid, swimstyleid, gender, round, masters, eventnumber, preveventid FROM swimevent")
+    groups = {}
+    for eid, lo in _rows(out, "SELECT swimeventid, agemin FROM agegroup"):
+        groups.setdefault(eid, []).append(lo)
+    prelims = [e for e in events if e[3] == ROUND_PRE and max(groups[e[0]]) >= 25]  # with Masters groups
+    assert prelims
+    last_number = max(e[5] for e in events if e[4] != "T")
+    for p in prelims:
+        final = next(e for e in events if e[3] == ROUND_FIN and e[5] == p[5])   # same number as its prelim
+        assert max(groups[final[0]]) < 25                                    # Open final: 15-18 / 19+
+        mf = [e for e in events if e[4] == "T" and e[1] == p[1] and e[2] == p[2]]
+        assert len(mf) == 1 and mf[0][3] == ROUND_TIM and mf[0][5] > last_number
+        assert min(groups[mf[0][0]]) == 25
 
 
-def test_masters_carry_over_with_the_roster(tmp_path):
-    first, s1 = _build(tmp_path, "m1.db", athletes=150, masters=0.5)
-    roster = gtb.load_roster(first)
-    assert sum(a.masters for c in roster for a in c.athletes) == s1["masters_athletes"]
-    _, s2 = _build(tmp_path, "m2.db", roster=roster, season_year=YEAR + 1)
-    assert s2["masters_athletes"] == s1["masters_athletes"]   # nobody ages out of 25+
-    assert s2["masters_events"] > 0
+def test_masters_only_races_have_no_masters_groups_in_their_open_event(tmp_path):
+    """A Masters-only event is entered directly: the Open event(s) of its race keep
+    15-18 / 19+, so team-app offers the Masters-only event, not a shared one."""
+    out, _ = _build(tmp_path, "m.db", clubs=8, athletes=500, masters=0.4)
+    events = _rows(out, "SELECT swimeventid, swimstyleid, gender, round, masters FROM swimevent")
+    groups = {}
+    for eid, lo in _rows(out, "SELECT swimeventid, agemin FROM agegroup"):
+        groups.setdefault(eid, []).append(lo)
+    shared_keys = {(e[1], e[2]) for e in events if e[4] != "T" and max(groups.get(e[0], [0])) >= 25}
+    only = [e for e in events if e[4] == "T" and (e[1], e[2]) not in shared_keys]
+    assert only and all(e[3] == ROUND_TIM for e in only)
+    entered = {r[0] for r in _rows(out, "SELECT DISTINCT swimeventid FROM swimresult")}
+    assert any(e[0] in entered for e in only)
+    # Masters finals of shared prelims are never entered (filled by the transfer)
+    finals = [e for e in events if e[4] == "T" and (e[1], e[2]) in shared_keys]
+    assert finals and not any(e[0] in entered for e in finals)
 
 
-def test_entries_lxf_carries_masters(tmp_path):
-    import random
-    import zipfile
-    import xml.etree.ElementTree as ET
-    import generate_entries_lxf as gel
+def test_masters_off_by_default(tmp_path):
+    out, stats = _build(tmp_path, "n.db", clubs=4, athletes=120)
+    assert stats["masters_athletes"] == 0
+    assert _rows(out, "SELECT COUNT(*) FROM swimevent WHERE masters = 'T'")[0][0] == 0
+    assert _rows(out, "SELECT COUNT(*) FROM agegroup WHERE agemin >= 25")[0][0] == 0
 
-    gen = gel.EntriesGenerator("POOL", 4, 120, YEAR, random.Random(2), masters_share=0.5)
-    out = tmp_path / "e.lxf"
-    gel.write_lxf(gel.build_lxf(gen, "t"), out)
-    root = ET.fromstring(zipfile.ZipFile(out).read("entries.lef"))
-    assert root.find(".//MEET").get("masters") == "T"
-    masters_ids = {e.get("eventid") for e in root.iter("EVENT") if e.get("type") == "MASTERS"}
-    assert masters_ids
-    for ath in root.iter("ATHLETE"):
-        x = ath.find("HANDICAP") is not None
-        in_masters = any(en.get("eventid") in masters_ids for en in ath.iter("ENTRY"))
-        assert x == in_masters
+
+def test_masters_stay_masters_at_the_next_meet(tmp_path):
+    first, _ = _build(tmp_path, "m1.db", clubs=6, athletes=300, masters=0.4)
+    was = {r[0] for r in _rows(first, "SELECT membersid FROM members WHERE handicapex = 'X'")}
+    second = tmp_path / "m2.db"
+    gtb.generate(0, 0, "pool", second, seed=12, season_year=YEAR + 1, roster=gtb.load_roster(first))
+    still = {r[0] for r in _rows(second, "SELECT DISTINCT athleteid FROM swimresult WHERE age_code = 'Masters'")}
+    entered = {r[0] for r in _rows(second, "SELECT DISTINCT athleteid FROM swimresult")}
+    assert was & entered and (was & entered) <= still
 
 
 def test_entries_export_of_a_masters_backup_keeps_masters_events_and_flags(tmp_path):
-    """Organizer -> Télécharger LXF: Masters events keep type="MASTERS" (meet-app import) and
-    every Masters entry goes to one, from an X athlete."""
+    """Organizer -> Télécharger LXF (ported from #180): Masters events keep type="MASTERS"
+    (meet-app / Splash import), the X goes to exactly the Masters athletes, and each of
+    their entries is in a Masters age group (shared event or Masters-only event)."""
     import io
     import zipfile
     import xml.etree.ElementTree as ET
@@ -396,7 +383,7 @@ def test_entries_export_of_a_masters_backup_keeps_masters_events_and_flags(tmp_p
     from app.export import generate_lxf
     from app.models_team import Meet
 
-    db_path, stats = _build(tmp_path, "export.db", athletes=150, masters=0.5)
+    db_path, stats = _build(tmp_path, "export.db", clubs=8, athletes=500, masters=0.4)
     engine = create_engine(f"sqlite:///{db_path}")
     db = sessionmaker(bind=engine)()
     try:
@@ -405,10 +392,11 @@ def test_entries_export_of_a_masters_backup_keeps_masters_events_and_flags(tmp_p
         db.close()
         engine.dispose()
     root = ET.fromstring(zipfile.ZipFile(io.BytesIO(data)).read("meet.lef"))
-    masters_ids = {e.get("eventid") for e in root.iter("EVENT") if e.get("type") == "MASTERS"}
-    assert len(masters_ids) == stats["masters_events"]
+    n_masters_events = _rows(db_path, "SELECT COUNT(*) FROM swimevent WHERE masters = 'T'")[0][0]
+    assert n_masters_events and sum(e.get("type") == "MASTERS" for e in root.iter("EVENT")) == n_masters_events
+    masters_groups = {ag.get("agegroupid") for ag in root.iter("AGEGROUP") if int(ag.get("agemin")) >= 25}
     flagged = [a for a in root.iter("ATHLETE") if a.find("HANDICAP") is not None]
     assert len(flagged) == stats["masters_athletes"]
     for ath in root.iter("ATHLETE"):
-        in_masters = any(en.get("eventid") in masters_ids for en in ath.iter("ENTRY"))
-        assert in_masters == (ath.find("HANDICAP") is not None)
+        in_masters = [en.get("agegroupid") in masters_groups for en in ath.iter("ENTRY")]
+        assert all(in_masters) if ath.find("HANDICAP") is not None else not any(in_masters)

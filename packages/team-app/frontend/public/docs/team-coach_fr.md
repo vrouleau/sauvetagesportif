@@ -49,7 +49,15 @@ Après la connexion, les athlètes de votre club s'affichent dans l'onglet **Ins
 
 1. Cliquer sur le nom d'un athlète pour déplier son panneau d'inscription
 2. **Cocher la case** à côté de chaque épreuve pour inscrire — décocher pour désinscrire
-3. Si éligible à plusieurs catégories (15-18 / Open / Masters), sélectionner dans le **menu déroulant**
+3. Si éligible à plusieurs catégories (15-18 / Open / Masters), sélectionner dans le **menu déroulant** (voir **Catégorie Masters** ci-dessous)
+
+### Catégorie Masters
+
+- Un athlète Senior de **25 ans et plus** (au 31 décembre) peut nager **Masters** : choisir **Masters** dans le menu déroulant de catégorie. Toutes ses épreuves individuelles passent en Masters ; il n'y a rien d'autre à cocher.
+- **Une seule catégorie par athlète et par compétition** : on ne peut pas mélanger Open et Masters.
+- **Le choix est conservé** : à la compétition suivante, le menu démarre à Masters (changez-le au besoin).
+- Selon l'épreuve, le Masters nage avec l'Open (puis dans sa propre finale) ou dans une épreuve Masters seule : l'application l'inscrit à la bonne épreuve.
+- Les relais ne changent pas : un Masters peut faire partie d'un relais Open.
 
 ### Temps d'inscription et meilleurs temps
 

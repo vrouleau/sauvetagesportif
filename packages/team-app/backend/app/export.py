@@ -40,6 +40,7 @@ from .meet_config import (
 )
 from .age_group_rules import resolve_matching_age, up_category_year_shift, shift_birth_year
 from .age_codes import distinct_agegroups
+from .masters import EXCEPTION_MASTERS, masters_agegroup_for_age
 from .lenex_meet_fields import write_meet_header, parse_typed_meetvalues, dotfile_payload
 
 
@@ -171,10 +172,30 @@ def _find_relay_event(meet_struct, relay: Relay):
     return candidates[0] if candidates else None
 
 
-def _agegroup_for_code(age_groups, age_code: str, masters: bool):
-    """Pick the AgeGroup row matching the registration's age_code."""
-    if masters:
-        return age_groups[0] if age_groups else None
+def _exception_code(member, entries) -> str | None:
+    """<HANDICAP exception> of an athlete in the entries LXF. The Masters X comes
+    from the category of this meet's registrations (the Splash transfer script finds
+    Masters by it); an athlete with no individual entry keeps their remembered X (a
+    relay-only Masters). Other codes (Para) are written as stored."""
+    if any(e.age_code == "Masters" for e in entries):
+        return EXCEPTION_MASTERS
+    code = member.handicapex or None
+    if code == EXCEPTION_MASTERS and entries:
+        return None
+    return code
+
+
+def _agegroup_for_code(age_groups, age_code: str, masters: bool, age: int | None = None):
+    """Pick the AgeGroup row matching the registration's age_code. A Masters entry
+    goes to the athlete's 5-year Masters group (25-29 …); with no matching group, the
+    first group of a Masters event, else the Open group."""
+    if age_code == "Masters" or masters:
+        ag = masters_agegroup_for_age(age_groups, age)
+        if ag:
+            return ag
+        if masters:
+            return age_groups[0] if age_groups else None
+        age_code = "Open"
     for ag in age_groups:
         if age_code == "10-" and ag.agemax == 10:
             return ag
@@ -352,6 +373,12 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
     # entry, so meet-app can flag the shifted date (and keep it read-only).
     shifted_birthdates: dict[str, dict[str, str]] = {}
 
+    def _real_age(member) -> int | None:
+        if not member.birthdate:
+            return None
+        bd = member.birthdate.date() if hasattr(member.birthdate, "date") else member.birthdate
+        return resolve_matching_age(bd, meet_type, season_year)
+
     def _entry_birthdate(member, entries) -> str:
         if not member.birthdate:
             return ""
@@ -486,8 +513,9 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
                 "birthdate": _entry_birthdate(ath, ath_data["entries"]),
                 "license": ath.license or "",
             })
-            if ath.handicapex:
-                ET.SubElement(ath_xml, "HANDICAP", {"exception": ath.handicapex})
+            exception = _exception_code(ath, ath_data["entries"])
+            if exception:
+                ET.SubElement(ath_xml, "HANDICAP", {"exception": exception})
             entries_xml = ET.SubElement(ath_xml, "ENTRIES")
             for reg in ath_data["entries"]:
                 ev = reg.event
@@ -497,7 +525,8 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
                     "eventid": str(ev.swimeventid),
                     "entrycourse": meet_struct.course or "LCM",
                 }
-                ag = _agegroup_for_code(distinct_agegroups(ev.agegroups), reg.age_code, ev.masters == "T")
+                ag = _agegroup_for_code(distinct_agegroups(ev.agegroups), reg.age_code, ev.masters == "T",
+                                        _real_age(ath))
                 if ag:
                     entry_attrs["agegroupid"] = str(ag.agegroupid)
                 if reg.entrytime:

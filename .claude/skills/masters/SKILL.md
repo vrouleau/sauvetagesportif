@@ -1,74 +1,75 @@
 ---
 name: masters
-description: How Masters athletes and events are tagged and shown in team-app, meet-app and Splash — the athlete flag (handicapex='X', LENEX <HANDICAP exception="X"/>), the event flag (swimevent.masters, <EVENT type="MASTERS">), the Masters registration category, how the X shows on heat sheets and bibs, and the Splash masters_transfer script (Masters swim in the Open prelim, own Timed Final). Use when touching handicapex, swimevent.masters, the "Exception" checkbox, the Masters age code, MEETVALUES MASTERS, or docs/MASTERS_TRANSFER.md / scripts/splash/masters_transfer.vbs.
+description: How Masters athletes and events are tagged and shown in team-app, meet-app and Splash — the Masters registration category (the source of truth in team-app), the athlete flag it produces (handicapex='X', LENEX <HANDICAP exception="X"/>), the event flag (swimevent.masters, <EVENT type="MASTERS">), which event a Masters registration goes to (masters.py), the championship setup where Masters swim the prelims with Open and get their own final (Splash masters_transfer script), and the generator's --masters option. Use when touching handicapex, swimevent.masters, the "Exception" checkbox, the Masters age code, masters.py, MEETVALUES MASTERS, or docs/MASTERS_TRANSFER.md / scripts/splash/masters_transfer.vbs.
 ---
 
 # Masters
 
-Full background and the meet-app design proposal: `docs/MASTERS_TRANSFER.md`. Line numbers below drift, so grep for them.
+Background, the Canadian championships 2026 audit and the meet-app design proposal: `docs/MASTERS_TRANSFER.md`. Line numbers drift, so grep.
 
-Masters status uses three separate flags. Keep them apart:
+Three separate flags. Keep them apart:
 
 | Flag | Where it's stored | Values | LENEX |
 |---|---|---|---|
-| **Athlete** is a Masters swimmer | `athlete.handicapex` (meet-app, Splash `ATHLETE.HANDICAPEX`), `members.handicapex` (team-app) | `'X'` or NULL/empty | `<ATHLETE><HANDICAP exception="X"/></ATHLETE>` (a child element, not an attribute) |
+| **Athlete** is a Masters swimmer | `athlete.handicapex` (meet-app, Splash `ATHLETE.HANDICAPEX`), `members.handicapex` (team-app) | `'X'` or NULL/empty | `<ATHLETE><HANDICAP exception="X"/></ATHLETE>` (a child element) |
 | **Event** is a Masters event | `swimevent.masters` (both apps, Splash `SWIMEVENT.MASTERS`) | CHAR(1) `'T'`/`'F'`, default `'F'` | `<EVENT type="MASTERS">` |
-| **Meet** is a Masters meet | team-app config `meet_masters`, meet-app MEETVALUES | `MASTERS=B;T` | meet-level field (`config/lenex-meet-fields.json`, key `MASTERS`, attr `masters`) |
+| **Meet** has Masters | team-app config `meet_masters`, MEETVALUES | `MASTERS=B;T` | meet-level field (`config/lenex-meet-fields.json`) — changes nothing about events |
 
-`handicapex` is a Splash column that is also used for Para/disability exception codes (see the `lxf-normalize` skill). In this project `'X'` means Masters.
+`handicapex` is a Splash column also used for Para/disability codes (`lxf-normalize` skill). `'X'` means Masters; team-app never touches another code.
 
-## How an athlete gets tagged
+## team-app: the category is the truth
 
-### team-app (where tagging normally happens)
-- **Automatically from registrations.** `_update_exception` (`routers/api.py`) runs after every registration create, update or delete. It sets `member.handicapex = 'X'` when the athlete has at least one `SwimResult.age_code == 'Masters'`, and NULL when they have none. Removing the last Masters registration therefore clears the flag, including an X typed in by hand.
-- **By hand.** The "Exception" checkbox in the athlete detail panel (`shared-ui/src/components/AthleteDetailPanel.tsx`, `ExceptionCheckbox`, i18n `exception`) saves `handicapex` `'X'` or `''`. In team-app, `''` is stored as NULL (`member.handicapex = data.handicapex or None`).
-- **On LXF import** (`lxf_to_team.py`, `seed.py`): the value is read from `<HANDICAP exception>`. Existing members are only backfilled (a non-null value is never overwritten). In `seed.py`, an entry on a `masters='T'` event gets `age_code = "Masters"`.
+A coach makes an athlete Masters by choosing **Masters** in the category dropdown (Individual entries). That's all.
 
-### Masters registration category
-- `AGE_CODE_ORDER = 10-, 11-12, 13-14, 15-18, Open, Masters` (`shared-ui/src/logic/ageGroupCode.ts`, `routers/api.py`).
-- `Masters` maps to bounds `(25, None)` (`age_codes.py`). Any age group whose name contains "master" (case-insensitive) is read as Masters (`ageGroupCode.ts`).
-- Only athletes whose own category is **Open** may register as Masters: `allowed_age_codes` in `age_group_rules.py`, mirrored by `allowedAgeCodes` in TypeScript. Masters is an adult's choice, not up-categorization (surclassement), so:
-  - it is ignored by the "one category per athlete per meet" check (`_individual_age_codes`, the 409 `mixed_age_codes` error) and by the relay age check;
-  - it is not shown as "up-categorized" in `RegistrationPanel.tsx`;
-  - it is kept when an organizer turns off up-categorization (meet-app `db.ts`, `own === 'Open' && category === 'Masters'`).
-- A Masters registration is only accepted on an event with `masters='T'`; otherwise the API returns 422 "Event does not accept Masters category". The registration grid offers only the `Masters` code on Masters events.
+- **The X follows the category** (`_update_exception`, `routers/api.py`): a Masters registration sets `members.handicapex='X'`; a registration in another category of that meet clears it; no registration at all leaves it. So the X is the athlete's **remembered choice**: in their next meet the dropdown starts at Masters (`preferred_age_code` in `GET /athletes/{id}/registration`, used by `RegistrationPanel.tsx`; only for Open-aged athletes).
+- **The entries LXF writes the X from the category** (`export.py` `_exception_code`): X when the athlete has a Masters entry in that meet; a stale X with only non-Masters entries is not written; an athlete with no individual entry keeps the stored X (relay-only Masters). Other codes are written as stored.
+- **No Exception checkbox in team-app**: the API sends `masters_from_category: true` and `IndividualEntryPage` hides it (`AthleteDetailPanel` `showException`). meet-app keeps the checkbox (it has no category to derive it from).
+- **One category per meet, Masters included** (`_individual_age_codes(..., include_masters=True)`, 409 `mixed_age_codes`): an X marks the athlete for the whole meet, so Open + Masters can't be mixed. `/off-category-entries` `mixed` counts Masters too. Masters still doesn't count as up-categorization (`up_category_year_shift`, `RegistrationPanel` "↑", meet-app `db.ts` off-category list).
+- Only athletes whose own category is **Open** may choose Masters (`allowed_age_codes` / `allowedAgeCodes`). Masters age groups start at 25.
+- **Entries import** (`seed.py`): an entry on a Masters event, or in a 25+ age group, or of an X athlete in a shared event (one with Masters groups), is a Masters registration.
 
-### meet-app
-- `handicapex` comes **only** from the entries LXF (`lenex.ts`, import of `<HANDICAP exception>`; written only when non-empty, so an import never clears it). The same Exception checkbox in the shared athlete panel edits it (`db.ts` athlete upsert).
-- meet-app does **not** derive the flag from registrations or age.
-- meet-app's own LENEX export (structure or results) does **not** write `<HANDICAP>`. When results are imported back, team-app keeps its member's existing value because the importers only backfill.
+## Which event a Masters registration goes to (`backend/app/masters.py`)
 
-## How it shows
+Per swimstyle (and gender), the Masters category points to:
+1. **A shared event** (not flagged Masters) where Masters swim with Open: one that **has Masters age groups** (agemin 25 … <100) next to 15-18 / 19+. A Finale directe ranks Masters in their groups; a Prelim's Masters are moved to its Masters final.
+2. Otherwise **a Masters-only event** (`masters='T'`), entered directly.
 
-- **Heat sheets / start lists (meet-app `ReportPage.tsx`):** the first, narrow column of every heat row and reserve row prints `handicapex` in bold italics, so a Masters swimmer shows an **X** before the lane. This matches Splash's layout, where the same column shows `HANDICAPEX`.
-- **Beach bibs (`beachNumber.ts`):** the category character comes from the athlete's age group, not from `handicapex`. MastersF = `A`, MastersM = `B` (for example `CA01`), so an athlete only gets a Masters bib when entered in a Masters age group.
-- **Event editor (`shared-ui/src/pages/EventsPage.tsx`):** a per-event checkbox (`t.events.eventPanel.mastersSwim`) saves `masters`. The meet panel has a `MASTERS` check field (`t.events.meetPanel.masters`). Both travel both ways in the LXF round trip.
-- **team-app entries export (`export.py`):** writes `<HANDICAP exception>` for every athlete with `handicapex`. For an entry on a `masters='T'` event, `_agegroup_for_code` takes the event's **first** age group (there is no per-age matching for the 5-year groups; the meet manager reassigns them).
+That's the setup from 2027 on. In 2026 (ebimport, before team-app) the prelims had only 15-18 / 19+ and Masters were entered at 19+ with a hand-set X; team-app does **not** reproduce that: a Masters event next to an Open prelim without Masters groups is a Masters-only event. Age groups of the other gender are skipped (Splash prelims can be gender 0 with M- or F-only groups).
 
-## Splash
+A Masters event replaced by a shared event (it's the destination of the transfer) is not offered, and a Masters registration into it is refused (422). Same for a Masters registration into an event that offers no Masters.
 
-- Splash has no "Masters athlete" concept apart from `ATHLETE.HANDICAPEX`, which it imports from `<HANDICAP exception>` and prints in the heat-sheet exception column. A Masters event is `SWIMEVENT.MASTERS='T'`, usually a **Timed Final** (round 1) with 5-year groups 25-29 … 95-99.
-- On a shared Postgres database (`splash-interop` skill) Splash reads meet-app's `athlete.handicapex` and `swimevent.masters` directly, so the encoding must be exactly `'X'` and `'T'/'F'`.
-- Splash's GBIN/`.smb` field lists include `HANDICAPEX` (S,20) on ATHLETE and `MASTERS` (S,1) on SWIMEVENT (`smb.ts`).
-- The old ebimport doc calls the column `EXCEPTIONNAGEUR`. That name is stale; it is `HANDICAPEX`.
+**Export age group** (`_agegroup_for_code`): a Masters entry goes into the athlete's 5-year group (age on AGEDATE); with no matching group, the first group of a Masters event, else the Open group.
 
-### Masters swim in the Open prelim, have their own final (championships)
+## meet-app
 
-Splash can't enter one athlete in two events, so we use a workaround (`scripts/splash/masters_transfer.bat` / `.vbs`, run on a **backup** of `meet.mdb` after the prelims have times):
-1. In team-app, Masters (`X`) are entered in the Open prelim (age group `[19-99]`).
-2. The script pairs events by swimstyle + gender: the prelim is `ROUND=2 AND MASTERS='F'`, the final is `ROUND=1 AND MASTERS='T'`.
-3. It marks X athletes by setting `SWIMRESULT.BONUSENTRY='T'`. This overloads the column, so real bonus entries are lost. A relay is marked only if **all** its members are X. If nobody is marked, it falls back to "age ≥ 25 at AGEDATE".
-4. It moves their rows into the Masters final's age group (by age; for relays, by age sum when the final's groups start at ≥ 100, otherwise by the youngest member). New heats are added after the final's last heat, and time, status and DSQ item are kept. Then it deletes the prelim rows. DNS/DNF/DSQ move too (owner decision, 2026-11-29).
-5. The Masters final is always a Timed Final. Never link it with `preveventid` or the qualification flow: that turns off the prelim's medal flags for everyone.
+- `handicapex` comes only from the entries LXF (`lenex.ts`, written when non-empty) or the Exception checkbox. Not derived from anything; meet-app's own exports don't write `<HANDICAP>`.
+- `swimevent.masters` is only stored, edited ("Nages Maîtres" checkbox in the event panel, `EventsPage.tsx`) and passed through LXF. Heats, reports, results and medals ignore it. Results rank each swimmer in the one age group on their entry.
+- meet-app's `ageGroupCode.ts` reads any unnamed group with agemin ≥ 19 as "Open" (a 25-29 group too); only a name containing "master" gives "Masters". Matters for beach bibs (MastersF=`A`, MastersM=`B`, from the age group, not the X).
+- Heat sheets print `handicapex` in the first column (bold italic X), like Splash.
 
-Weak spots: fixed array sizes (500 Masters / 100 prelim events). An event with no matching final, or an athlete with no matching age group, is skipped **without a warning**. Only `ROUND=1` finals are found. The DSQ patch is untested.
+## Splash, and the championship setup
 
-## meet-app transfer (not implemented)
+Splash reads `ATHLETE.HANDICAPEX` from `<HANDICAP exception>` and prints it; `SWIMEVENT.MASTERS` marks Masters events. On shared Postgres it reads our columns directly, so exactly `'X'` and `'T'/'F'`. The old ebimport doc's `EXCEPTIONNAGEUR` is stale.
 
-There is no meet-app equivalent yet. `docs/MASTERS_TRANSFER.md` §3 proposes `transferMastersToFinals` in `db.ts`, IPC `db:transfer-masters`, and a "Transférer les Masters" button on `FinalsPage.tsx`. If you build it, select athletes by `handicapex='X'` in memory and do **not** use `bonusentry` as the marker. It must work on SQLite and on shared PG, and it must be idempotent.
+**Why the script exists**: at the Canadian championships Masters wanted to swim the prelims with Open (Splash runs the touchpads) but have their own finals and medals. Splash can't enter one athlete in two events, so they're entered in the prelim and moved to their Masters final after it (`scripts/splash/masters_transfer.vbs`, on a **backup** of `meet.mdb`).
+
+Setup per individual race and gender (what `--masters` generates):
+
+| Event | Flag | Age groups | Who registers |
+|---|---|---|---|
+| Prelim | off | 15-18, 19+, 25-29 … 70-74, 75-99 | everyone; Masters as "Masters" |
+| Open Final (`preveventid` → prelim) | off | 15-18, 19+ only (never the Masters groups) | nobody (qualification) |
+| Masters final, Finale directe, numbered after the program | **on** | 25-29 … 70-74, 75-99 | nobody (team-app doesn't offer it) |
+
+Script (pairs prelim `ROUND=2 AND MASTERS='F'` with final `ROUND=1 AND MASTERS='T'` by **swimstyle + event gender**): marks X athletes with `SWIMRESULT.BONUSENTRY='T'` (overloaded; a relay only if all members are X; nobody marked → falls back to age ≥ 25), moves them into the final's age group (relays: by age sum when the final's groups start ≥ 100, else youngest member) in new heats after the final's last, keeps time/status/DSQ, deletes the prelim rows. Run it **before** seeding the Open finals. Never link the Masters final with `preveventid`.
+
+Weak spots: fixed arrays (500 Masters / 100 prelims); unmatched events and athletes skipped **silently**; only `ROUND=1` finals; **event gender 0 never matches** a M/F final (the 2026 V9 `.smb` has gender-0 prelims; the meet's `.mdb` had them fixed). The pre-2026-11-29 version only moved swims with a time: in 2026, 3 DNS/withdrawn Masters and 1 Masters line-throw pair stayed in the prelims. The current version moves statuses too but is untested.
+
+## Generator (`--masters PCT`, pool only)
+
+`npm run gen:team-backup -- ... --masters 30` / `gen:entries ... --masters 30`: PCT of the Open athletes become Masters (newly drawn ones get ages 25-75), and X athletes of a `--from-backup` / `--meets` roster stay Masters. Every individual race with an Open group gets one of the two set-ups, so all three paths are covered: ~70 % the shared event (Masters groups; a Prelim also gets a Masters final, numbered after the program), ~30 % (at least one) a Masters-only event entered directly, numbered after the program. Default 0 = no change. More athletes = more Prelims. Tests: `tests/unit/test_generate_team_backup.py`, `tests/unit/test_masters_category.py`.
 
 ## Pitfalls
-- Don't confuse the athlete flag with the event flag: an X athlete can swim non-Masters events (the Open prelim), and a Masters event can be imported without any X athletes.
-- In team-app, the X follows Masters registrations, so editing a registration can silently reset a hand-set X.
-- `''` vs NULL: meet-app stores `a.handicapex || null`, and the report prints nothing for both. Splash's check is `HANDICAPEX='X'`, so don't store other values for Masters.
-- Masters registrations don't count as up-categorization anywhere. Keep that exception when you change category rules (`age-groups` skill).
+- Don't confuse the athlete flag with the event flag: an X athlete swims a non-Masters event (the shared prelim); a Masters event can exist without X athletes.
+- Flagging the shared event "Masters" breaks everything: team-app then offers only Masters on it, an imported entry there becomes Masters, and the script won't take it as the prelim.
+- `''` vs NULL: meet-app stores `a.handicapex || null`; Splash checks `HANDICAPEX='X'`.

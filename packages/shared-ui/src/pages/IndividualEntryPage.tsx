@@ -759,6 +759,7 @@ export default function IndividualEntryPage({ role, clubId, refreshKey, onImport
                 onSave={handleSaveAthleteField}
                 clubs={state.clubs}
                 canChangeClub={role === 'admin' || role === 'organizer'}
+                showException={!filteredRegistrationData.masters_from_category}
               />
               <div className="flex-1 overflow-auto">
                 <RegistrationPanel

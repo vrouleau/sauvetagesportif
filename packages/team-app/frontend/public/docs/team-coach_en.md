@@ -49,7 +49,15 @@ After login, you see your club's athletes in the **Individual Entries** tab:
 
 1. Click on an athlete's name to expand their registration panel
 2. **Check the box** next to each event to register — uncheck to unregister
-3. If eligible for multiple categories (15-18 / Open / Masters), select from the **category dropdown**
+3. If eligible for multiple categories (15-18 / Open / Masters), select from the **category dropdown** (see **Masters Category** below)
+
+### Masters Category
+
+- A Senior athlete aged **25 or over** (on December 31) can swim **Masters**: pick **Masters** in the category dropdown. All their individual events switch to Masters; there is nothing else to tick.
+- **One category per athlete per meet**: Open and Masters can't be mixed.
+- **The choice is remembered**: at the next meet, the dropdown starts at Masters (change it if needed).
+- Depending on the event, Masters swim with Open (then in their own final) or in a Masters-only event: the app enters them in the right event.
+- Relays don't change: a Masters swimmer can be on an Open relay team.
 
 ### Entry Times and Best Times
 

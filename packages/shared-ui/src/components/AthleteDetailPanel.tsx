@@ -30,6 +30,9 @@ export interface AthleteDetailPanelProps {
   clubs?: Club[]
   /** Whether the current user is allowed to move this athlete to a different club (admin-only). */
   canChangeClub?: boolean
+  /** Show the Exception (X) checkbox. False in team-app, where the Masters X follows the
+   *  athlete's Masters category instead of being ticked by hand. */
+  showException?: boolean
 }
 
 /**
@@ -37,7 +40,7 @@ export interface AthleteDetailPanelProps {
  * Uses blur-to-save pattern: edits are saved when the field loses focus.
  * Shows an empty state when no athlete is selected.
  */
-export default function AthleteDetailPanel({ athlete, athleteId, onSave, clubs, canChangeClub }: AthleteDetailPanelProps) {
+export default function AthleteDetailPanel({ athlete, athleteId, onSave, clubs, canChangeClub, showException = true }: AthleteDetailPanelProps) {
   const { t } = useLang()
   const tr = t.registration
 
@@ -94,12 +97,14 @@ export default function AthleteDetailPanel({ athlete, athleteId, onSave, clubs, 
           onSave={(value) => onSave('license', value)}
           width="w-20"
         />
-        <ExceptionCheckbox
-          key={`${athleteId}-handicapex`}
-          label={tr.exception}
-          checked={athlete.handicapex === 'X'}
-          onSave={(checked) => onSave('handicapex', checked ? 'X' : '')}
-        />
+        {showException && (
+          <ExceptionCheckbox
+            key={`${athleteId}-handicapex`}
+            label={tr.exception}
+            checked={athlete.handicapex === 'X'}
+            onSave={(checked) => onSave('handicapex', checked ? 'X' : '')}
+          />
+        )}
         {canChangeClub && clubs ? (
           <ClubField
             key={`${athleteId}-club`}
