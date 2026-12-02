@@ -330,6 +330,12 @@ export interface RegistrationData {
   individual_events: RegistrationStyle[]
   relay_events: RegistrationStyle[]
   suggested_age_code: string
+  /** Team-app only: the category the athlete chose before (Masters, remembered on the
+   *  athlete), where the dropdown starts when they have no registration in this meet. */
+  preferred_age_code?: string | null
+  /** Team-app only: the Masters exception (X) follows the Masters category, so the
+   *  athlete panel hides its Exception checkbox. */
+  masters_from_category?: boolean
   /** Age on the meet's age date (rulebook §1.1); null/absent when the birthdate is unknown. */
   athlete_age?: number | null
   /** The meet's "allow up-categorization" toggle (MEETVALUES ALLOWUPCATEGORY); absent = allowed. */

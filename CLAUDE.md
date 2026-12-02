@@ -109,7 +109,8 @@ scripts/
                              restore via Admin → Restore DB. Built on generate_entries_lxf.py and
                              the team-app backend. Options: --allow-upcat on|off ("Permettre le
                              surclassement", MEETVALUES ALLOWUPCATEGORY), --serc none|setup|scored,
-                             --lanes, --seed. Run: npm run gen:team-backup -- --clubs N --athletes N
+                             --lanes, --seed, --masters PCT (Masters swim with Open, own final; `masters`
+                             skill). Run: npm run gen:team-backup -- --clubs N --athletes N
                              --type pool|beach --output FILE.db   (scripts/run-python.js picks the
                              Python interpreter). The meet-app .smb fixture generator is gone.
   audit_duplicate_athletes.py — Read-only audit of duplicate team-app members (same name +

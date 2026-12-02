@@ -27,6 +27,7 @@ from .models import gender_from_str, SwimEvent, AgeGroup, SwimResult, SwimStyle
 from .meet_config import get_active_meetsid
 from .models_team import TeamClub, Member
 from .age_codes import age_group_code
+from .masters import EXCEPTION_MASTERS, is_masters_agegroup, shared_event_offers_masters
 from .lxf_io import read_lef_xml
 from .lxf_to_team import _lenex_time_to_ms
 
@@ -174,12 +175,20 @@ def seed_from_lxf(db: Session, file_bytes: bytes, meetsid: int | None = None) ->
                 elif entry["agegroup_id"]:
                     ag = db.get(AgeGroup, (meetsid, entry["agegroup_id"]))
                     if ag:
-                        age_code = age_group_code(ag.agemin or 0, ag.agemax or 99) or "Open"
+                        if is_masters_agegroup(ag.agemin, ag.agemax):
+                            age_code = "Masters"
+                        else:
+                            age_code = age_group_code(ag.agemin or 0, ag.agemax or 99) or "Open"
                         agegroup_id = entry["agegroup_id"]
                     else:
                         age_code = "Open"
                 else:
                     age_code = "Open"
+                # Masters swimming with Open (X in the file, entered at 19+ in a shared
+                # event that has Masters age groups — see masters.py) stay Masters.
+                if (age_code == "Open" and ad.get("exception") == EXCEPTION_MASTERS
+                        and shared_event_offers_masters(event)):
+                    age_code = "Masters"
 
                 existing_result = db.query(SwimResult).filter(
                     SwimResult.meetsid == meetsid,

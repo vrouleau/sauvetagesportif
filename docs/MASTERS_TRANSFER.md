@@ -1,8 +1,11 @@
 # Masters swim with Open in prelims, own finals for medals
 
-**Status: documentation only. No application code has been changed.**
-Only addition besides this file: `scripts/splash/masters_transfer.vbs` / `.bat`, copied unchanged from
-[`vrouleau/ebimport_splash`](https://github.com/vrouleau/ebimport_splash) (`scripts/`, doc there: `docs/MASTERS_TRANSFER.md`).
+**Status:** the transfer itself is Splash-only (`scripts/splash/masters_transfer.vbs` / `.bat`, from
+[`vrouleau/ebimport_splash`](https://github.com/vrouleau/ebimport_splash)); meet-app has no transfer yet (§3).
+team-app registers Masters for it: the coach picks the **Masters** category and the entry goes into the shared
+prelim, which has the Masters age groups (`backend/app/masters.py`, see the `masters` skill); the entries LXF writes
+`<HANDICAP exception="X"/>` from that category. (2026 was set up with ebimport, before team-app: prelims at 15-18 / 19+
+only and a hand-set X. team-app doesn't reproduce that set-up.)
 
 ## 1. The problem (Canadian championships)
 
@@ -46,8 +49,12 @@ Sister scripts in that repo (not copied; copy if needed): `simulate_results.vbs`
 
 ### Required meet setup (for Splash use)
 
-- Prelim events: only `[15-18]` and `[19-99]` age groups (no Masters 5-year brackets).
-- Matching Masters Timed-Final event (`MASTERS='T'`, same swimstyle + gender) with 5-year groups `25-29 … 95-99`.
+- Prelim events (flag off): `[15-18]`, `[19-99]` and the Masters 5-year groups (team-app offers the Masters category only
+  where those groups exist, and places each Masters entry in their group). The prelim's **event** gender must be the same as
+  the final's (M or F), not 0: the script pairs on `SWIMSTYLEID_GENDER` of the events.
+- Open Final (flag off, `preveventid` → prelim): `[15-18]` and `[19-99]` only.
+- Matching Masters Timed-Final event (`MASTERS='T'`, same swimstyle + gender) with 5-year groups (2026: `25-29 … 70-74`, `75-99`),
+  numbered after the program. team-app doesn't offer it for registration (it's the transfer's destination).
 - Masters-only events (no prelim) are simply left alone.
 - Work on a **backup** of the `.mdb`.
 
@@ -120,10 +127,12 @@ Recommendation: implement (1) with (2) as a menu shortcut, same backend call.
 
 ## 4. Using the script on Splash for this year's championships
 
-1. Build entries with team-app (Masters have `HANDICAP exception="X"`; Open/15-18 + Masters in the Open prelim at `[19-99]`).
+1. Build entries with team-app: coaches choose the **Masters** category; the entries go into the shared prelim and the
+   LXF carries `HANDICAP exception="X"`. (Test data: `npm run gen:team-backup -- ... --masters 30`.)
 2. Import into Splash, generate heats, swim prelims (touchpads write `SWIMTIME`).
 3. Backup `meet.mdb`, drop `scripts/splash/masters_transfer.vbs` + `.bat` beside it (the `.bat` expects `meet.mdb` in its own folder), run the `.bat`.
-4. Check output counts, open the Masters finals in Splash, seed/print.
+4. Check output counts, open the Masters finals in Splash, seed/print. Run it **before** seeding the Open finals (until then
+   Masters are in the prelim results and can take Open final places).
 
 Pre-flight checks before the event (see weak spots above): bump array sizes, run with `simulate_results.vbs` on a throwaway copy,
 confirm every Masters age group has a final, test relays.
@@ -143,3 +152,26 @@ Implications:
 
 3. **Masters final is always a Timed Final** (round 1, everyone ranked on their one swim). Not a `FIN` after a Masters-only prelim with A/B qualification, so
    meet-app's existing qualification flow does not apply.
+
+## Audit of the Canadian championships 2026 (Laval, May 2026)
+
+Read-only analysis of `Championnats canadiens 2026 V9.smb` (structure only) and `CanadienMai2026.mdb` (the meet after the
+transfer, with results), 2026-12-02.
+
+**Structure** (`.mdb`): per race and gender, a Prelim (round 2, flag off, `[15-18]`, `[19-99]`, no medals), an Open Final
+(round 9, `preveventid` → prelim, `[15-18]`, `[19-99]`, 2 heats = A/B) and a Masters Finale directe (round 1, flag on, numbered
+100-113, `25-29 … 70-74`, `75-99`; mixed relays by age sum `100-139 … 260+`). The 100 m obstacles Masters events (#5, #7) use
+another style than the 200 m prelim: Masters-only, entered directly. 31 athletes had the X, all aged 26-72.
+
+**Transfer result** (`.mdb`): it worked. Every row in a Masters final is an X athlete (149 individual swims, all with a time,
+all in the right 5-year group); Masters relays and line-throw pairs are all-X teams in the right group; no X athlete is in an
+Open final. Left over:
+- 3 X athletes still in prelims (#1, #18, #19), no time, status 6 (WDR/forfeit): the version used then only moved swims with a
+  time. The 2026-11-29 patch moves them too.
+- 1 all-X line-throw pair (#25, Oakes/Oakes, status 13, no time) still in the prelim, same reason.
+- #107 (M line throw, Masters) has Schouten/Yeh **twice** (team numbers 0 and 1, same time 21.65): a duplicate to check
+  (entered directly and also transferred, or copied twice).
+
+**V9 `.smb`**: all prelims have event gender 0 (All) and event number 0, with M- or F-only age groups. With that file the script
+would pair **only** the mixed portage relay (#110): `1105_0` never matches `1105_1`/`1105_2`. The `.mdb` has the genders and
+numbers set, so it was fixed before the transfer. Check this before reusing V9.

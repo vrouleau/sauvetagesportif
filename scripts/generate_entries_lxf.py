@@ -98,6 +98,19 @@ BRACKET_RANGE = {
     "Open": (19, -1),
 }
 
+# Masters 5-year age groups (--masters): the Canadian championships 2026 set (25-29 ..
+# 70-74, then 75-99). They are added to every individual pool event that has an Open
+# group, the shared event where Masters swim with Open (see the `masters` skill). Not in
+# AGE_CODE_ORDER: Masters is a registration category, not an age bracket.
+MASTERS_BRACKETS = [f"{lo}-{lo + 4}" for lo in range(25, 75, 5)] + ["75-99"]
+for _mb in MASTERS_BRACKETS:
+    _lo, _hi = _mb.split("-")
+    BRACKET_RANGE[_mb] = (int(_lo), int(_hi))
+MASTERS_MIN_AGE = 25
+# Share of the races with an Open group that get a Masters-only event (entered directly,
+# no Masters groups in the Open event) instead of Masters swimming with Open.
+MASTERS_ONLY_SHARE = 0.3
+
 REQUIRED_NATIVE_COUNT = 2  # packages/shared-ui/src/logic/relayRules.ts
 
 # An individual event needing more heats than this is run as Prelim -> Final
@@ -329,6 +342,7 @@ class Athlete:
     skill: float  # 0.85 (fast) .. 1.20 (slow) multiplier on estimated times
     no_entry_time: bool = False  # ~10% of athletes: no seed time on any individual entry (NT)
     license: str | None = None  # kept when the athlete comes from an existing backup (--from-backup)
+    masters: bool = False  # entered in the Masters category (--masters, or X kept from --from-backup)
 
 
 @dataclass
@@ -358,6 +372,21 @@ class BuiltEvent:
     agegroup_ids: dict[str, int]  # bracket -> agegroupid, for THIS event
     final_eventid: int | None = None
     final_agegroup_ids: dict[str, int] | None = None
+    # --masters: the Masters Finale directe (masters='T') a Prelim's Masters are moved to
+    # after the prelims (Splash masters_transfer.vbs); numbered after every other event.
+    masters_final_eventid: int | None = None
+    masters_final_agegroup_ids: dict[str, int] | None = None
+    masters_final_number: int | None = None
+    masters: bool = False  # a Masters-only event (masters='T'), entered directly
+
+
+def masters_bracket_for_age(age: int) -> str | None:
+    """The Masters 5-year bracket of an athlete aged `age` (None under 25)."""
+    for b in MASTERS_BRACKETS:
+        lo, hi = BRACKET_RANGE[b]
+        if lo <= age <= hi:
+            return b
+    return None
 
 
 # ── Time estimation ──────────────────────────────────────────────────────────
@@ -436,10 +465,14 @@ def pick_mixed_team(native_m: list[Athlete], swimup_m: list[Athlete],
 class EntriesGenerator:
     def __init__(self, meet_type: str, num_clubs: int, num_athletes: int,
                  season_year: int, rng: random.Random, include_serc_event: bool = False,
-                 roster: list[Club] | None = None, turnover: float = 0.0):
+                 roster: list[Club] | None = None, turnover: float = 0.0,
+                 masters_share: float = 0.0):
         """`roster` (optional): clubs + athletes to use instead of random ones (num_clubs /
         num_athletes are then ignored). Each athlete's bracket is recomputed for `season_year`
-        (they age), and `turnover` (0..1) is the share replaced by new random athletes."""
+        (they age), and `turnover` (0..1) is the share replaced by new random athletes.
+        `masters_share` (0..1): share of the Open athletes entered as Masters; a value > 0
+        (or a roster athlete already Masters) also adds the Masters age groups and finals
+        (pool only; setup: the `masters` skill). 0 with no Masters keeps the output unchanged."""
         self.meet_type = meet_type
         self.include_serc_event = include_serc_event and meet_type == "POOL"
         self.season_year = season_year
@@ -449,12 +482,53 @@ class EntriesGenerator:
         self._next_agegroup_id = AGEGROUP_ID_BASE[meet_type]
         self._next_final_eventid = FINAL_EVENTID_BASE[meet_type]
         self.events: list[BuiltEvent] = []
+        self.masters_share = masters_share if meet_type == "POOL" else 0.0
         if roster is not None:
             self._use_roster(roster, turnover)
         else:
             self._build_clubs(num_clubs)
             self._build_athletes(num_athletes)
+        self.masters_enabled = meet_type == "POOL" and (
+            self.masters_share > 0 or any(a.masters for c in self.clubs for a in c.athletes))
+        if self.masters_enabled:
+            self._pick_masters()
+        else:
+            for c in self.clubs:
+                for a in c.athletes:
+                    a.masters = False
         self._build_events()
+
+    def _pick_masters(self) -> None:
+        """Masters athletes: roster athletes already flagged stay (if still 25+), and
+        `masters_share` of the other Open athletes join. A newly drawn (not roster)
+        Masters gets a birthdate spread over 25-75 so every Masters age group is used.
+        Own RNG, so the rest of the draw is the same with or without --masters."""
+        rng = random.Random(f"masters-{self.season_year}-{len(self.clubs)}")
+        for club in self.clubs:
+            for a in club.athletes:
+                if a.bracket != "Open":
+                    a.masters = False
+                    continue
+                age = self.season_year - a.birthdate.year
+                if a.masters:
+                    a.masters = age >= MASTERS_MIN_AGE
+                    continue
+                if rng.random() >= self.masters_share:
+                    continue
+                if a.license is None:  # drawn here, not carried over: give a Masters age
+                    a.birthdate = date(self.season_year - rng.randint(MASTERS_MIN_AGE, 75),
+                                       a.birthdate.month, a.birthdate.day)
+                    age = self.season_year - a.birthdate.year
+                a.masters = age >= MASTERS_MIN_AGE
+
+    def entry_bracket(self, athlete: Athlete, ev: BuiltEvent, bracket: str | None = None) -> str:
+        """Age group an entry is placed in: a Masters athlete's 5-year group when the
+        event has them, else `bracket` (default: the athlete's own)."""
+        if athlete.masters and ev.relaycount == 1:
+            mb = masters_bracket_for_age(self.season_year - athlete.birthdate.year)
+            if mb and mb in ev.agegroup_ids:
+                return mb
+        return bracket or athlete.bracket
 
     # -- clubs / athletes --------------------------------------------------
 
@@ -590,15 +664,50 @@ class EntriesGenerator:
                         expanded.append((next_eventid(), number, name, swimstyleid, distance, relaycount, g, group))
                         number += 1
 
+        # --masters: each individual race with an Open group either takes the Masters in
+        # the same event (its Masters age groups; a Prelim then also gets a Masters final)
+        # or, for MASTERS_ONLY_SHARE of them (at least one of each kind), gets a separate
+        # Masters-only event, entered directly. Own RNG: the rest of the draw is unchanged.
+        masters_races = [i for i, row in enumerate(expanded) if row[5] == 1 and "Open" in row[7]]
+        masters_only: set[int] = set()
+        if self.masters_enabled and masters_races:
+            rng_m = random.Random(f"masters-only-{self.season_year}-{len(masters_races)}")
+            k = round(len(masters_races) * MASTERS_ONLY_SHARE)
+            k = min(max(k, 1), len(masters_races) - 1) if len(masters_races) > 1 else 0
+            masters_only = set(rng_m.sample(masters_races, k))
+
         # Every event starts as a Finale directe (TIM); assign_rounds() turns the big
         # individual ones into Prelim+Final once the entries (and so the heat counts)
         # are known.
-        for (eventid, ev_number, name, swimstyleid, distance, relaycount, gender, brackets) in expanded:
+        for i, (eventid, ev_number, name, swimstyleid, distance, relaycount, gender, brackets) in enumerate(expanded):
+            if self.masters_enabled and i in masters_races and i not in masters_only:
+                brackets = list(brackets) + MASTERS_BRACKETS
             self.events.append(BuiltEvent(
                 eventid=eventid, number=ev_number, order=ev_number, swimstyleid=swimstyleid,
                 name=name, distance=distance, relaycount=relaycount, gender=gender,
                 round="TIM", agegroup_ids=self._new_agegroup_set(brackets),
             ))
+        # Masters-only events close the program (Masters finals of Prelims come after them).
+        number = max((e.number for e in self.events), default=0) + 1
+        for i in sorted(masters_only):
+            (_eid, _n, name, swimstyleid, distance, relaycount, gender, _b) = expanded[i]
+            self.events.append(BuiltEvent(
+                eventid=self._next_final_eventid, number=number, order=number, swimstyleid=swimstyleid,
+                name=name, distance=distance, relaycount=relaycount, gender=gender,
+                round="TIM", agegroup_ids=self._new_agegroup_set(list(MASTERS_BRACKETS)), masters=True,
+            ))
+            self._next_final_eventid += 1
+            number += 1
+
+    def eligible(self, athlete: Athlete, ev: BuiltEvent) -> bool:
+        """An individual event the athlete may enter: their bracket's, or for a Masters
+        athlete an event with Masters groups (shared or Masters-only), never a plain
+        Open one (one category per meet)."""
+        if ev.gender not in ("ALL", athlete.gender):
+            return False
+        if athlete.masters:
+            return any(b in ev.agegroup_ids for b in MASTERS_BRACKETS)
+        return athlete.bracket in ev.agegroup_ids
 
     def assign_rounds(self, individual_pairs: list[tuple[Athlete, BuiltEvent]], lanes: int,
                       max_timed_final_heats: int = MAX_TIMED_FINAL_HEATS) -> dict[int, int]:
@@ -618,11 +727,23 @@ class EntriesGenerator:
             if ev.relaycount != 1:
                 continue
             heats[ev.eventid] = -(-entries_per_event.get(ev.eventid, 0) // max(lanes, 1))
-            if self.meet_type != "BEACH" and heats[ev.eventid] > max_timed_final_heats and ev.final_eventid is None:
+            if (self.meet_type != "BEACH" and not ev.masters and heats[ev.eventid] > max_timed_final_heats
+                    and ev.final_eventid is None):
                 ev.round = "PRE"
                 ev.final_eventid = self._next_final_eventid
                 self._next_final_eventid += 1
-                ev.final_agegroup_ids = self._new_agegroup_set(list(ev.agegroup_ids))
+                open_brackets = [b for b in ev.agegroup_ids if b not in MASTERS_BRACKETS]
+                ev.final_agegroup_ids = self._new_agegroup_set(open_brackets)
+                if len(open_brackets) < len(ev.agegroup_ids):
+                    # Masters final: a Finale directe flagged Masters, same style + gender.
+                    ev.masters_final_eventid = self._next_final_eventid
+                    self._next_final_eventid += 1
+                    ev.masters_final_agegroup_ids = self._new_agegroup_set(list(MASTERS_BRACKETS))
+        next_number = max((e.number for e in self.events), default=0) + 1
+        for ev in self.events:
+            if ev.masters_final_eventid is not None:
+                ev.masters_final_number = next_number
+                next_number += 1
         return heats
 
     # -- individual entries ---------------------------------------------------
@@ -636,10 +757,7 @@ class EntriesGenerator:
         pairs: list[tuple[Athlete, BuiltEvent]] = []
         for club in self.clubs:
             for athlete in club.athletes:
-                eligible = [
-                    e for e in individual_events
-                    if athlete.bracket in e.agegroup_ids and (e.gender == "ALL" or e.gender == athlete.gender)
-                ]
+                eligible = [e for e in individual_events if self.eligible(athlete, e)]
                 if not eligible:
                     continue
                 k = self.rng.randint(min(3, len(eligible)), len(eligible))
@@ -750,11 +868,14 @@ def build_lxf(gen: EntriesGenerator, meet_name: str, lanes: int = DEFAULT_LANES,
 
     def append_event(eventid: int, number: int, order: int, swimstyleid: int, name: str,
                       distance: int, relaycount: int, gender: str, round_: str,
-                      preveventid: int, agegroup_ids: dict[str, int]) -> None:
-        event_el = SubElement(events_el, "EVENT", {
+                      preveventid: int, agegroup_ids: dict[str, int], masters: bool = False) -> None:
+        ev_attrs = {
             "eventid": str(eventid), "number": str(number), "order": str(order),
             "gender": gender, "round": round_, "preveventid": str(preveventid),
-        })
+        }
+        if masters:
+            ev_attrs["type"] = "MASTERS"
+        event_el = SubElement(events_el, "EVENT", ev_attrs)
         style_attrs = {"relaycount": str(relaycount), "swimstyleid": str(swimstyleid), "name": name,
                         "stroke": "UNKNOWN"}
         if swimstyleid != SERC_SWIMSTYLE_ID:  # template omits distance only for SERC, writes "0" elsewhere
@@ -771,12 +892,18 @@ def build_lxf(gen: EntriesGenerator, meet_name: str, lanes: int = DEFAULT_LANES,
     order_counter = 1
     for ev in gen.events:
         append_event(ev.eventid, ev.number, order_counter, ev.swimstyleid, ev.name, ev.distance,
-                     ev.relaycount, ev.gender, ev.round, -1, ev.agegroup_ids)
+                     ev.relaycount, ev.gender, ev.round, -1, ev.agegroup_ids, masters=ev.masters)
         order_counter += 1
         if ev.final_eventid is not None:
             append_event(ev.final_eventid, ev.number, order_counter, ev.swimstyleid,
                          ev.name, ev.distance, ev.relaycount, ev.gender, "FIN",
                          ev.eventid, ev.final_agegroup_ids)
+            order_counter += 1
+    for ev in gen.events:  # Masters finals close the program (numbers after every event)
+        if ev.masters_final_eventid is not None:
+            append_event(ev.masters_final_eventid, ev.masters_final_number, order_counter, ev.swimstyleid,
+                         ev.name, ev.distance, ev.relaycount, ev.gender, "TIM", -1,
+                         ev.masters_final_agegroup_ids, masters=True)
             order_counter += 1
 
     if structure_only:
@@ -804,11 +931,13 @@ def build_lxf(gen: EntriesGenerator, meet_name: str, lanes: int = DEFAULT_LANES,
                 "gender": athlete.gender,
                 "birthdate": athlete.birthdate.isoformat(),
             })
+            if athlete.masters:
+                SubElement(athlete_el, "HANDICAP", {"exception": "X"})
             entries_el = SubElement(athlete_el, "ENTRIES")
             for ev in entries_by_athlete.get(athlete.athleteid, []):
                 entry_attrs = {
                     "eventid": str(ev.eventid),
-                    "agegroupid": str(ev.agegroup_ids[athlete.bracket]),
+                    "agegroupid": str(ev.agegroup_ids[gen.entry_bracket(athlete, ev)]),
                 }
                 if gen.meet_type == "POOL":
                     entry_attrs["entrycourse"] = MEET_COURSE["POOL"]
@@ -878,7 +1007,14 @@ def round_summary(gen: EntriesGenerator) -> str:
     lines = [f"  {total} {gen.meet_type.lower()} events ({len(split)} split into Prelim+Final "
              f"[> {MAX_TIMED_FINAL_HEATS} heats], {total - len(split)} Finale directe)"]
     for e in split:
-        lines.append(f"    #{e.number} {e.name} ({e.gender}): {heats.get(e.eventid, '?')} heats")
+        extra = f" + Masters final #{e.masters_final_number}" if e.masters_final_eventid is not None else ""
+        lines.append(f"    #{e.number} {e.name} ({e.gender}): {heats.get(e.eventid, '?')} heats{extra}")
+    masters = sum(1 for c in gen.clubs for a in c.athletes if a.masters)
+    if masters:
+        only = [e for e in gen.events if e.masters]
+        lines.append(f"  {masters} Masters athletes (X): Masters age groups in the shared events, "
+                     f"{len(only)} Masters-only events entered directly "
+                     f"({', '.join(f'#{e.number}' for e in only)})")
     return "\n".join(lines)
 
 
@@ -902,6 +1038,9 @@ def main() -> None:
     parser.add_argument("--lanes", type=int, default=DEFAULT_LANES,
                         help=f"Lanes per heat, used to count heats for the Prelim+Final rule "
                              f"(> {MAX_TIMED_FINAL_HEATS} heats); default {DEFAULT_LANES}")
+    parser.add_argument("--masters", type=float, default=0.0, metavar="PCT",
+                        help="%% of the Open athletes entered as Masters (pool only; adds the "
+                             "Masters age groups and finals; default 0 = none)")
     args = parser.parse_args()
 
     if args.clubs < 1:
@@ -914,7 +1053,10 @@ def main() -> None:
     rng = random.Random(args.seed)
     meet_type = args.type.upper()
 
-    gen = EntriesGenerator(meet_type, args.clubs, args.athletes, args.season_year, rng)
+    if not 0 <= args.masters <= 100:
+        parser.error("--masters must be between 0 and 100")
+    gen = EntriesGenerator(meet_type, args.clubs, args.athletes, args.season_year, rng,
+                           masters_share=args.masters / 100)
     meet_name = f"Meet de test généré ({args.clubs} clubs / {args.athletes} athlètes)"
     root = build_lxf(gen, meet_name, lanes=args.lanes)
     write_lxf(root, args.output)

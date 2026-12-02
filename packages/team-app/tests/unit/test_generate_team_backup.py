@@ -298,3 +298,74 @@ def test_successive_meets_reuse_roster(tmp_path):
     # kept athletes keep their birthdate (so their category moves with the season)
     bd = lambda p: dict(rows(p, "select membersid, birthdate from members"))
     assert all(bd(first)[i] == bd(second)[i] for i in ids1 & ids2)
+
+
+# ── Masters (--masters): Masters swim with Open, own final (`masters` skill) ──
+
+def test_masters_swim_in_the_shared_event_in_their_5_year_group(tmp_path):
+    out, stats = _build(tmp_path, "m.db", clubs=8, athletes=500, masters=0.4)
+    assert stats["masters_athletes"] > 0
+    rows = _rows(out, "SELECT m.membersid, m.handicapex, r.age_code, a.agemin, a.agemax, e.masters "
+                      "FROM swimresult r JOIN members m ON m.membersid = r.athleteid "
+                      "JOIN agegroup a ON a.meetsid = r.meetsid AND a.agegroupid = r.agegroupid "
+                      "JOIN swimevent e ON e.meetsid = r.meetsid AND e.swimeventid = r.swimeventid")
+    masters = [r for r in rows if r[2] == "Masters"]
+    assert masters and all(r[1] == "X" and r[3] >= 25 for r in masters)                  # 5-year group
+    assert {r[5] for r in masters} == {"F", "T"}            # shared events and Masters-only events
+    assert all(r[1] != "X" for r in rows if r[2] != "Masters")                           # X <=> Masters
+    by_athlete = {}
+    for r in rows:
+        by_athlete.setdefault(r[0], set()).add(r[2])
+    assert all(len(c) == 1 for c in by_athlete.values())                                 # one category
+
+
+def test_masters_prelims_get_a_masters_final_and_an_open_final_without_masters_groups(tmp_path):
+    out, _ = _build(tmp_path, "m.db", clubs=8, athletes=500, masters=0.4)
+    events = _rows(out, "SELECT swimeventid, swimstyleid, gender, round, masters, eventnumber, preveventid FROM swimevent")
+    groups = {}
+    for eid, lo in _rows(out, "SELECT swimeventid, agemin FROM agegroup"):
+        groups.setdefault(eid, []).append(lo)
+    prelims = [e for e in events if e[3] == ROUND_PRE and max(groups[e[0]]) >= 25]  # with Masters groups
+    assert prelims
+    last_number = max(e[5] for e in events if e[4] != "T")
+    for p in prelims:
+        final = next(e for e in events if e[3] == ROUND_FIN and e[5] == p[5])   # same number as its prelim
+        assert max(groups[final[0]]) < 25                                    # Open final: 15-18 / 19+
+        mf = [e for e in events if e[4] == "T" and e[1] == p[1] and e[2] == p[2]]
+        assert len(mf) == 1 and mf[0][3] == ROUND_TIM and mf[0][5] > last_number
+        assert min(groups[mf[0][0]]) == 25
+
+
+def test_masters_only_races_have_no_masters_groups_in_their_open_event(tmp_path):
+    """A Masters-only event is entered directly: the Open event(s) of its race keep
+    15-18 / 19+, so team-app offers the Masters-only event, not a shared one."""
+    out, _ = _build(tmp_path, "m.db", clubs=8, athletes=500, masters=0.4)
+    events = _rows(out, "SELECT swimeventid, swimstyleid, gender, round, masters FROM swimevent")
+    groups = {}
+    for eid, lo in _rows(out, "SELECT swimeventid, agemin FROM agegroup"):
+        groups.setdefault(eid, []).append(lo)
+    shared_keys = {(e[1], e[2]) for e in events if e[4] != "T" and max(groups.get(e[0], [0])) >= 25}
+    only = [e for e in events if e[4] == "T" and (e[1], e[2]) not in shared_keys]
+    assert only and all(e[3] == ROUND_TIM for e in only)
+    entered = {r[0] for r in _rows(out, "SELECT DISTINCT swimeventid FROM swimresult")}
+    assert any(e[0] in entered for e in only)
+    # Masters finals of shared prelims are never entered (filled by the transfer)
+    finals = [e for e in events if e[4] == "T" and (e[1], e[2]) in shared_keys]
+    assert finals and not any(e[0] in entered for e in finals)
+
+
+def test_masters_off_by_default(tmp_path):
+    out, stats = _build(tmp_path, "n.db", clubs=4, athletes=120)
+    assert stats["masters_athletes"] == 0
+    assert _rows(out, "SELECT COUNT(*) FROM swimevent WHERE masters = 'T'")[0][0] == 0
+    assert _rows(out, "SELECT COUNT(*) FROM agegroup WHERE agemin >= 25")[0][0] == 0
+
+
+def test_masters_stay_masters_at_the_next_meet(tmp_path):
+    first, _ = _build(tmp_path, "m1.db", clubs=6, athletes=300, masters=0.4)
+    was = {r[0] for r in _rows(first, "SELECT membersid FROM members WHERE handicapex = 'X'")}
+    second = tmp_path / "m2.db"
+    gtb.generate(0, 0, "pool", second, seed=12, season_year=YEAR + 1, roster=gtb.load_roster(first))
+    still = {r[0] for r in _rows(second, "SELECT DISTINCT athleteid FROM swimresult WHERE age_code = 'Masters'")}
+    entered = {r[0] for r in _rows(second, "SELECT DISTINCT athleteid FROM swimresult")}
+    assert was & entered and (was & entered) <= still
