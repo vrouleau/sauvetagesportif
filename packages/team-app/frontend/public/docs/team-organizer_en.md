@@ -43,6 +43,22 @@ The Meet tab displays the full competition structure as a tree:
 
 > **Important**: Uploading a new structure replaces the current one. All existing registrations will be deleted.
 
+### Masters Events
+
+A Senior athlete aged **25 or over** (on December 31) can swim in the **Masters** category. The coach just picks the Masters category; there is nothing else to tick. For each individual event, plan one of two set-ups:
+
+| Set-up | Events to create | What happens |
+|---|---|---|
+| **Masters swim with Open** | The shared event, with the age groups **15-18**, **19 and over** and **25-29 … 70-74, 75 and over**. If it is a **prelim**: its Open final (15-18 and 19 and over only) and a **Masters final**: timed final, **Masters Swimming** box ticked, age groups 25-29 … 75 and over, numbered after the program | Masters register in the shared event. In a timed final, they are ranked in their own age groups. In a prelim, they are moved to the Masters final after the prelims (Splash transfer script) |
+| **Masters-only event** | An event with the **Masters Swimming** box ticked and the age groups 25-29 … 75 and over. The Open event keeps 15-18 and 19 and over | Masters register directly in the Masters event |
+
+- **Never** tick "Masters Swimming" on the shared event: the app would then offer only the Masters category there, and the transfer script would not recognize it as a prelim.
+- The Masters final of a prelim is **not offered for registration**: the transfer fills it.
+- Do **not** put the Masters age groups on the Open final.
+- The entries file (**Download LXF**) marks each Masters swimmer with an **X**, printed on the start lists; the transfer script uses that X.
+- Run the transfer after the prelims and **before** seeding the Open finals.
+- The meet-level "Masters Swimming" box changes nothing about the events.
+
 ### Fee Summary
 
 After uploading a meet structure, the **Fee Summary** box displays:
