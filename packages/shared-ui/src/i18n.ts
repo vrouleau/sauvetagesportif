@@ -249,6 +249,8 @@ const fr = {
     },
     sessionLabel: 'Session n°',
     splitCols: { distance: 'Distance', time: 'Temps', delta: 'Delta' },
+    padTime: 'Temps de plaque',
+    backupTimes: 'Tps doublage',
     dsq: {
       reason: 'Raison disq.',
       time: 'Temps disq.',
@@ -622,6 +624,8 @@ const en = {
     },
     sessionLabel: 'Session no.',
     splitCols: { distance: 'Distance', time: 'Time', delta: 'Delta' },
+    padTime: 'Touchpad time',
+    backupTimes: 'Backup times',
     dsq: {
       reason: 'DSQ reason',
       time: 'DSQ time',

@@ -41,6 +41,8 @@ export interface LaneEntry {
   entryTime?: string
   finalTime?: string
   splitTimes?: Record<number, string>
+  backupTimes?: Array<string | undefined>
+  padTime?: string
   status?: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null
   dsqCode?: string
   dsqReason?: string
