@@ -119,7 +119,11 @@ class TestEntriesExport:
 
 # ── Results import -> relay history ─────────────────────────────────────────
 
-def _results_lxf(meet_name: str, relays_xml: str, course: str = "LCM", date: str = "2026-10-01") -> bytes:
+# Best times expire after 18 months: date the results meet relative to today, not a fixed day.
+RECENT_DATE = (datetime.now() - timedelta(days=60)).date().isoformat()
+
+
+def _results_lxf(meet_name: str, relays_xml: str, course: str = "LCM", date: str = RECENT_DATE) -> bytes:
     athletes = "".join(
         f'<ATHLETE athleteid="90{i}" firstname="F{i}" lastname="L{i}" gender="F" '
         f'birthdate="2005-01-0{i}" license="LIC{i}"><RESULTS/></ATHLETE>'

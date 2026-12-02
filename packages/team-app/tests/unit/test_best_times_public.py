@@ -23,7 +23,7 @@ must read from the live `results` table, not from the dead bsglobal
 from __future__ import annotations
 
 import sys
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import create_engine
@@ -35,6 +35,9 @@ from app.models import Base, SwimStyle, MeetConfig
 from app.models_team import Meet, Result, TeamClub, Member
 from app.best_times import get_public_best_times, get_best_times_for_member
 
+
+# Best times expire after 18 months: date results relative to today, not a fixed day.
+RECENT = datetime.combine(date.today() - timedelta(days=60), datetime.min.time())
 
 def _create_session():
     engine = create_engine("sqlite:///:memory:")
@@ -61,9 +64,9 @@ def test_aggregates_across_clubs_from_results_table():
 
         db.add_all([
             Result(resultsid=1, membersid=1, meetsid=1, stylesid=101, course=1,
-                   totaltime=60000, resulttyp=0, eventdate=datetime(2026, 1, 1)),
+                   totaltime=60000, resulttyp=0, eventdate=RECENT),
             Result(resultsid=2, membersid=2, meetsid=1, stylesid=101, course=1,
-                   totaltime=65000, resulttyp=0, eventdate=datetime(2026, 1, 1)),
+                   totaltime=65000, resulttyp=0, eventdate=RECENT),
         ])
         db.commit()
 
@@ -100,9 +103,9 @@ def test_excludes_unofficial_results_and_athletes_without_a_club():
 
         db.add_all([
             Result(resultsid=1, membersid=1, meetsid=1, stylesid=101, course=1,
-                   totaltime=60000, resulttyp=3, eventdate=datetime(2026, 1, 1)),
+                   totaltime=60000, resulttyp=3, eventdate=RECENT),
             Result(resultsid=2, membersid=2, meetsid=1, stylesid=101, course=1,
-                   totaltime=60000, resulttyp=0, eventdate=datetime(2026, 1, 1)),
+                   totaltime=60000, resulttyp=0, eventdate=RECENT),
         ])
         db.commit()
 
@@ -130,7 +133,7 @@ def test_excludes_hc_exhibition_results():
 
         # Only result is HC — a faster time, but must not count as a best time.
         db.add(Result(resultsid=1, membersid=1, meetsid=1, stylesid=101, course=1,
-                      totaltime=50000, resulttyp=0, resultstatus=4, eventdate=datetime(2026, 1, 1)))
+                      totaltime=50000, resulttyp=0, resultstatus=4, eventdate=RECENT))
         db.commit()
 
         data = get_public_best_times(db)
@@ -142,7 +145,7 @@ def test_excludes_hc_exhibition_results():
         # A later, slower, non-HC swim should become the best time — the HC
         # result must not shadow it via a lower totaltime.
         db.add(Result(resultsid=2, membersid=1, meetsid=1, stylesid=101, course=1,
-                      totaltime=62000, resulttyp=0, resultstatus=None, eventdate=datetime(2026, 1, 2)))
+                      totaltime=62000, resulttyp=0, resultstatus=None, eventdate=RECENT + timedelta(days=1)))
         db.commit()
 
         member_bt = get_best_times_for_member(db, member_id=1)
