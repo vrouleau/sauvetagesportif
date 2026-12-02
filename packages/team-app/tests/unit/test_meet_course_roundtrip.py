@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import sys
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -104,6 +104,10 @@ def _seed_open_meet(db):
     db.commit()
 
 
+# Best times expire after 18 months: date the results meet relative to today, not a fixed day.
+RECENT_DATE = (datetime.now() - timedelta(days=60)).date().isoformat()
+
+
 def _results_lxf(course: str = "LCM") -> bytes:
     """meet-app results export: one Mixed relay team, 2:00.00."""
     athletes = "".join(
@@ -114,7 +118,7 @@ def _results_lxf(course: str = "LCM") -> bytes:
     pos = "".join(f'<RELAYPOSITION number="{n}" athleteid="90{n}"/>' for n in range(1, 5))
     xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <LENEX version="3.0"><MEETS><MEET name="Fall Meet" city="X" course="{course}">
-  <SESSIONS><SESSION number="1" date="2026-10-01"><EVENTS>
+  <SESSIONS><SESSION number="1" date="{RECENT_DATE}"><EVENTS>
     <EVENT eventid="100" number="2" gender="MIXED"><SWIMSTYLE swimstyleid="{_RELAY_STYLE}" distance="50" relaycount="4" name="Relais"/></EVENT>
   </EVENTS></SESSION></SESSIONS>
   <CLUBS><CLUB code="UN" name="Club Un" nation="CAN"><ATHLETES>{athletes}</ATHLETES>
