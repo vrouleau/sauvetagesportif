@@ -31,7 +31,9 @@ An event matches a category when its age group has:
 python scripts/generate_dsq_xml.py [--lang fr|en] [--type pool|beach] [--output FILE]
 ```
 
-The `serc` list (4 codes, Règlements Québec Annexe 3 — §5.14.5) is a separate, fixed set never fed into `dsq.xml`: SERC is a team-app-only judged event with no Splash/meet-app path at all. It's read at runtime by team-app's `backend/app/routers/serc.py` (`GET /api/serc/dsq-codes`) the same way `age-group-rules.json` is read by `age_group_rules.py` — see that file's `_config_path()`-style loader — and backs `PUT /api/serc/disqualification`, which lets the organizer/chief-judge flag a team DQ'd for a given SERC draw. A DQ'd (draw, team) contributes 0 to that draw's total and is excluded from that draw's ranking (rank omitted, not just last), per §2.4's "no rank or time" rule; the team's overall total simply doesn't include that draw's contribution.
+The `pool` list runs 1–56: 1–52 follow the Québec annex, 53–56 (Pool Lifesaver / Rescue Tow Relay) are ILS-only additions (#165 A6).
+
+The `serc` list (4 codes, Règlements Québec Annexe 3 — §5.14.5) uses the **Québec numbering 1–4**, which are ILS S5-4 codes 7–10 (decision on #165 A5: keep Québec numbers; codes stay valid for stored rows). It is a separate, fixed set never fed into `dsq.xml`: SERC is a team-app-only judged event with no Splash/meet-app path at all. It's read at runtime by team-app's `backend/app/routers/serc.py` (`GET /api/serc/dsq-codes`) the same way `age-group-rules.json` is read by `age_group_rules.py` — see that file's `_config_path()`-style loader — and backs `PUT /api/serc/disqualification`, which lets the organizer/chief-judge flag a team DQ'd for a given SERC draw. A DQ'd (draw, team) contributes 0 to that draw's total and is excluded from that draw's ranking (rank omitted, not just last), per §2.4's "no rank or time" rule; the team's overall total simply doesn't include that draw's contribution.
 
 ## Swim style names (`swimstyle-names.json`)
 

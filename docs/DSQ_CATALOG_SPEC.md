@@ -70,8 +70,10 @@ CREATE TABLE IF NOT EXISTS dsqitem (
 
 ## Current State
 
-### Pool codes (52 codes) — DONE
-Extracted from the Championnats canadiens 2026 SMB file (entered by organizer).
+### Pool codes (56 codes) — DONE
+Codes 1–52 extracted from the Championnats canadiens 2026 SMB file (entered by organizer).
+Codes 53–56 (Pool Lifesaver Relay / Rescue Tow Relay) added from ILS 2025 Section 3 §20 — the Québec
+rulebook annex stops at 52 (#165 A6); French wording is a draft.
 Source: Lifesaving Society Canada pool competition rules.
 Stored in `config/dsq-codes.json` → `"pool"` array.
 
@@ -83,6 +85,7 @@ Codes cover:
 - Rescue tube / bouée tube (26–34): incorrect attachment, pushing instead of towing
 - Relay exchanges (35–41): third athlete help, repeating steps, early departure
 - Line throw (42–52): leaving zone, incorrect technique, climbing rope
+- Relay-specific, ILS only (53–56): third competitor releasing the wall early (53), victim towing faults (54–56)
 
 ### Beach codes (12 codes) — DONE
 Extracted from the ILS Competition Rule Book 2025 Edition, Section 4, §25
