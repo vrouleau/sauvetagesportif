@@ -311,6 +311,30 @@
       "name_fr": "Le lanceur effectue des lancers d'entrainement.",
       "name_en": "The thrower performs practice throws.",
       "options": "RELAY"
+    },
+    {
+      "code": "53",
+      "name_fr": "Le troisième coéquipier quitte le contact avec le mur/bord de virage pendant le relais avant que la tête du mannequin ait brisé la surface de l'eau.",
+      "name_en": "The third competitor releases contact with the turning wall/edge during the changeover before the head of the manikin has broken the surface of the water.",
+      "options": "RELAY"
+    },
+    {
+      "code": "54",
+      "name_fr": "Le receveur n'est pas remorqué sur le dos, attaché à la bouée tube et derrière le sauveteur.",
+      "name_en": "The victim is not towed on their back and clipped into the rescue tube and behind the rescuer.",
+      "options": "RELAY"
+    },
+    {
+      "code": "55",
+      "name_fr": "Le receveur nage le dos crawlé ou tout autre style de nage avec une reprise des bras hors de l'eau.",
+      "name_en": "The victim swims backstroke or any other swim style with an out-of-water arm recovery.",
+      "options": "RELAY"
+    },
+    {
+      "code": "56",
+      "name_fr": "Le receveur touche le mur/bord d'arrivée avant le sauveteur.",
+      "name_en": "The victim touches the finishing edge/wall before the rescuer.",
+      "options": "RELAY"
     }
   ],
   "beach": [

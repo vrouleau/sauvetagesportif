@@ -134,7 +134,8 @@ For M-only or F-only events, all team members must be of the specified gender.
 | DQ36 | One competitor repeating two or more legs | All pool relays |
 | DQ38 | Manikin changing hands outside the changeover zone | Manikin Relay, Pool Lifesaver Relay |
 | DQ44 | Competitor re-entering water after completing their leg | All pool relays |
-| DQ53 | Third competitor releasing wall before manikin head surfaces | Pool Lifesaver Relay |
+| DQ53 | Third competitor releasing wall before manikin head surfaces | Pool Lifesaver Relay, Rescue Tow Relay |
+| DQ54–56 | Victim not towed on back/clipped behind rescuer (54); victim out-of-water arm recovery (55); victim touches finish before rescuer (56) | Rescue Tow Relay |
 
 ### 4.6 Disqualification Codes (Beach and Ocean Events)
 
