@@ -108,8 +108,12 @@ Steps:
    if the final's groups start ≥ 100, else by youngest member's age (`RELAY.AGEMIN`); copies `RELAY` + `RELAYPOSITION`, deletes the originals.
 7. Prints per-event counts.
 
-Sister scripts in that repo (not copied; copy if needed): `simulate_results.vbs` (random times ±5 % of entry time, for testing),
-`populate_relay_finals.vbs` (fills empty relay finals from their `PREVEVENTID` prelim by NAME+CLUBID).
+`scripts/splash/populate_relay_finals.vbs` (copied from the ebimport repo): for a meet run in Splash, fills the empty relay finals
+(Splash creates `RELAY` rows with no `RELAYPOSITION`) from their `PREVEVENTID` prelim by NAME+CLUBID. Run it after the finals are
+created, before the Masters transfer if relays are involved. **`.mdb` only** (ACE provider, `cscript populate_relay_finals.vbs meet.mdb`);
+meet-app needs nothing equivalent, `setQualificationRelay` copies the roster itself.
+
+Sister script in that repo (not copied; copy if needed): `simulate_results.vbs` (random times ±5 % of entry time, for testing).
 
 ## 6. Known weak spots (review before championships)
 
