@@ -1783,7 +1783,8 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                       </tr>
                     </thead>
                     <tbody>
-                      {buildSplitRows(selectedEntry, selectedEvent?.distance).map((r) => (
+                      {/* swimstyle.distance is per leg on relays (4x50 = 50), so scale by relaycount */}
+                      {buildSplitRows(selectedEntry, selectedEvent ? selectedEvent.distance * Math.max(1, selectedEvent.relaycount ?? 1) : undefined).map((r) => (
                         <tr key={r.distance} className={`text-right tabular-nums ${r.isFinal ? 'font-semibold' : ''}`}>
                           <td className="px-2 py-0.5">{r.distance}m</td>
                           <td className="px-2 py-0.5">{r.time}</td>
