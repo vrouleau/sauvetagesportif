@@ -298,3 +298,117 @@ def test_successive_meets_reuse_roster(tmp_path):
     # kept athletes keep their birthdate (so their category moves with the season)
     bd = lambda p: dict(rows(p, "select membersid, birthdate from members"))
     assert all(bd(first)[i] == bd(second)[i] for i in ids1 & ids2)
+
+
+# ── Masters (--masters PCT) ──────────────────────────────────────────────────
+
+def _meet_config(path, key):
+    rows = _rows(path, "SELECT data FROM meet_config WHERE name=?", key)
+    return rows[0][0] if rows else None
+
+
+def test_no_masters_by_default(tmp_path):
+    db, stats = _build(tmp_path, "nomasters.db", athletes=120)
+    assert stats["masters_events"] == 0 and stats["masters_athletes"] == 0
+    assert _rows(db, "SELECT count(*) FROM swimevent WHERE masters='T'") == [(0,)]
+    assert _rows(db, "SELECT count(*) FROM members WHERE handicapex IS NOT NULL") == [(0,)]
+    assert _meet_config(db, "meet_masters") == "F"
+
+
+@pytest.mark.parametrize("meet_type", ["pool", "beach"])
+def test_masters_athletes_events_and_registrations(tmp_path, meet_type):
+    db, stats = _build(tmp_path, f"masters-{meet_type}.db", athletes=200, meet_type=meet_type, masters=0.5)
+    assert _meet_config(db, "meet_masters") == "T"
+    assert stats["masters_athletes"] > 5 and stats["masters_events"] > 0
+
+    # Masters events: Finale directe, M and F, never linked to a prelim, 5-year groups 25-29 .. 95-99.
+    events = _rows(db, "SELECT swimeventid, round, gender, preveventid FROM swimevent WHERE masters='T'")
+    assert len(events) == stats["masters_events"]
+    assert {r for _, r, _, _ in events} == {ROUND_TIM}
+    assert {g for _, _, g, _ in events} == {1, 2}
+    assert all(p in (None, -1, 0) for _, _, _, p in events)
+    for (eid, *_rest) in events:
+        groups = _rows(db, "SELECT agemin, agemax FROM agegroup WHERE swimeventid=? ORDER BY agemin", eid)
+        assert groups == [(lo, lo + 4) for lo in range(25, 100, 5)]
+
+    # Every X athlete is 25-75 on Dec 31, Open, has >= 1 Masters registration in their 5-year group,
+    # and still swims Open events; nobody else is X or has a Masters registration.
+    flagged = {mid: bd for mid, bd in _rows(db, "SELECT membersid, birthdate FROM members WHERE handicapex='X'")}
+    assert len(flagged) == stats["masters_athletes"]
+    for mid, bd in flagged.items():
+        age = resolve_matching_age(date.fromisoformat(bd[:10]), meet_type.upper(), YEAR)
+        assert 25 <= age <= 75
+        regs = _rows(db, "SELECT r.age_code, e.masters, a.agemin, a.agemax FROM swimresult r "
+                         "JOIN swimevent e ON e.swimeventid = r.swimeventid "
+                         "JOIN agegroup a ON a.agegroupid = r.agegroupid WHERE r.athleteid=?", mid)
+        masters_regs = [r for r in regs if r[0] == "Masters"]
+        assert masters_regs and all(m == "T" and lo <= age <= hi for _, m, lo, hi in masters_regs)
+        assert all(code == "Open" and m != "T" for code, m, _, _ in regs if code != "Masters")
+    others = _rows(db, "SELECT DISTINCT athleteid FROM swimresult WHERE age_code='Masters'")
+    assert {a for (a,) in others} == set(flagged)
+
+
+def test_masters_option_leaves_the_other_athletes_unchanged(tmp_path):
+    off, _ = _build(tmp_path, "m-off.db", athletes=150)
+    on, _ = _build(tmp_path, "m-on.db", athletes=150, masters=0.5)
+    q = "SELECT membersid, lastname, firstname, birthdate, gender FROM members WHERE handicapex IS NULL"
+    on_rows = _rows(on, q)
+    assert set(on_rows) <= set(_rows(off, "SELECT membersid, lastname, firstname, birthdate, gender FROM members"))
+    assert len(on_rows) < len(_rows(off, q))
+
+
+def test_masters_carry_over_with_the_roster(tmp_path):
+    first, s1 = _build(tmp_path, "m1.db", athletes=150, masters=0.5)
+    roster = gtb.load_roster(first)
+    assert sum(a.masters for c in roster for a in c.athletes) == s1["masters_athletes"]
+    _, s2 = _build(tmp_path, "m2.db", roster=roster, season_year=YEAR + 1)
+    assert s2["masters_athletes"] == s1["masters_athletes"]   # nobody ages out of 25+
+    assert s2["masters_events"] > 0
+
+
+def test_entries_lxf_carries_masters(tmp_path):
+    import random
+    import zipfile
+    import xml.etree.ElementTree as ET
+    import generate_entries_lxf as gel
+
+    gen = gel.EntriesGenerator("POOL", 4, 120, YEAR, random.Random(2), masters_share=0.5)
+    out = tmp_path / "e.lxf"
+    gel.write_lxf(gel.build_lxf(gen, "t"), out)
+    root = ET.fromstring(zipfile.ZipFile(out).read("entries.lef"))
+    assert root.find(".//MEET").get("masters") == "T"
+    masters_ids = {e.get("eventid") for e in root.iter("EVENT") if e.get("type") == "MASTERS"}
+    assert masters_ids
+    for ath in root.iter("ATHLETE"):
+        x = ath.find("HANDICAP") is not None
+        in_masters = any(en.get("eventid") in masters_ids for en in ath.iter("ENTRY"))
+        assert x == in_masters
+
+
+def test_entries_export_of_a_masters_backup_keeps_masters_events_and_flags(tmp_path):
+    """Organizer -> Télécharger LXF: Masters events keep type="MASTERS" (meet-app import) and
+    every Masters entry goes to one, from an X athlete."""
+    import io
+    import zipfile
+    import xml.etree.ElementTree as ET
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.export import generate_lxf
+    from app.models_team import Meet
+
+    db_path, stats = _build(tmp_path, "export.db", athletes=150, masters=0.5)
+    engine = create_engine(f"sqlite:///{db_path}")
+    db = sessionmaker(bind=engine)()
+    try:
+        data = generate_lxf(db, db.query(Meet).first().meetsid)
+    finally:
+        db.close()
+        engine.dispose()
+    root = ET.fromstring(zipfile.ZipFile(io.BytesIO(data)).read("meet.lef"))
+    masters_ids = {e.get("eventid") for e in root.iter("EVENT") if e.get("type") == "MASTERS"}
+    assert len(masters_ids) == stats["masters_events"]
+    flagged = [a for a in root.iter("ATHLETE") if a.find("HANDICAP") is not None]
+    assert len(flagged) == stats["masters_athletes"]
+    for ath in root.iter("ATHLETE"):
+        in_masters = any(en.get("eventid") in masters_ids for en in ath.iter("ENTRY"))
+        assert in_masters == (ath.find("HANDICAP") is not None)

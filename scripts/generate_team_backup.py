@@ -62,6 +62,14 @@ Options:
                          meet; results / best times are not carried over.
   --lanes N              Lanes per heat; an individual event needing more than 6 heats
                          (ceil(entries / lanes)) is a Prelim -> Final, else a Finale directe.
+  --masters PCT          Share (0-100, default 0) of the Open athletes who are Masters swimmers
+                         (masters skill): born 25-75 years before Dec 31 of the season, member
+                         handicapex 'X'. The meet becomes a Masters meet (meet_masters 'T') with
+                         one Masters Finale directe (swimevent.masters 'T', 5-year groups
+                         25-29 ... 95-99) per gender and individual Open style. Each Masters
+                         athlete keeps their Open entries and gets 1-3 registrations in the
+                         Masters category (age group = their 5-year group). With --from-backup /
+                         --meets, an athlete flagged X in the backup stays a Masters swimmer.
 """
 
 from __future__ import annotations
@@ -121,6 +129,7 @@ class EntryPlan:
     pairs: list                                   # [(Athlete, BuiltEvent)]
     entry_bracket: dict[int, str]                 # athleteid -> bracket the entries are swum in
     up_athletes: set[int] = field(default_factory=set)
+    masters: list = field(default_factory=list)   # [(Athlete, Masters BuiltEvent, 5-year group)]
 
 
 def plan_entries(gen, allow_up: bool, up_rng: random.Random, up_share: float = UP_SHARE) -> EntryPlan:
@@ -168,15 +177,15 @@ def load_roster(path: Path) -> list:
                 "SELECT clubsid, name, code, pin, email FROM clubs ORDER BY clubsid"):
             clubs[cid] = gel.Club(clubid=cid, name=name or f"Club {cid}", code=code or f"C{cid}",
                                   pin=pin, email=email)
-        for mid, last, first, bd, gender, lic, cid, active in con.execute(
-                "SELECT membersid, lastname, firstname, birthdate, gender, license, clubsid, active "
-                "FROM members ORDER BY membersid"):
+        for mid, last, first, bd, gender, lic, cid, active, hcex in con.execute(
+                "SELECT membersid, lastname, firstname, birthdate, gender, license, clubsid, active, "
+                "handicapex FROM members ORDER BY membersid"):
             if cid not in clubs or active == "F" or not bd or gender not in (1, 2):
                 continue
             clubs[cid].athletes.append(gel.Athlete(
                 athleteid=mid, clubid=cid, firstname=first or "", lastname=last or "",
                 gender="M" if gender == 1 else "F", birthdate=date.fromisoformat(str(bd)[:10]),
-                bracket="Open", skill=1.0, license=lic))
+                bracket="Open", skill=1.0, license=lic, masters=(hcex == "X")))
     except sqlite3.DatabaseError as exc:
         raise SystemExit(f"--from-backup: {path} is not a team-app backup ({exc})")
     finally:
@@ -208,7 +217,7 @@ def init_meet(db, meet, meetsid: int, meet_type: str, season_year: int, meet_nam
     for key, val in [("meet_filename", "generated.lxf"),
                      ("meet_uploaded_at", datetime.now(timezone.utc).replace(tzinfo=None).isoformat()),
                      ("meet_name", meet_name),
-                     ("meet_masters", "F"),
+                     ("meet_masters", "T" if meet.masters else "F"),
                      ("meet_currency", "CAD"),
                      ("meet_fees_json", "{}")]:
         _set_meet_config(db, meetsid, key, val)
@@ -251,11 +260,15 @@ def add_clubs_and_members(db, gen, rng: random.Random) -> None:
                 birthdate=datetime(a.birthdate.year, a.birthdate.month, a.birthdate.day),
                 gender=1 if a.gender == "M" else 2, nation="CAN",
                 license=a.license or f"{club.code}{a.athleteid:05d}", clubsid=club.clubid, active="T",
+                handicapex="X" if a.masters else None,   # what _update_exception derives
             ))
     db.flush()
 
 
-def add_individual_entries(db, gen, meetsid: int, plan: EntryPlan) -> int:
+def add_individual_entries(db, gen, meetsid: int, plan: EntryPlan,
+                           masters_rng: random.Random | None = None) -> int:
+    """Individual registrations; Masters ones draw their entry times from `masters_rng` so the
+    rest of the data does not depend on --masters."""
     pool = gen.meet_type == "POOL"
     for athlete, ev in plan.pairs:
         bracket = plan.entry_bracket[athlete.athleteid]
@@ -267,8 +280,17 @@ def add_individual_entries(db, gen, meetsid: int, plan: EntryPlan) -> int:
             agegroupid=ev.agegroup_ids[bracket], age_code=bracket,
             entrytime=entrytime, entrycourse=3 if pool else None,
         ))
+    for athlete, ev, group in plan.masters:
+        entrytime = None
+        if pool and not athlete.no_entry_time:
+            entrytime = gel.estimate_time_ms(ev.distance, athlete.skill, masters_rng or gen.rng)
+        db.add(SwimResult(
+            meetsid=meetsid, athleteid=athlete.athleteid, swimeventid=ev.eventid,
+            agegroupid=ev.agegroup_ids[group], age_code="Masters",
+            entrytime=entrytime, entrycourse=3 if pool else None,
+        ))
     db.flush()
-    return len(plan.pairs)
+    return len(plan.pairs) + len(plan.masters)
 
 
 def swap_in_up_categorized(members: list, bracket: str, up_pool: list, entry_bracket: dict[int, str],
@@ -388,7 +410,11 @@ def add_serc(db, scored: bool, rng: random.Random) -> dict[str, int]:
 def check_entries(db, meetsid: int, allow_up: bool, meet_type: str, season_year: int) -> dict[str, int]:
     """The app's own registration rules, applied to what was written. Raises on a violation."""
     members = {m.membersid: m for m in db.query(Member)}
+    masters_events = {e.swimeventid for e in db.query(SwimEvent).filter(
+        SwimEvent.meetsid == meetsid, SwimEvent.masters == "T")}
     codes_by_athlete: dict[int, set[str]] = {}
+    masters_athletes: set[int] = set()
+    masters_entries = 0
     up = 0
     results = db.query(SwimResult).filter(SwimResult.meetsid == meetsid).all()
     for r in results:
@@ -402,6 +428,17 @@ def check_entries(db, meetsid: int, allow_up: bool, meet_type: str, season_year:
         ag_row = db.execute(
             text("SELECT agemin, agemax FROM agegroup WHERE meetsid=:m AND agegroupid=:a"),
             {"m": meetsid, "a": r.agegroupid}).first()
+        if r.age_code == "Masters":
+            # create_registration: Masters only on a Masters event; the 5-year group fits the age.
+            if r.swimeventid not in masters_events:
+                raise SystemExit(f"Entry {r.swimresultid}: Masters registration on a non-Masters event")
+            if ag_row is None or not (ag_row[0] <= age <= ag_row[1]):
+                raise SystemExit(f"Entry {r.swimresultid}: agegroup {r.agegroupid} does not fit age {age}")
+            masters_athletes.add(r.athleteid)
+            masters_entries += 1
+            continue
+        if r.swimeventid in masters_events:
+            raise SystemExit(f"Entry {r.swimresultid}: {r.age_code} registration on a Masters event")
         if ag_row is None or age_group_code(ag_row[0], ag_row[1]) != r.age_code:
             raise SystemExit(f"Entry {r.swimresultid}: agegroup {r.agegroupid} is not category {r.age_code}")
         codes_by_athlete.setdefault(r.athleteid, set()).add(r.age_code)
@@ -412,7 +449,13 @@ def check_entries(db, meetsid: int, allow_up: bool, meet_type: str, season_year:
         raise SystemExit(f"Athletes entered in more than one category: {mixed[:5]}")
     if not allow_up and up:
         raise SystemExit(f"{up} up-categorized entries although up-categorization is off")
+    # _update_exception: handicapex is 'X' exactly for the athletes with a Masters registration.
+    flagged = {mid for mid, m in members.items() if m.handicapex == "X"}
+    if flagged != masters_athletes:
+        raise SystemExit(f"handicapex 'X' does not match the Masters registrations: "
+                         f"{sorted(flagged ^ masters_athletes)[:5]}")
     return {"entries": len(results), "up_categorized_entries": up,
+            "masters_athletes": len(masters_athletes), "masters_entries": masters_entries,
             "up_categorized_athletes": sum(
                 1 for a, c in codes_by_athlete.items()
                 if next(iter(c)) != natural_age_code(members[a].birthdate.date(), meet_type, season_year))}
@@ -421,7 +464,7 @@ def check_entries(db, meetsid: int, allow_up: bool, meet_type: str, season_year:
 def generate(clubs: int, athletes: int, meet_type: str, output: Path, *, seed: int | None = None,
              season_year: int | None = None, allow_up: bool = True, serc: str = "none",
              lanes: int = gel.DEFAULT_LANES, force: bool = False,
-             roster: list | None = None, turnover: float = 0.0) -> dict:
+             roster: list | None = None, turnover: float = 0.0, masters: float = 0.0) -> dict:
     """Build the backup at `output`; returns a stats dict (also used by the unit tests)."""
     meet_type = meet_type.upper()
     season_year = season_year or date.today().year
@@ -434,10 +477,11 @@ def generate(clubs: int, athletes: int, meet_type: str, output: Path, *, seed: i
 
     rng = random.Random(seed)
     gen = gel.EntriesGenerator(meet_type, clubs, athletes, season_year, rng, include_serc_event=True,
-                               roster=roster, turnover=turnover)
+                               roster=roster, turnover=turnover, masters_share=masters)
     clubs = len(gen.clubs)
     athletes = sum(len(c.athletes) for c in gen.clubs)
     plan = plan_entries(gen, allow_up, random.Random(f"upcat-{seed}"))
+    plan.masters = gen._generate_masters_entries(random.Random(f"masters-{seed}"))
 
     meet_name = f"Meet de test généré ({clubs} clubs / {athletes} athlètes)"
     stats: dict = {"seed": seed, "clubs": len(gen.clubs),
@@ -468,7 +512,7 @@ def generate(clubs: int, athletes: int, meet_type: str, output: Path, *, seed: i
             init_meet(db, parsed, meetsid, meet_type, season_year, meet_name, allow_up,
                       organizer_club_id=gen.clubs[0].clubid)
             add_clubs_and_members(db, gen, rng)
-            add_individual_entries(db, gen, meetsid, plan)
+            add_individual_entries(db, gen, meetsid, plan, random.Random(f"masters-times-{seed}"))
             stats["relay_teams"] = add_relays(db, gen, meetsid, plan, serc != "none")
             if serc != "none":
                 stats.update(add_serc(db, scored=(serc == "scored"), rng=random.Random(f"serc-{seed}")))
@@ -492,6 +536,7 @@ def generate(clubs: int, athletes: int, meet_type: str, output: Path, *, seed: i
             src.close()
 
     stats["events"] = len(gen.events)
+    stats["masters_events"] = sum(1 for e in gen.events if e.masters)
     stats["split_events"] = sum(1 for e in gen.events if e.final_eventid is not None)
     stats["round_summary"] = gel.round_summary(gen)
     return stats
@@ -521,6 +566,9 @@ def main() -> None:
                    help="SERC data (pool only): teams + config + draws, plus scores")
     p.add_argument("--lanes", type=int, default=gel.DEFAULT_LANES,
                    help=f"Lanes per heat for the Prelim+Final rule (default {gel.DEFAULT_LANES})")
+    p.add_argument("--masters", type=float, default=0.0, metavar="PCT",
+                   help="%% of the Open athletes who are Masters swimmers (age 25-75, handicapex X), "
+                        "with Masters events and registrations (default 0)")
     p.add_argument("--force", action="store_true", help="Overwrite an existing output file")
     a = p.parse_args()
     if a.from_backup is None:
@@ -536,6 +584,8 @@ def main() -> None:
         p.error("--lanes must be >= 1")
     if a.meets < 1:
         p.error("--meets must be >= 1")
+    if not 0 <= a.masters <= 100:
+        p.error("--masters must be between 0 and 100")
     if not 0 <= a.turnover <= 100:
         p.error("--turnover must be between 0 and 100")
     if a.turnover and a.from_backup is None and a.meets == 1:
@@ -552,7 +602,8 @@ def main() -> None:
         s = generate(a.clubs or 0, a.athletes or 0, a.type, out, seed=seed + k,
                      season_year=a.season_year + k, allow_up=(a.allow_upcat == "on"), serc=a.serc,
                      lanes=a.lanes, force=a.force, roster=roster,
-                     turnover=a.turnover / 100 if roster is not None else 0.0)
+                     turnover=a.turnover / 100 if roster is not None else 0.0,
+                     masters=a.masters / 100)
         prev = out
         if a.meets > 1:
             print(f"Meet {k + 1}/{a.meets} (season {a.season_year + k})")
@@ -561,6 +612,9 @@ def main() -> None:
               f"{s['relay_teams']} relay teams")
         print(f"  Permettre le surclassement: {'oui' if s['allow_upcategory'] == 'T' else 'non'} -- "
               f"{s['up_categorized_athletes']} up-categorized athletes ({s['up_categorized_entries']} entries)")
+        if s["masters_events"]:
+            print(f"  Masters: {s['masters_athletes']} athletes (X), {s['masters_entries']} Masters "
+                  f"registrations, {s['masters_events']} Masters events")
         if a.serc != "none":
             print(f"  SERC ({a.serc}): {s['serc_teams']} teams, {s['serc_scores']} scores, {s['serc_dsq']} DSQ")
             if not s["serc_teams"]:
