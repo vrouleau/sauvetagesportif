@@ -28,7 +28,7 @@ Masters age groups. team-app doesn't reproduce the old set-up.
 3. **Entries file** (Organizer → Télécharger LXF): each Masters swimmer gets `<HANDICAP exception="X"/>` (the X printed on
    start lists), each Masters event `type="MASTERS"`.
 4. **Splash**: import the entries, generate heats, swim the prelims (touchpads).
-5. **Transfer** (§4, §5): on a backup of `meet.mdb`, run the script. It moves every X athlete's prelim swim (time and
+5. **Transfer** (§4, §5): on a backup of `meet.mdb`, run the script (in meet-app: **Outils → Transférer les Masters vers les finales…**, §8). It moves every X athlete's prelim swim (time and
    status) into the Masters final of the same race and gender, in their age group.
 6. **Finals**: the Masters finals are complete (everyone ranked on their one swim, per age group); then seed and swim the
    Open finals, which no longer include the Masters.
@@ -141,58 +141,37 @@ Implications:
 3. **Masters final is always a Timed Final** (round 1, everyone ranked on their one swim). Not a `FIN` after a Masters-only prelim with A/B qualification, so
    meet-app's existing qualification flow does not apply.
 
-## 8. Doing the same in meet-app (SauvetageMeet) — proposal, not implemented
+## 8. In meet-app (SauvetageMeet): "Transférer les Masters"
 
-meet-app already has every ingredient; there is no UI/backend for the move.
+meet-app does the transfer itself, no script: **Outils → Transférer les Masters vers les finales…** (a menu item
+only: it's a championship corner case, not something for the Finales tab).
 
-| Ingredient | Where it lives today |
-|---|---|
-| Masters flag on event | `swimevent.masters` ('T'/'F'): `db.ts` ~793/2630, editor checkbox `shared-ui/src/pages/EventsPage.tsx:1986` (`t.events.eventPanel.mastersSwim`), LENEX `type="MASTERS"` (`lenex.ts:1641`) |
-| Masters flag on athlete | `athlete.handicapex` ('X'): imported from LENEX `HANDICAP exception` (`lenex.ts:776-788`), written by team-app (`export.py:457`, `api.py:2367`) |
-| Round codes | `rounds.ts`: TIM 1, PRE 2, FIN 9 — identical to Splash |
-| Prelim → Final machinery | `db.ts`: `getFinalCandidates` (~2965), `setQualification`, `autoQualify` (~3310), `seedFinals` (~3389); linked by `swimevent.preveventid` |
-| Heat generation | `generateHeats(eventId?, sessionId?)`, IPC `db:generate-heats`; seeding by `entrytime` / `swimtime` |
-| Relay equivalents | `relay`, `relayposition`, `getFinalCandidatesRelay` |
+1. A dry run lists what will move, per Masters final (`#prelim → #final : n`), the swims with no time and no status
+   yet (prelim not finished?) and the Masters swims that will stay in the prelim, with the reason (no Masters final
+   for that race, no age group for their age, no birthdate).
+2. After confirmation, everything moves in one transaction. Then validate the Masters finals, print their results,
+   and auto-qualify / seed the Open finals.
 
-Important difference: meet-app's Prelim→Final is a **qualification** flow (top N per age group, A/B finals,
-`preveventid` link, prelim age groups get `useformedals/useforscoring='F'`). The Masters case is a
-**different** relationship: Masters final is a separate *Timed Final* event (`masters='T'`) with **no** `preveventid`
-to the Open prelim. Don't reuse `preveventid`/qualcode for it, or the prelim's medal flags get flipped off for everyone.
+Same rules as the script (pairing on swimstyle + event gender; X athletes; relays when every member is X, by age sum
+when the final's groups start at 100, else the youngest member; new heats after the final's last one, filled in
+order), with these differences:
+- **The row moves** (`swimeventid`, `agegroupid`, `heatid`, `lane` updated in place): time, status, DSQ code, reaction
+  time, splits and relay members go along, nothing is copied or deleted. No `BONUSENTRY` marker, no age-25 fallback,
+  no array limits.
+- **A gender-0 prelim pairs by the swimmer's gender** (the 2026 V9 `.smb` case).
+- The age is the meet's matching age (age on Dec 31 of the season year, `athleteMatchingAge`), like everywhere else
+  in meet-app; heats of the final are ordered by age group, then time.
+- Nothing is skipped silently; running it again moves only what's left.
+- It works the same on SQLite and on a shared Postgres (ids from `nextId`).
 
-### Proposed design
+Code: `packages/meet-app/src/main/mastersTransfer.ts` (`transferMastersToFinals({ dryRun })`), IPC
+`db:transfer-masters`, renderer `src/renderer/src/mastersTransfer.ts` (the dialogs, called from `App.tsx` on `menu:transfer-masters`),
+tests `tests/masters-transfer.test.ts` (both backends).
 
-**Backend (`packages/meet-app/src/main/db.ts`)** — new `transferMastersToFinals(opts, db?)` returning per-event counts + skipped list:
-
-1. Pair `swimevent` rows: prelim (`round=PRE`, `masters='F'`) ↔ Masters final (`round=TIM`, `masters='T'`) by `swimstyleid` + `gender`
-   (relay: same, `relaycount>1`). Same logic as the VBS.
-2. Select Masters: `athlete.handicapex='X'` (individual); all members `'X'` (relay). Drop the "age ≥ 25" fallback or make it an explicit option.
-   Do **not** use `bonusentry` as a marker — pass ids in memory.
-3. Move rows with times (`swimtime>0`) — optionally also DNS/DNF/DSQ via a `includeStatuses` flag; compute age with the existing matching-age rule
-   (`db:get-matching-age` / `config/age-group-rules.json`), not a raw `AGEDATE` year diff; choose the Masters final's age group.
-4. Insert a `swimresult` on the final (keep `swimtime`, `entrytime`, `reactiontime`, `resultstatus`, `entrycourse`) and assign `heatid`/`lane`.
-   These rows **already have swim times**, so the heats are a record of the prelim swim, not seeding for a race: keep the VBS behaviour
-   (new heats after the final's max heat, lanes filled in order) rather than calling `generateHeats`, which would re-seed them.
-   Relay: copy `relay` + `relayposition` (age group by age-sum when final groups have `agemin ≥ 100`).
-5. Delete (or keep, per option) the prelim rows. Run in a **single transaction**; must work in both SQLite and shared PG (`describe.each(['sqlite','pg'])`, ids via `nextId`, `smb.ts` global ids).
-6. Idempotent: skip if the athlete already has a row on the final.
-7. Dry-run mode returning the plan so the UI can show "N athletes, M relays, K skipped (reason)" before committing.
-
-**IPC**: `db:transfer-masters` (`{ eventId?: number; dryRun: boolean; deletePrelim: boolean; includeStatuses: boolean }`), preload `window.api.db.transferMasters`, adapter in `meetApiElectron.ts`, i18n FR/EN (`shared-ui/src/i18n.ts`). No `shared-ui` change needed unless the button moves there (see below); team-app doesn't need it.
-
-**Where to put the button** (ranked):
-
-1. **Finals tab toolbar** — `packages/meet-app/src/renderer/src/pages/FinalsPage.tsx` ~line 377, next to *Auto-qualifier / Effacer séries / Générer séries finales*.
-   New button **"Transférer les Masters"** (FR) / "Transfer Masters" (EN). Shows for the selected prelim event, plus an "all events" option via a confirm dialog.
-   Best fit: the Finals tab is where prelim → final work already happens, it is meet-app-only (no shared-ui change), and `alert/confirm` must go through the existing `nativeDialogs.ts`.
-   Caveat: that page lists events with a `preveventid` link; Masters finals aren't linked, so the page needs a "Masters" group/section or the button must live outside the event list (toolbar level, acting on all or on the selected prelim).
-2. **Menu Outils** — `src/main/index.ts` ~2346 (`label: 'Outils'`, currently only *Clés API Gemini…*): add **"Transférer les Masters vers les finales…"** that sends `menu:transfer-masters`; `App.tsx` listens (with the cleanup rule from CLAUDE.md) and calls the IPC after a confirm. Good for a one-shot, whole-meet action; low discoverability. Keep both entry points calling the same IPC.
-3. **Heats tab** (`HeatsPage.tsx`) — after prelims are scored, but that page is the runner/timing screen; weaker fit.
-
-Recommendation: implement (1) with (2) as a menu shortcut, same backend call.
-
-**Tests**: new `tests/masters-transfer.test.ts` (individual + relay, age-group routing, idempotency, unmatched event warning, dry-run, rollback on error), both backends.
-
-**Team-app / LXF**: nothing needed for meet-app flow — `handicapex='X'` already travels team-app → LXF → meet-app. Open questions: should results export (`exportResultsLenex`) emit both the Open prelim and the Masters final for team-app history? Check it handles a `masters='T'` TIM event next to a PRE event with the same event number.
+Run it **before** auto-qualifying: meet-app's qualification matches a prelim age group to the final's by ages and
+falls back to the final's first group, so a Masters group left in the prelim (25-29, …) would qualify into 15-18.
+The Masters final must not be linked to the prelim (`preveventid`): that link is the Open final's, and it turns the
+prelim's medals off.
 
 ## Appendix — Audit of the Canadian championships 2026 (Laval, May 2026)
 

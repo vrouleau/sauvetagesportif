@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import EventsPage from './pages/EventsPage'
 import HeatsPage from './pages/HeatsPage'
 import IndividualEntryPageWrapper from './pages/IndividualEntryPageWrapper'
@@ -30,6 +30,7 @@ import { GeminiKeyDialog } from './components/GeminiKeyDialog'
 import { PgConnectDialog, usePgStatus } from './components/PgConnectDialog'
 import { LangProvider, useLang } from '@shared/context/LangContext'
 import { setDialogLang } from './nativeDialogs'
+import { runMastersTransfer } from './mastersTransfer'
 import logoSrc from '@shared/assets/icon.png'
 
 type Page = 'events' | 'individualEntries' | 'relayEntries' | 'finals' | 'heats' | 'report' | 'scan' | 'process'
@@ -92,6 +93,7 @@ function menuApi() {
     api?: {
       menu?: {
         onConfigureGemini: (cb: () => void) => () => void
+        onTransferMasters?: (cb: () => void) => () => void
         onOpenGuide: (cb: (guideType: string) => void) => () => void
         onImportLenex: (cb: () => void) => () => void
         onSaveSMB: (cb: () => void) => () => void
@@ -254,6 +256,9 @@ function AppInner() {
   const [page, setPage] = useState<Page>('events')
   const { lang, setLang, t } = useLang()
   useEffect(() => { setDialogLang(lang) }, [lang])
+  // The menu listeners below are registered once: they read the current language from here
+  const langRef = useRef(lang)
+  langRef.current = lang
   const [showGeminiConfig, setShowGeminiConfig] = useState(false)
   const [showPgConnect, setShowPgConnect] = useState(false)
   const [showGuide, setShowGuide] = useState<'pool' | 'beach' | null>(null)
@@ -323,6 +328,9 @@ function AppInner() {
     if (!m) return
     const cleanups = [
       m.onConfigureGemini(() => setShowGeminiConfig(true)),
+      ...(m.onTransferMasters ? [m.onTransferMasters(async () => {
+        if (await runMastersTransfer(langRef.current)) setRefreshKey((k) => k + 1)
+      })] : []),
       m.onOpenGuide((guideType) => setShowGuide(guideType as 'pool' | 'beach')),
       m.onImportLenex(() => handleImportLenex()),
       m.onSaveSMB(() => handleSaveSMB()),

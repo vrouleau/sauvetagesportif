@@ -231,6 +231,16 @@ After prelim results are entered:
 
 ---
 
+### Transfer the Masters
+
+When Masters swim the prelims with Open and have their own Masters final (timed final, **Nages Maîtres** box ticked):
+1. After the prelims, **before** auto-qualifying, back up the meet (.smb)
+2. Menu **Outils → Transférer les Masters vers les finales…**
+3. Check the list: swims per Masters final, swims with no time, Masters who will stay in the prelim (and why), then confirm
+4. The Masters (athletes marked **X**) move to their Masters final, in their age group, with their time or status. Validate and print the Masters finals, then qualify the Open finals
+
+---
+
 ### Generate Final Heats
 
 1. Click **Générer finales** to create final heats
