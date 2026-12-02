@@ -369,3 +369,34 @@ def test_masters_stay_masters_at_the_next_meet(tmp_path):
     still = {r[0] for r in _rows(second, "SELECT DISTINCT athleteid FROM swimresult WHERE age_code = 'Masters'")}
     entered = {r[0] for r in _rows(second, "SELECT DISTINCT athleteid FROM swimresult")}
     assert was & entered and (was & entered) <= still
+
+
+def test_entries_export_of_a_masters_backup_keeps_masters_events_and_flags(tmp_path):
+    """Organizer -> Télécharger LXF (ported from #180): Masters events keep type="MASTERS"
+    (meet-app / Splash import), the X goes to exactly the Masters athletes, and each of
+    their entries is in a Masters age group (shared event or Masters-only event)."""
+    import io
+    import zipfile
+    import xml.etree.ElementTree as ET
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.export import generate_lxf
+    from app.models_team import Meet
+
+    db_path, stats = _build(tmp_path, "export.db", clubs=8, athletes=500, masters=0.4)
+    engine = create_engine(f"sqlite:///{db_path}")
+    db = sessionmaker(bind=engine)()
+    try:
+        data = generate_lxf(db, db.query(Meet).first().meetsid)
+    finally:
+        db.close()
+        engine.dispose()
+    root = ET.fromstring(zipfile.ZipFile(io.BytesIO(data)).read("meet.lef"))
+    n_masters_events = _rows(db_path, "SELECT COUNT(*) FROM swimevent WHERE masters = 'T'")[0][0]
+    assert n_masters_events and sum(e.get("type") == "MASTERS" for e in root.iter("EVENT")) == n_masters_events
+    masters_groups = {ag.get("agegroupid") for ag in root.iter("AGEGROUP") if int(ag.get("agemin")) >= 25}
+    flagged = [a for a in root.iter("ATHLETE") if a.find("HANDICAP") is not None]
+    assert len(flagged) == stats["masters_athletes"]
+    for ath in root.iter("ATHLETE"):
+        in_masters = [en.get("agegroupid") in masters_groups for en in ath.iter("ENTRY")]
+        assert all(in_masters) if ath.find("HANDICAP") is not None else not any(in_masters)

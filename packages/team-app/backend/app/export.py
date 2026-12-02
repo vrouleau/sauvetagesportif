@@ -458,6 +458,8 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
                 ev_attrs["daytime"] = m_ev.daytime
             if m_ev.duration:
                 ev_attrs["duration"] = m_ev.duration
+            if m_ev.is_masters:
+                ev_attrs["type"] = "MASTERS"
             if m_ev.roundname:
                 ev_attrs["name"] = m_ev.roundname
             if m_ev.is_internal:
