@@ -37,6 +37,10 @@ const api = {
       ipcRenderer.on('menu:configure-gemini', cb)
       return () => { ipcRenderer.removeListener('menu:configure-gemini', cb) }
     },
+    onTransferMasters: (cb: () => void) => {
+      ipcRenderer.on('menu:transfer-masters', cb)
+      return () => { ipcRenderer.removeListener('menu:transfer-masters', cb) }
+    },
     onOpenGuide: (cb: (guideType: string) => void) => {
       const handler = (_e: unknown, guideType: string) => cb(guideType)
       ipcRenderer.on('menu:open-guide', handler)
@@ -211,6 +215,8 @@ const api = {
       ipcRenderer.invoke('db:clear-final-seeding', finalEventId, ageGroupId),
     seedFinals: (finalEventId: number, ageGroupId?: number | null) =>
       ipcRenderer.invoke('db:seed-finals', finalEventId, ageGroupId),
+    transferMasters: (dryRun: boolean) =>
+      ipcRenderer.invoke('db:transfer-masters', dryRun),
   },
   pg: {
     connect: (config: { host: string; port: number; database: string; user: string; password: string }) =>

@@ -5,7 +5,7 @@ description: How Masters athletes and events are tagged and shown in team-app, m
 
 # Masters
 
-Background, the Canadian championships 2026 audit and the meet-app design proposal: `docs/MASTERS_TRANSFER.md`. Line numbers drift, so grep.
+Background, the Canadian championships 2026 audit and the meet-app transfer: `docs/MASTERS_TRANSFER.md`. Line numbers drift, so grep.
 
 Three separate flags. Keep them apart:
 
@@ -46,6 +46,7 @@ A Masters event replaced by a shared event (it's the destination of the transfer
 - `swimevent.masters` is only stored, edited ("Nages Maîtres" checkbox in the event panel, `EventsPage.tsx`) and passed through LXF. Heats, reports, results and medals ignore it. Results rank each swimmer in the one age group on their entry.
 - meet-app's `ageGroupCode.ts` reads any unnamed group with agemin ≥ 19 as "Open" (a 25-29 group too); only a name containing "master" gives "Masters". Matters for beach bibs (MastersF=`A`, MastersM=`B`, from the age group, not the X).
 - Heat sheets print `handicapex` in the first column (bold italic X), like Splash.
+- **Outils → Transférer les Masters vers les finales…** (menu only, on purpose; `mastersTransfer.ts`, IPC `db:transfer-masters`): meet-app's version of the Splash script. Dry run + confirm, then moves the rows in place (same pairing; a gender-0 prelim pairs by the swimmer's gender; skipped swims are listed with a reason). Run it before auto-qualifying: `lookupFinalAgeGroup` falls back to the final's first group, so a Masters group left in a prelim would qualify into 15-18.
 
 ## Splash, and the championship setup
 

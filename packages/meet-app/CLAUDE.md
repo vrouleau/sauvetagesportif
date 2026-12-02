@@ -145,6 +145,7 @@ src/renderer/src/
 | `db:set-relay-team-hc` | Set/clear HC — `relay.resultstatus=4` |
 | `db:set-relay-team-entry-time` | Set/clear pool relay entry time (ms) — `relay.entrytime`, used for relay heat seeding |
 | `db:get-meet-type` | Get meet type (POOL/BEACH) from BSGLOBAL |
+| `db:transfer-masters` | Move the Masters (X) swims of the prelims into their Masters finals (`mastersTransfer.ts`); `true` = dry run (the plan only) — `masters` skill |
 | `db:get-matching-age` | Age to use for age-group matching (age on Dec 31 of the season year — `age-groups` skill) |
 | `menu:open-guide` | Open in-app workflow guide (pool/beach) |
 | `db:register` | Register athlete for event (create swimresult) |

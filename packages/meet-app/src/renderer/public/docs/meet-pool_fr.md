@@ -228,6 +228,16 @@ Après la saisie des résultats préliminaires :
 
 ---
 
+### Transférer les Masters
+
+Quand les Masters nagent les éliminatoires avec l'Open et ont leur propre finale Masters (finale directe, case **Nages Maîtres** cochée) :
+1. Après les éliminatoires, **avant** l'auto-qualification, sauvegarder le meet (.smb)
+2. Menu **Outils → Transférer les Masters vers les finales…**
+3. Vérifier la liste : nombre de nages par finale Masters, nages sans temps, Masters qui resteront dans l'éliminatoire (et pourquoi), puis confirmer
+4. Les Masters (athlètes marqués **X**) passent dans leur finale Masters, dans leur catégorie d'âge, avec leur temps ou leur statut. Valider et imprimer les finales Masters, puis qualifier les finales Open
+
+---
+
 ### Générer les séries de finales
 
 1. Cliquer **Générer finales** pour créer les séries de finales

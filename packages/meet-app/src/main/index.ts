@@ -71,6 +71,7 @@ import {
   type EventUpdate,
   type AgeGroupUpdate,
 } from './db'
+import { transferMastersToFinals } from './mastersTransfer'
 import { importLenex, exportLenexResults, exportMeetLenex, checkLenexSwimstyles } from './lenex'
 import { rangesLabel } from './swimstyleRanges'
 import { saveSMB, restoreSMB } from './smb'
@@ -1305,6 +1306,11 @@ ipcMain.handle('db:seed-finals', (_event, finalEventId: number, ageGroupId?: num
   return seedFinals(finalEventId, undefined, ageGroupId)
 })
 
+// Masters swims of the prelims → their Masters finals (mastersTransfer.ts). dryRun = the plan only.
+ipcMain.handle('db:transfer-masters', (_event, dryRun: boolean) => {
+  return transferMastersToFinals({ dryRun: dryRun !== false })
+})
+
 ipcMain.handle('db:flush-meet', async () => {
   try {
     await flushMeet()
@@ -2367,6 +2373,11 @@ function createWindow(): void {
         {
           label: 'Clés API Gemini…',
           click: () => mainWindow.webContents.send('menu:configure-gemini'),
+        },
+        { type: 'separator' },
+        {
+          label: 'Transférer les Masters vers les finales…',
+          click: () => mainWindow.webContents.send('menu:transfer-masters'),
         },
       ],
     },
