@@ -172,6 +172,8 @@ Enforces that no heat has fewer than the specified number of swimmers (except wh
 
 ## Beach Meets
 
+Meet type is stored in `bsglobal` as `MEET_TYPE` (`POOL` or `BEACH`). Templates: `config/template_pool.lxf` (swimstyleids 500-531), `config/template_beach.lxf` (swimstyleids 601-624).
+
 Beach prelims are run on the beach, so beach heat generation is much simpler (`generateHeatsBeach`, `db.ts`):
 
 - **One heat per event** (individual and relay), holding every entry in random order, even when there are more entries than places. An event with no entries still gets an empty heat.

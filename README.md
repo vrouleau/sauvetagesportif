@@ -207,45 +207,6 @@ Pushing the tag triggers the [Release CI](.github/workflows/release.yml) which b
 - Docker images pushed to `ghcr.io`
 - A GitHub Release with auto-generated notes (grouped by conventional-commit type: `feat`, `fix`, `docs`, other)
 
-## Heat Generation
-
-The meet-app implements FINA/World Aquatics SW 3.1-compliant heat seeding. Full documentation: [`packages/meet-app/docs/HEAT_GENERATION_RULES.md`](packages/meet-app/docs/HEAT_GENERATION_RULES.md).
-
-### Pool meets (timed events)
-
-### Seeding methods
-- **Circle seeding** (default) — round-robin distribution for balanced prelim heats
-- **Pyramid seeding** — fastest swimmers in last heat (timed finals)
-- **Straight seeding** — fastest in heat 1, sequential fill
-
-### Key features
-- FINA "last N heats" rule (`fastheatcount`)
-- Qualification period filtering (date range + course type)
-- Entry priority ordering (bonus/exhibition/late entries seeded last)
-- Combine age groups option
-- Minimum swimmers per heat enforcement
-- Center-out lane assignment with custom override (`lanesbyplace`)
-
-### Configuration
-Meet-level seeding config is stored in `MEETVALUES` (bsglobal):
-- `SEEDMETHOD`, `FASTHEATCOUNT`, `MINPERHEAT`
-- `SEEDBONUSLAST`, `SEEDEXHLAST`, `SEEDLATELAST`, `COMBINEAGEGROUPS`
-- `QUALIFROM`, `QUALITO`, `QUALICOURSE`
-
-Per-age-group overrides: `agegroup.finalseedtype`, `agegroup.fastheatcount`
-
-### Beach meets (ranked events)
-
-Beach events use positions (1st, 2nd, 3rd) instead of times. Heat generation works differently:
-- **No lanes** — athletes are assigned sequentially, not center-out
-- **Random seeding** — athletes shuffled randomly into heats
-- **Max participants** from `swimevent.maxentries` (override) or `swimstyle.distance` (template default)
-- **Finals** qualify by best position from prelims (lowest value = best)
-
-Meet type is stored in `bsglobal` as `MEET_TYPE` (`POOL` or `BEACH`). Templates:
-- `config/template_pool.lxf` — swimstyleids 500-531
-- `config/template_beach.lxf` — swimstyleids 601-624
-
 ## Knowledge topics
 
 | Topic | Document |
@@ -257,7 +218,7 @@ Meet type is stored in `bsglobal` as `MEET_TYPE` (`POOL` or `BEACH`). Templates:
 | DSQ codes XML for Splash | [docs/DSQ_CODES.md](docs/DSQ_CODES.md) |
 | Timing sheet OCR scanning | [docs/TIMING_SHEET_OCR.md](docs/TIMING_SHEET_OCR.md) |
 | Combined events (cumulative point standings, configuration) | [docs/COMBINED_EVENTS.md](docs/COMBINED_EVENTS.md) |
-| Heat generation rules | [packages/meet-app/docs/HEAT_GENERATION_RULES.md](packages/meet-app/docs/HEAT_GENERATION_RULES.md) |
+| Heat generation (pool seeding, beach meets, configuration) | [packages/meet-app/docs/HEAT_GENERATION_RULES.md](packages/meet-app/docs/HEAT_GENERATION_RULES.md) |
 | Beach numbers (bibs) | [docs/BEACH_NUMBERS.md](docs/BEACH_NUMBERS.md) |
 | Deployment | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
 | LENEX export matrix | [docs/LENEX_EXPORT_MATRIX.md](docs/LENEX_EXPORT_MATRIX.md) |
