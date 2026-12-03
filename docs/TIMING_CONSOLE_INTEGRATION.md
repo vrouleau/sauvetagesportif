@@ -64,12 +64,12 @@ buttons); command handling read from QuantumSW.exe (`LSTSplashRead.AddOneElem`).
   unread (written while Quantum was closed).
 - While Quantum waits for an answer to its own `ASK NAMES`, it queues every
   reply (state 4 in `WriteNextSplashWrite`).
-- Custom swim styles (**under test, unverified**): every lifesaving event is
-  `stroke="UNKNOWN"`. LENEX names a custom style with `SWIMSTYLE@code` (max 6
-  chars), so the start list now carries `code="<quantum_code>"` from
-  `config/swimstyle-names.json` (empty = not sent) plus the real
-  `swimstyleid`, hoping Quantum matches it to the custom style of that short
-  code. Not yet known whether Quantum reads `code` (or `name`) for that.
+- Custom swim styles: every lifesaving event is `stroke="UNKNOWN"`; Quantum
+  picks the custom style whose short code equals `SWIMSTYLE@code` (verified
+  with Quantum-AQ: event shows "100 m · OBS100" instead of UNKNOWN). The codes
+  are `quantum_code` in `config/swimstyle-names.json` (empty = not sent); the
+  same codes must be defined as custom styles in Quantum. Distance is a
+  separate Quantum field, taken from `SWIMSTYLE@distance`.
 - Simulator: the "Simu" tab exists only when the meet setting `Enable_Simulator`
   is on; race scripts are in `…\Quantum\Swimming\Simu\` (A/B/C = backup buttons,
   T = touchpad, P = platform). Manual touches: Ctrl+Shift+lane; Official: F11.
