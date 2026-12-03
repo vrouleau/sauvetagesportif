@@ -1044,6 +1044,12 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
 
   // ── Quantum handlers ───────────────────────────────────────────────────────
 
+  /** Start time of an event for Quantum's start list (event time, else session time). */
+  function quantumDaytime(ev: HeatListEvent): string | undefined {
+    const session = sessions.find((s) => s.events.some((e) => e.id === ev.id))
+    return ev.scheduledTime || session?.time
+  }
+
   function handleConnectQuantum() {
     const api = quantumApi()
     if (!api || !quantumFolder.trim()) return
@@ -1058,8 +1064,10 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         order: i + 1,
         round: ev.phase === 'Eliminatoire' ? 'PRE' : 'FIN',
         status: ev.heats.length > 0 ? 'SEEDED' : undefined,
-        daytime: ev.scheduledTime,
+        daytime: quantumDaytime(ev),
         swimstyleName: ev.nameEn,
+        swimstyleId: ev.swimstyleId ?? undefined,
+        swimstyleCode: ev.quantumCode,
         heats: ev.heats.map((h, hi) => ({
           heatId: h.id,
           heatNumber: h.number,
@@ -1106,7 +1114,10 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       gender: selectedEvent.gender,
       distance: selectedEvent.distance,
       round: selectedEvent.phase === 'Eliminatoire' ? 'PRE' : 'FIN',
+      daytime: quantumDaytime(selectedEvent),
       swimstyleName: selectedEvent.nameEn,
+      swimstyleId: selectedEvent.swimstyleId ?? undefined,
+      swimstyleCode: selectedEvent.quantumCode,
       entries: currentEntries,
     })
   }

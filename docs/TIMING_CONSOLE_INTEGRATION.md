@@ -64,6 +64,21 @@ buttons); command handling read from QuantumSW.exe (`LSTSplashRead.AddOneElem`).
   unread (written while Quantum was closed).
 - While Quantum waits for an answer to its own `ASK NAMES`, it queues every
   reply (state 4 in `WriteNextSplashWrite`).
+- Custom swim styles: every lifesaving event is `stroke="UNKNOWN"`; Quantum
+  picks the custom style whose short code equals `SWIMSTYLE@code` (verified
+  with Quantum-AQ: event shows "100 m · OBS100" instead of UNKNOWN). The codes
+  are `quantum_code` in `config/swimstyle-names.json` (empty = not sent); the
+  same codes must be defined as custom styles in Quantum. Pool only: beach
+  styles carry no code (beach is not timed with Quantum). Distance is a
+  separate Quantum field, taken from `SWIMSTYLE@distance`.
+- Event date / time / print title: Quantum's reader (`SplashXmlEvent`) knows
+  only `eventid number order round gender daytime` + `SWIMSTYLE` (`distance
+  relaycount stroke code`); anything else is silently ignored. `daytime="HH:MM"`
+  (event time, else session time) goes to the schedule entry's `Time`. There is
+  **no way to send the date or the print/scoreboard title**: the `<MEET><SESSIONS>
+  <SESSION date>` form exists but `SESSION@date` is never read, and
+  `TitlePrint` / `TitleScb` are not filled by the Splash import (set by hand in
+  Quantum; the event dialog's Date/Time shows 01/01/0001 00:00:00).
 - Simulator: the "Simu" tab exists only when the meet setting `Enable_Simulator`
   is on; race scripts are in `…\Quantum\Swimming\Simu\` (A/B/C = backup buttons,
   T = touchpad, P = platform). Manual touches: Ctrl+Shift+lane; Official: F11.

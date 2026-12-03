@@ -45,6 +45,9 @@ export interface ScheduleEvent {
   status?: string       // SEEDED | …
   daytime?: string      // "HH:MM"
   swimstyleName?: string
+  swimstyleId?: number
+  /** Short code of the matching custom swim style in Quantum (SWIMSTYLE@code) */
+  swimstyleCode?: string
   heats: Array<{
     heatId: number
     heatNumber: number
@@ -62,7 +65,10 @@ export interface ActiveHeat {
   gender: string
   distance: number
   round?: string
+  daytime?: string
   swimstyleName?: string
+  swimstyleId?: number
+  swimstyleCode?: string
   entries: ScheduleEntry[]
 }
 
@@ -88,6 +94,33 @@ function toQuantumTime(t?: string): string {
   if (parts.length === 2) return `00:${parts[0].padStart(2, '0')}:${parts[1]}`
   if (parts.length === 3) return t
   return 'NT'
+}
+
+const xmlAttr = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+
+/** LENEX SWIMSTYLE for a Quantum start list. Our events are all custom styles
+ *  (stroke UNKNOWN); LENEX names a custom style with `code` (max 6 chars), so
+ *  the `quantum_code` of config/swimstyle-names.json goes there for Quantum to
+ *  match against the custom styles defined in it. swimstyleid falls back to
+ *  the event id when the event has no swim style. relaycount stays 1: relay
+ *  heats are sent as plain ENTRY/ATHLETE rows, not LENEX relay entries. */
+export function swimstyleXml(
+  s: { eventId: number | string; distance: number; swimstyleName?: string; swimstyleId?: number; swimstyleCode?: string },
+  indent: string,
+): string {
+  const code = s.swimstyleCode ? ` code="${xmlAttr(s.swimstyleCode)}"` : ''
+  if (!(s.distance > 0)) return `${indent}<SWIMSTYLE stroke="UNKNOWN"${code} />`
+  return `${indent}<SWIMSTYLE distance="${s.distance}" relaycount="1" swimstyleid="${s.swimstyleId ?? s.eventId}"` +
+    ` name="${xmlAttr(s.swimstyleName ?? '')}" stroke="UNKNOWN"${code} />`
+}
+
+/** EVENT@daytime ("HH:MM", zero-padded), the only event date/time attribute
+ *  Quantum's Splash reader knows (SplashXmlEvent: eventid, number, order, round,
+ *  gender, daytime). There is no EVENT date or title: SESSION@date is never read
+ *  and "Title for print" / scoreboard title are not filled by the Splash import. */
+export function daytimeAttr(ev: { daytime?: string }): string {
+  const m = ev.daytime?.match(/^(\d{1,2}):(\d{2})/)
+  return m ? ` daytime="${m[1].padStart(2, '0')}:${m[2]}"` : ''
 }
 
 function entryXml(e: ScheduleEntry, indent: string): string {
@@ -235,15 +268,12 @@ export class QuantumBridge {
     const eventLines = this.schedule.map((ev, i) => {
       const order      = ev.order ?? i + 1
       const round      = ev.round ?? 'PRE'
-      const swimstyle  = ev.swimstyleName?.replace(/&/g, '&amp;').replace(/"/g, '&quot;') ?? ''
       const genderAttr = ev.gender !== 'X' ? ` gender="${ev.gender}"` : ''
       const numAttr    = ev.eventNumber > 0 ? ` number="${ev.eventNumber}"` : ''
-      const dayAttr    = ev.daytime ? ` daytime="${ev.daytime}"` : ''
+      const dayAttr    = daytimeAttr(ev)
       const statAttr   = ev.status  ? ` status="${ev.status}"`  : ''
 
-      const swimstyleEl = ev.distance > 0
-        ? `      <SWIMSTYLE distance="${ev.distance}" relaycount="1" swimstyleid="${ev.eventId}" name="${swimstyle}" stroke="UNKNOWN" />`
-        : `      <SWIMSTYLE stroke="UNKNOWN" />`
+      const swimstyleEl = swimstyleXml(ev, '      ')
 
       if (ev.heats.length === 0) {
         return [
@@ -302,6 +332,8 @@ export class QuantumBridge {
     return {
       eventId: ev.eventId, eventNumber: ev.eventNumber, heatId: h.heatId, heatNumber: h.heatNumber,
       gender: ev.gender, distance: ev.distance, round: ev.round, swimstyleName: ev.swimstyleName,
+      daytime: ev.daytime,
+      swimstyleId: ev.swimstyleId, swimstyleCode: ev.swimstyleCode,
       entries: h.entries,
     }
   }
@@ -314,7 +346,6 @@ export class QuantumBridge {
     }
 
     const round     = h.round ?? 'PRE'
-    const swimstyle = h.swimstyleName?.replace(/&/g, '&amp;').replace(/"/g, '&quot;') ?? ''
     const heatName  = `Série ${h.heatNumber}`
     const entryLines = h.entries.map((e) => entryXml(e, '            ')).join('\n')
 
@@ -322,8 +353,8 @@ export class QuantumBridge {
       'SEND NAMES;START',
       '<STARTLIST>',
       '  <EVENTS>',
-      `    <EVENT eventid="${eventId}" gender="${h.gender}" number="${h.eventNumber}" order="0" round="${round}">`,
-      `      <SWIMSTYLE distance="${h.distance}" relaycount="1" swimstyleid="${eventId}" name="${swimstyle}" stroke="UNKNOWN" />`,
+      `    <EVENT eventid="${eventId}"${daytimeAttr(h)} gender="${h.gender}" number="${h.eventNumber}" order="0" round="${round}">`,
+      swimstyleXml(h, '      '),
       '      <HEATS>',
       `        <HEAT heatid="${heatId}" name="${heatName}" number="${h.heatNumber}" order="${h.heatNumber}">`,
       '          <ENTRIES>',

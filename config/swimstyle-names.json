@@ -1,93 +1,115 @@
 {
-  "$comment": "Swim style names by swimstyleid (pool 500-531, beach 601-624), French and English. name_fr matches the LENEX SWIMSTYLE@name in config/template_*.lxf; name_en is shown when the UI is in English. LENEX files always carry the French name (Splash expects it). Ids missing here fall back to the LENEX name. English names are drafts based on docs/ILS_COMPETITION_REFERENCE.md - to be reviewed. Read by meet-app (src/main/swimstyleNames.ts) and team-app (backend/app/swimstyle_names.py).",
+  "$comment": "Swim style names by swimstyleid (pool 500-531, beach 601-624), French and English. name_fr matches the LENEX SWIMSTYLE@name in config/template_*.lxf; name_en is shown when the UI is in English. LENEX files always carry the French name (Splash expects it). Ids missing here fall back to the LENEX name. English names are drafts based on docs/ILS_COMPETITION_REFERENCE.md - to be reviewed. Read by meet-app (src/main/swimstyleNames.ts) and team-app (backend/app/swimstyle_names.py). quantum_code (pool only; beach is not timed with Quantum): short code of the matching custom swim style defined in Swiss Timing Quantum; meet-app sends it as SWIMSTYLE@code in the start list it hands Quantum (src/main/quantum.ts), so Quantum can pick the style instead of UNKNOWN. Empty = not sent.",
   "pool": {
     "500": {
       "name_fr": "50m Nage avec obstacles",
-      "name_en": "50m Obstacle Swim"
+      "name_en": "50m Obstacle Swim",
+      "quantum_code": "OBS50"
     },
     "501": {
       "name_fr": "100m Nage avec obstacles",
-      "name_en": "100m Obstacle Swim"
+      "name_en": "100m Obstacle Swim",
+      "quantum_code": "OBS100"
     },
     "503": {
       "name_fr": "200m Nage avec obstacles",
-      "name_en": "200m Obstacle Swim"
+      "name_en": "200m Obstacle Swim",
+      "quantum_code": "OBS200"
     },
     "504": {
       "name_fr": "50m Portage du mannequin plein",
-      "name_en": "50m Manikin Carry"
+      "name_en": "50m Manikin Carry",
+      "quantum_code": "CAR50"
     },
     "505": {
       "name_fr": "100m Portage du mannequin plein",
-      "name_en": "100m Manikin Carry"
+      "name_en": "100m Manikin Carry",
+      "quantum_code": "CAR100"
     },
     "506": {
       "name_fr": "50m Portage du mannequin ½plein",
-      "name_en": "50m Manikin Carry (half-full)"
+      "name_en": "50m Manikin Carry (half-full)",
+      "quantum_code": "CARH50"
     },
     "508": {
       "name_fr": "50m Portage du mannequin ½ plein + palmes",
-      "name_en": "50m Manikin Carry with Fins (half-full)"
+      "name_en": "50m Manikin Carry with Fins (half-full)",
+      "quantum_code": "CFH50"
     },
     "509": {
       "name_fr": "100m Portage du mannequin plein + palmes",
-      "name_en": "100m Manikin Carry with Fins"
+      "name_en": "100m Manikin Carry with Fins",
+      "quantum_code": "CF100"
     },
     "510": {
       "name_fr": "100m Remorquage mannequin ½ plein + palmes",
-      "name_en": "100m Manikin Tow with Fins (half-full)"
+      "name_en": "100m Manikin Tow with Fins (half-full)",
+      "quantum_code": "TFH100"
     },
     "511": {
       "name_fr": "100m Remorquage du mannequin palmes",
-      "name_en": "100m Manikin Tow with Fins"
+      "name_en": "100m Manikin Tow with Fins",
+      "quantum_code": "TF100"
     },
     "513": {
       "name_fr": "50m Remorquage mannequin ½ plein +palmes",
-      "name_en": "50m Manikin Tow with Fins (half-full)"
+      "name_en": "50m Manikin Tow with Fins (half-full)",
+      "quantum_code": "TFH50"
     },
     "514": {
       "name_fr": "100m Sauveteur d'acier",
-      "name_en": "100m Super Lifesaver"
+      "name_en": "100m Super Lifesaver",
+      "quantum_code": "SUP100"
     },
     "515": {
       "name_fr": "200m Sauveteur d'acier",
-      "name_en": "200m Super Lifesaver"
+      "name_en": "200m Super Lifesaver",
+      "quantum_code": "SUP200"
     },
     "521": {
       "name_fr": "4m Lancer de précision",
-      "name_en": "4m Precision Throw"
+      "name_en": "4m Precision Throw",
+      "quantum_code": "PT4"
     },
     "522": {
       "name_fr": "7m Lancer de précision",
-      "name_en": "7m Precision Throw"
+      "name_en": "7m Precision Throw",
+      "quantum_code": "PT7"
     },
     "523": {
       "name_fr": "10m Lancer de la corde",
-      "name_en": "10m Line Throw"
+      "name_en": "10m Line Throw",
+      "quantum_code": "LT10"
     },
     "524": {
       "name_fr": "12.5m Lancer de la corde",
-      "name_en": "12.5m Line Throw"
+      "name_en": "12.5m Line Throw",
+      "quantum_code": "LT125"
     },
     "526": {
       "name_fr": "100m Sauvetage Combiné",
-      "name_en": "100m Rescue Medley"
+      "name_en": "100m Rescue Medley",
+      "quantum_code": "MED100"
     },
     "527": {
       "name_fr": "4x50m Relais Sauvetage Combiné",
-      "name_en": "4x50m Medley Relay"
+      "name_en": "4x50m Medley Relay",
+      "quantum_code": "RMED"
     },
     "528": {
       "name_fr": "4x50m Relais obstacles",
-      "name_en": "4x50m Obstacle Relay"
+      "name_en": "4x50m Obstacle Relay",
+      "quantum_code": "ROBS"
     },
     "530": {
       "name_fr": "SERC",
-      "name_en": "SERC"
+      "name_en": "SERC",
+      "quantum_code": "SERC"
     },
     "531": {
       "name_fr": "4x25m Relais portage du mannequin",
-      "name_en": "4x25m Manikin Relay"
+      "name_en": "4x25m Manikin Relay",
+      "quantum_code": "RCAR"
     }
   },
   "beach": {

@@ -155,5 +155,6 @@ Detailed implementation knowledge lives in `.claude/skills/`:
 | Anything in `packages/shared-ui` | `shared-ui-change` |
 | Test data: `npm run gen:team-backup` / `gen:entries` / `gen:results` (backups, entries LXF, results, hand-filled timing sheets) | `test-data-generators` |
 | SQL, migrations, importers/exporters, Splash/PG interop | `splash-encoding` |
+| Swiss Timing Quantum link: testing a race, logs, fake replies, decompiling QuantumSW.exe | `quantum-link` |
 
 Action skills (run on request): `/team-tests`, `/meet-tests`, `/roundtrip-test`, `/dedupe-athletes`.
