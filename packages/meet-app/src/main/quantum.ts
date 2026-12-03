@@ -44,9 +44,6 @@ export interface ScheduleEvent {
   round?: string        // PRE | FIN | TIM | BREAK
   status?: string       // SEEDED | …
   daytime?: string      // "HH:MM"
-  date?: string         // "YYYY-MM-DD" (session date)
-  /** Quantum's "Title for print" ("100m Nage avec obstacles – Dames") */
-  title?: string
   swimstyleName?: string
   swimstyleId?: number
   /** Short code of the matching custom swim style in Quantum (SWIMSTYLE@code) */
@@ -69,8 +66,6 @@ export interface ActiveHeat {
   distance: number
   round?: string
   daytime?: string
-  date?: string
-  title?: string
   swimstyleName?: string
   swimstyleId?: number
   swimstyleCode?: string
@@ -119,14 +114,13 @@ export function swimstyleXml(
     ` name="${xmlAttr(s.swimstyleName ?? '')}" stroke="UNKNOWN"${code} />`
 }
 
-/** EVENT date / time / print title. Quantum shows "01/01/0001 00:00:00" and an
- *  empty "Title for print" without them; attribute names under test. */
-export function eventInfoAttrs(ev: { date?: string; daytime?: string; title?: string }): string {
+/** EVENT@daytime ("HH:MM", zero-padded), the only event date/time attribute
+ *  Quantum's Splash reader knows (SplashXmlEvent: eventid, number, order, round,
+ *  gender, daytime). There is no EVENT date or title: SESSION@date is never read
+ *  and "Title for print" / scoreboard title are not filled by the Splash import. */
+export function daytimeAttr(ev: { daytime?: string }): string {
   const m = ev.daytime?.match(/^(\d{1,2}):(\d{2})/)
-  const daytime = m ? `${m[1].padStart(2, '0')}:${m[2]}` : ''
-  return (ev.date ? ` date="${ev.date}"` : '') +
-    (daytime ? ` daytime="${daytime}"` : '') +
-    (ev.title ? ` name="${xmlAttr(ev.title)}"` : '')
+  return m ? ` daytime="${m[1].padStart(2, '0')}:${m[2]}"` : ''
 }
 
 function entryXml(e: ScheduleEntry, indent: string): string {
@@ -276,7 +270,7 @@ export class QuantumBridge {
       const round      = ev.round ?? 'PRE'
       const genderAttr = ev.gender !== 'X' ? ` gender="${ev.gender}"` : ''
       const numAttr    = ev.eventNumber > 0 ? ` number="${ev.eventNumber}"` : ''
-      const dayAttr    = eventInfoAttrs(ev)
+      const dayAttr    = daytimeAttr(ev)
       const statAttr   = ev.status  ? ` status="${ev.status}"`  : ''
 
       const swimstyleEl = swimstyleXml(ev, '      ')
@@ -338,7 +332,7 @@ export class QuantumBridge {
     return {
       eventId: ev.eventId, eventNumber: ev.eventNumber, heatId: h.heatId, heatNumber: h.heatNumber,
       gender: ev.gender, distance: ev.distance, round: ev.round, swimstyleName: ev.swimstyleName,
-      daytime: ev.daytime, date: ev.date, title: ev.title,
+      daytime: ev.daytime,
       swimstyleId: ev.swimstyleId, swimstyleCode: ev.swimstyleCode,
       entries: h.entries,
     }
@@ -359,7 +353,7 @@ export class QuantumBridge {
       'SEND NAMES;START',
       '<STARTLIST>',
       '  <EVENTS>',
-      `    <EVENT eventid="${eventId}"${eventInfoAttrs(h)} gender="${h.gender}" number="${h.eventNumber}" order="0" round="${round}">`,
+      `    <EVENT eventid="${eventId}"${daytimeAttr(h)} gender="${h.gender}" number="${h.eventNumber}" order="0" round="${round}">`,
       swimstyleXml(h, '      '),
       '      <HEATS>',
       `        <HEAT heatid="${heatId}" name="${heatName}" number="${h.heatNumber}" order="${h.heatNumber}">`,

@@ -144,23 +144,20 @@ describe('Quantum SWIMSTYLE (custom style short code)', () => {
   })
 })
 
-import { eventInfoAttrs } from '../src/main/quantum'
+import { daytimeAttr } from '../src/main/quantum'
 
-describe('Quantum EVENT date, time and print title', () => {
-  it('sends the session date, a padded time and the title', () => {
-    expect(eventInfoAttrs({ date: '2026-12-05', daytime: '9:05', title: '100m Nage avec obstacles – Dames' }))
-      .toBe(' date="2026-12-05" daytime="09:05" name="100m Nage avec obstacles – Dames"')
+describe('Quantum EVENT daytime', () => {
+  it('sends a zero-padded HH:MM, nothing when unknown', () => {
+    expect(daytimeAttr({ daytime: '9:05' })).toBe(' daytime="09:05"')
+    expect(daytimeAttr({})).toBe('')
   })
 
-  it('omits what is unknown', () => {
-    expect(eventInfoAttrs({})).toBe('')
-  })
-
-  it('puts them on the EVENT of an ASK NAMES start list', () => {
+  it('puts it on the EVENT of an ASK NAMES start list, with no date or title attribute', () => {
     const q = new QuantumBridge(null as never)
-    q.setSchedule([{ eventId: 8, eventNumber: 4, gender: 'M', distance: 100, date: '2026-12-05', daytime: '13:30',
-      title: '100m Nage avec obstacles – Messieurs', heats: [{ heatId: 80, heatNumber: 1, entries: [] }] }])
+    q.setSchedule([{ eventId: 8, eventNumber: 4, gender: 'M', distance: 100, daytime: '13:30',
+      heats: [{ heatId: 80, heatNumber: 1, entries: [] }] }])
     const xml = (q as unknown as { buildStartList(e: string, h: string): string }).buildStartList('8', '80')
-    expect(xml).toContain('<EVENT eventid="8" date="2026-12-05" daytime="13:30" name="100m Nage avec obstacles – Messieurs" gender="M"')
+    expect(xml).toContain('<EVENT eventid="8" daytime="13:30" gender="M"')
+    expect(xml).not.toMatch(/<EVENT[^>]* (date|name)=/)
   })
 })

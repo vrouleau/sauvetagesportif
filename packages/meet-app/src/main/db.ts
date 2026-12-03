@@ -360,8 +360,6 @@ export interface HeatListSessionRow {
   number: number
   name: string
   time?: string
-  /** Session date YYYY-MM-DD */
-  date?: string
   laneMin: number
   laneMax: number
   events: HeatListEventRow[]
@@ -456,8 +454,8 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
   const db = injectedDb ?? getLocalDb()
 
   const sessions = db.prepare(
-    `SELECT swimsessionid, sessionnumber, name, daytime, startdate, lanemin, lanemax FROM swimsession ORDER BY sessionnumber`
-  ).all() as Array<{ swimsessionid: number; sessionnumber: number | null; name: string | null; daytime: string | number | null; startdate: string | number | null; lanemin: number | null; lanemax: number | null }>
+    `SELECT swimsessionid, sessionnumber, name, daytime, lanemin, lanemax FROM swimsession ORDER BY sessionnumber`
+  ).all() as Array<{ swimsessionid: number; sessionnumber: number | null; name: string | null; daytime: string | number | null; lanemin: number | null; lanemax: number | null }>
 
   if (sessions.length === 0) return []
   const sessionIds = sessions.map(r => r.swimsessionid)
@@ -804,7 +802,6 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
     number: s.sessionnumber ?? 0,
     name: s.name ?? '',
     time: formatDaytime(s.daytime),
-    date: parseOleDate(s.startdate),
     laneMin: s.lanemin ?? 1,
     laneMax: s.lanemax ?? 8,
     events: evMap.get(s.swimsessionid) ?? [],

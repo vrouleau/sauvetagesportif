@@ -1044,15 +1044,10 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
 
   // ── Quantum handlers ───────────────────────────────────────────────────────
 
-  /** Date, time and print title of an event for Quantum's start list. */
-  function quantumEventInfo(ev: HeatListEvent) {
+  /** Start time of an event for Quantum's start list (event time, else session time). */
+  function quantumDaytime(ev: HeatListEvent): string | undefined {
     const session = sessions.find((s) => s.events.some((e) => e.id === ev.id))
-    const genderFr = ev.gender === 'M' ? 'Messieurs' : ev.gender === 'F' ? 'Dames' : ev.gender === 'X' ? 'Mixte' : ''
-    return {
-      date: session?.date,
-      daytime: ev.scheduledTime || session?.time,
-      title: genderFr ? `${ev.nameFr} – ${genderFr}` : ev.nameFr,
-    }
+    return ev.scheduledTime || session?.time
   }
 
   function handleConnectQuantum() {
@@ -1069,7 +1064,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         order: i + 1,
         round: ev.phase === 'Eliminatoire' ? 'PRE' : 'FIN',
         status: ev.heats.length > 0 ? 'SEEDED' : undefined,
-        ...quantumEventInfo(ev),
+        daytime: quantumDaytime(ev),
         swimstyleName: ev.nameEn,
         swimstyleId: ev.swimstyleId ?? undefined,
         swimstyleCode: ev.quantumCode,
@@ -1119,7 +1114,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       gender: selectedEvent.gender,
       distance: selectedEvent.distance,
       round: selectedEvent.phase === 'Eliminatoire' ? 'PRE' : 'FIN',
-      ...quantumEventInfo(selectedEvent),
+      daytime: quantumDaytime(selectedEvent),
       swimstyleName: selectedEvent.nameEn,
       swimstyleId: selectedEvent.swimstyleId ?? undefined,
       swimstyleCode: selectedEvent.quantumCode,
