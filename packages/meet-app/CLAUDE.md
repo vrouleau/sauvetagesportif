@@ -167,6 +167,7 @@ src/renderer/src/
 | Combined events, finale A/B ordering | `combined-events` |
 | Splash columns encoding (rounds, courses, racestatus) | `splash-encoding` |
 | Splash crashes, shared Postgres, `.smb`, id allocation | `splash-interop` |
+| Quantum link (quantum.ts): test race, logs, fake replies, decompiling QuantumSW.exe, known traps | `quantum-link` |
 | Generate results / hand-filled timing sheets / fixtures (`npm run gen:results`) | `test-data-generators`, `roundtrip-test` (`generate-results.md`) |
 
 ## In-App Documentation
