@@ -41,7 +41,7 @@ describe('parseQuantumResults', () => {
   it('reads splits and self-closing results', () => {
     const r = parseQuantumResults(`SEND RESULTS;START
 <HEAT heatid="7"><RESULTS>
-<RESULT lane="1" swimtime="00:01:02.34" reactiontime="0.65"><SPLITS><SPLIT distance="50" swimtime="00:00:30.12" /></SPLITS></RESULT>
+<RESULT lane="1" swimtime="00:01:02.34" reactiontime="+65"><SPLITS><SPLIT distance="50" swimtime="00:00:30.12" /></SPLITS></RESULT>
 <RESULT lane="2" status="DNS" />
 </RESULTS></HEAT>
 SEND RESULTS;END`)
@@ -49,6 +49,17 @@ SEND RESULTS;END`)
       { lane: 1, swimtime: '00:01:02.34', reactiontime: 0.65, status: '', splits: [{ distance: 50, swimtime: '00:00:30.12' }], backuptimes: ['', '', ''] },
       { lane: 2, swimtime: '', reactiontime: null, status: 'DNS', splits: [], backuptimes: ['', '', ''] },
     ])
+  })
+
+  it('reads the reaction time as signed hundredths (Quantum FormatReactionTimeLenex)', () => {
+    const r = parseQuantumResults(`SEND RESULTS;START
+<HEAT heatid="9"><RESULTS>
+<RESULT lane="1" swimtime="00:00:30.00" reactiontime="+65" />
+<RESULT lane="2" swimtime="00:00:31.00" reactiontime="-3" />
+<RESULT lane="3" swimtime="00:00:32.00" reactiontime="0.65" />
+</RESULTS></HEAT>
+SEND RESULTS;END`)
+    expect(r?.results.map((x) => x.reactiontime)).toEqual([0.65, -0.03, null])
   })
 
   it('reads the backup buttons 1-3', () => {

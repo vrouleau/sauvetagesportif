@@ -163,9 +163,10 @@ export function parseQuantumResults(content: string): QuantumResult | null {
 
     const lane         = parseInt(attrs.match(/lane="(\d+)"/i)?.[1] ?? '0')
     const swimtime     = attrs.match(/swimtime="([^"]+)"/i)?.[1] ?? ''
-    // Absent (no platforms / no start signal) → null, not a 0.00 reaction time
-    const rtRaw        = parseFloat(attrs.match(/reactiontime="([^"]+)"/i)?.[1] ?? '')
-    const reactiontime = Number.isFinite(rtRaw) ? rtRaw : null
+    // LENEX-style signed hundredths (Quantum's FormatReactionTimeLenex: µs / 10000,
+    // "+" when positive): "+65" = 0.65 s, "-3" = -0.03 s. Absent (no platforms) → null.
+    const rtRaw        = attrs.match(/reactiontime="([^"]+)"/i)?.[1] ?? ''
+    const reactiontime = /^[+-]?\d+$/.test(rtRaw) ? parseInt(rtRaw, 10) / 100 : null
     const status       = attrs.match(/status="([^"]*)"/i)?.[1] ?? ''
     const backup = (n: number) => attrs.match(new RegExp(`backuptime${n}="([^"]*)"`, 'i'))?.[1] ?? ''
     const backuptimes: [string, string, string] = [backup(1), backup(2), backup(3)]

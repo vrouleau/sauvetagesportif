@@ -52,7 +52,9 @@ buttons); command handling read from QuantumSW.exe (`LSTSplashRead.AddOneElem`).
   with another one labels Quantum's heat N with heat M's id for good (fix: reload
   the whole meet's start list in Quantum).
 - Result XML: `<HEAT heatid><RESULTS><RESULT lane swimtime reactiontime status
-  backuptime1..3><SPLITS><SPLIT distance swimtime/>`, times `HH:MM:SS.cc`.
+  backuptime1..3><SPLITS><SPLIT distance swimtime reactiontime backuptime1..3/>`,
+  times `HH:MM:SS.cc` (backup times = buttons B1-B3); `reactiontime` is signed
+  hundredths (`+65` = 0.65 s, `-3` = false start); absent attributes are omitted.
   Only timed races are exported; times typed into Quantum's list ("E" prefix)
   are not.
 - Both exchange files are **Windows-1252** (UTF-8 names showed up as
