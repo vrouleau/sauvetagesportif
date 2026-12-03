@@ -84,16 +84,19 @@ function buildSplitRows(
   return rows
 }
 
+/** `reactionTimeSecs` undefined = keep the lane's stored reaction time (manual edits);
+ *  null = clear it; a number = set it (timing system). */
 function saveEntryResult(
   entry: LaneEntry,
   finalTime: string | undefined,
-  reactionTimeSecs: number | null,
+  reactionTimeSecs: number | null | undefined,
   status: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null,
   splits: Record<number, string> | undefined,
   dsqItemId?: number | null,
 ) {
   const api = dbApi()
   if (!api) return
+  if (reactionTimeSecs === undefined) reactionTimeSecs = entry.reactionTime ? entry.reactionTime / 1000 : null
   if (entry.relayId) {
     api.saveRelayResult(entry.relayId, finalTime, reactionTimeSecs, status, splits, dsqItemId).catch(console.error)
   } else if (entry.swimresultId) {
@@ -451,6 +454,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
             status: (r.status || null) as LaneEntry['status'],
             splitTimes,
             backupTimes: backupTimes.some(Boolean) ? backupTimes : undefined,
+            reactionTime: r.reactiontime ? Math.round(r.reactiontime * 1000) : undefined,
           }
           // Save to DB immediately
           saveEntryResult(e, updated.finalTime, r.reactiontime, updated.status ?? null, updated.splitTimes)
@@ -650,12 +654,12 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
             const updated = (prev[selectedHeatId] ?? []).map((e) => {
               if (e.lane === lane) {
                 const next: LaneEntry = { ...e, finalTime: parsed || undefined, status: null }
-                saveEntryResult(next, next.finalTime, null, null, next.splitTimes)
+                saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes)
                 return next
               }
               if (e.lane === conflict.lane) {
                 const next: LaneEntry = { ...e, finalTime: currentPos || undefined, status: null }
-                saveEntryResult(next, next.finalTime, null, null, next.splitTimes)
+                saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes)
                 return next
               }
               return e
@@ -684,12 +688,12 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
             const updated = (prev[selectedHeatId] ?? []).map((e) => {
               if (e.lane === lane) {
                 const next: LaneEntry = { ...e, finalTime: parsed || undefined, status: null }
-                saveEntryResult(next, next.finalTime, null, null, next.splitTimes)
+                saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes)
                 return next
               }
               if (shifts.has(e.lane)) {
                 const next: LaneEntry = { ...e, finalTime: String(shifts.get(e.lane)), status: null }
-                saveEntryResult(next, next.finalTime, null, null, next.splitTimes)
+                saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes)
                 return next
               }
               return e
@@ -708,7 +712,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         if (e.lane !== lane) return e
         const next: LaneEntry = { ...e, finalTime: parsed || undefined, status: null }
         // Persist to DB
-        saveEntryResult(next, next.finalTime, null, null, next.splitTimes)
+        saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes)
         return next
       })
       return { ...prev, [selectedHeatId]: updated }
@@ -759,7 +763,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         // mistaken DSQ restores it) — only DNS/DNF clear it.
         const next: LaneEntry = { ...e, status, finalTime: (status === 'DNS' || status === 'DNF' || status === 'WDR') ? undefined : e.finalTime }
         const dsqId = status === 'DSQ' ? selectedDsqItemId : null
-        saveEntryResult(next, next.finalTime, null, next.status ?? null, next.splitTimes, dsqId)
+        saveEntryResult(next, next.finalTime, undefined, next.status ?? null, next.splitTimes, dsqId)
         return next
       })
       return { ...prev, [selectedHeatId]: updated }
@@ -1874,8 +1878,19 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                         <span className="text-gray-400 tabular-nums">{diff(value)}</span>
                       </div>
                     )
+                    const rt = selectedEntry?.reactionTime
                     return (
                       <>
+                        <div className="flex items-center gap-2 py-0.5">
+                          <span className="text-gray-600 w-20 shrink-0">{t.heats.reactionTime}</span>
+                          <span
+                            className={`w-14 text-right tabular-nums ${rt != null && rt < 0 ? 'text-red-600 font-semibold' : ''}`}
+                            title={rt != null && rt < 0 ? t.heats.falseStart : undefined}
+                          >
+                            {rt ? `${rt < 0 ? '-' : ''}${(Math.abs(rt) / 1000).toFixed(2)}` : '—'}
+                          </span>
+                          {rt != null && rt < 0 && <span className="text-red-600">{t.heats.falseStart}</span>}
+                        </div>
                         {row(t.heats.padTime, selectedEntry?.padTime)}
                         <div className="text-gray-600 font-medium pt-1">{t.heats.backupTimes}</div>
                         {[0, 1, 2].map((i) => row(`${i + 1}:`, selectedEntry?.backupTimes?.[i]))}

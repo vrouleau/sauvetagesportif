@@ -251,6 +251,8 @@ const fr = {
     splitCols: { distance: 'Distance', time: 'Temps', delta: 'Delta' },
     padTime: 'Temps de plaque',
     backupTimes: 'Tps doublage',
+    reactionTime: 'Temps de réaction',
+    falseStart: 'Faux départ',
     dsq: {
       reason: 'Raison disq.',
       time: 'Temps disq.',
@@ -626,6 +628,8 @@ const en = {
     splitCols: { distance: 'Distance', time: 'Time', delta: 'Delta' },
     padTime: 'Touchpad time',
     backupTimes: 'Backup times',
+    reactionTime: 'Reaction time',
+    falseStart: 'False start',
     dsq: {
       reason: 'DSQ reason',
       time: 'DSQ time',

@@ -312,6 +312,8 @@ export interface LaneEntryRow {
   backupTimes?: Array<string | undefined>
   /** Touchpad time (Splash "Temps de plaque") */
   padTime?: string
+  /** Reaction time in ms (negative = false start); 0/NULL = none, as for Splash times */
+  reactionTime?: number
   status?: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null
   handicapex?: string
   dsqItemId?: number
@@ -534,12 +536,13 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
     ).all(...rphParams) as typeof splits
   }
 
-  const timingExtras = (r: { padtime: number | null; backuptime1: number | null; backuptime2: number | null; backuptime3: number | null }):
-    { backupTimes?: Array<string | undefined>; padTime?: string } => {
+  const timingExtras = (r: { padtime: number | null; backuptime1: number | null; backuptime2: number | null; backuptime3: number | null; reactiontime: number | null }):
+    { backupTimes?: Array<string | undefined>; padTime?: string; reactionTime?: number } => {
     const backupTimes = [r.backuptime1, r.backuptime2, r.backuptime3].map(t => msToDisplay(t))
     return {
       backupTimes: backupTimes.some(Boolean) ? backupTimes : undefined,
       padTime: msToDisplay(r.padtime),
+      reactionTime: r.reactiontime || undefined,
     }
   }
 

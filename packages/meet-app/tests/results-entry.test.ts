@@ -60,6 +60,22 @@ describe.each(BACKENDS)('saveResult / getHeatListSessions backend parity [%s]', 
     }
   }
 
+  it('reads the reaction time back in ms (false start negative, 0 = none)', async () => {
+    await withDb(async (db) => {
+      seedMeet(db)
+      db.exec(`INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode) VALUES (1, 1, 1, 4, 1)`)
+      db.exec(`INSERT INTO swimresult (swimresultid, athleteid, swimeventid, heatid, lane, agegroupid) VALUES (1, 1, 1, 1, 4, 1)`)
+      const rt = async () => (await getHeatListSessions(db))[0]?.events[0]?.heats[0]?.entries[0]?.reactionTime
+
+      await saveResult(1, '1:05.43', 0.65, null, undefined, null, db)
+      expect(await rt()).toBe(650)
+      await saveResult(1, '1:05.43', -0.03, null, undefined, null, db)
+      expect(await rt()).toBe(-30)
+      await saveResult(1, '1:05.43', 0, null, undefined, null, db)
+      expect(await rt()).toBeUndefined()
+    })
+  })
+
   it('writes backup timer times (Quantum backup buttons) and reads them back', async () => {
     await withDb(async (db) => {
       seedMeet(db)
