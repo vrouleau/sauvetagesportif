@@ -262,10 +262,12 @@ L'onglet **Rapport** fournit :
 
 Pour les sites avec chronométrage électronique :
 
-1. Configurer la connexion Quantum dans **Fichier → Configurer la base de données…**
-2. L'onglet Séries affiche une barre d'outils Quantum lorsque connecté
-3. Démarrer/arrêter les courses depuis la barre d'outils
-4. Les temps sont reçus automatiquement du système de chronométrage
+1. Onglet **Séries / Chronométrage**, barre QUANTUM : indiquer le dossier d'échange (ex. `C:\quantum`, le même que le lien Splash de Quantum, onglet I/Os) et cliquer **Connect** (le point devient vert)
+2. Dans Quantum, recharger la liste de départ de **toute la compétition** pour que chaque série porte son identifiant SauvetageMeet
+3. **→ Quantum** envoie la série sélectionnée
+4. Quand la série est rendue **officielle** dans Quantum, ses résultats sont récupérés automatiquement : temps final, temps intermédiaires, temps de réaction et temps de doublage (boutons 1 à 3). **← Quantum** les récupère à nouveau pour la série sélectionnée
+5. La série doit être sélectionnée dans l'onglet pour que les résultats soient enregistrés. Les temps tapés à la main dans Quantum (préfixe « E ») ne sont pas transmis, seulement les courses chronométrées
+6. Les échanges (sauf les battements de cœur) sont journalisés dans `quantum.log`, dans le dossier d'échange
 
 ---
 

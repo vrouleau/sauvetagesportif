@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
-import { readFileSync, writeFileSync, existsSync } from 'fs'
+import { readFileSync, writeFileSync, existsSync, appendFileSync } from 'fs'
 import { join } from 'path'
 import type { WebContents } from 'electron'
 
@@ -71,7 +71,9 @@ export interface QuantumResult {
   results: Array<{
     lane: number
     swimtime: string
-    reactiontime: number
+    reactiontime: number | null
+    /** Backup buttons 1-3 (HH:MM:SS.cc, '' when not pressed) */
+    backuptimes: [string, string, string]
     status: string
     splits: Array<{ distance: number; swimtime: string }>
   }>
@@ -105,7 +107,83 @@ function entryXml(e: ScheduleEntry, indent: string): string {
   ].join('\n')
 }
 
+// ── Encoding ─────────────────────────────────────────────────────────────────
+// Quantum reads and writes the exchange files in Windows-1252 (UTF-8 names
+// showed up as "LÃ©a Fournier", "Sept-ÃŽles").
+
+/** Windows-1252 bytes 0x80-0x9F that are not Latin-1 control codes. */
+const CP1252_EXTRA: Record<number, number> = {
+  0x20ac: 0x80, 0x201a: 0x82, 0x0192: 0x83, 0x201e: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87,
+  0x02c6: 0x88, 0x2030: 0x89, 0x0160: 0x8a, 0x2039: 0x8b, 0x0152: 0x8c, 0x017d: 0x8e, 0x2018: 0x91,
+  0x2019: 0x92, 0x201c: 0x93, 0x201d: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97, 0x02dc: 0x98,
+  0x2122: 0x99, 0x0161: 0x9a, 0x203a: 0x9b, 0x0153: 0x9c, 0x017e: 0x9e, 0x0178: 0x9f,
+}
+
+/** Text → Windows-1252 bytes; a character it cannot hold becomes '?'. */
+export function encodeCp1252(text: string): Buffer {
+  const out = Buffer.alloc(text.length * 2)
+  let n = 0
+  for (const ch of text) {
+    const cp = ch.codePointAt(0)!
+    if (cp < 0x80 || (cp >= 0xa0 && cp <= 0xff)) out[n++] = cp
+    else out[n++] = CP1252_EXTRA[cp] ?? 0x3f
+  }
+  return out.subarray(0, n)
+}
+
+export function decodeCp1252(bytes: Buffer): string {
+  return new TextDecoder('windows-1252').decode(bytes)
+}
+
 const VERSION_STRING = 'VERSION;SPLASH Meet Manager 11.84087'
+/** splash_send.txt unread for this long = Quantum missed it (see flush). */
+const STALE_SEND_MS = 3000
+
+// ── Result parser ────────────────────────────────────────────────────────────
+
+/** Parses Quantum's `SEND RESULTS;START … SEND RESULTS;END` reply. */
+export function parseQuantumResults(content: string): QuantumResult | null {
+  const startIdx = content.indexOf('SEND RESULTS;START')
+  const endIdx   = content.indexOf('SEND RESULTS;END')
+  if (startIdx === -1 || endIdx === -1) return null
+
+  const xml = content.slice(startIdx + 'SEND RESULTS;START'.length, endIdx)
+
+  // Extract heatid from <HEAT heatid="N" ...>
+  const heatId = parseInt(xml.match(/<HEAT[^>]*heatid="(\d+)"/i)?.[1] ?? '0')
+
+  const results: QuantumResult['results'] = []
+  // `\s` after the tag name: `<RESULT` must not match the `<RESULTS>` wrapper,
+  // which would swallow the first lane's RESULT.
+  const resultPattern = /<RESULT(\s[^>]*?)\/>|<RESULT(\s[^>]*)>([\s\S]*?)<\/RESULT>/gi
+  let m: RegExpExecArray | null
+  while ((m = resultPattern.exec(xml)) !== null) {
+    const attrs = m[1] ?? m[2] ?? ''
+    const inner = m[3] ?? ''
+
+    const lane         = parseInt(attrs.match(/lane="(\d+)"/i)?.[1] ?? '0')
+    const swimtime     = attrs.match(/swimtime="([^"]+)"/i)?.[1] ?? ''
+    // LENEX-style signed hundredths (Quantum's FormatReactionTimeLenex: µs / 10000,
+    // "+" when positive): "+65" = 0.65 s, "-3" = -0.03 s. Absent (no platforms) → null.
+    const rtRaw        = attrs.match(/reactiontime="([^"]+)"/i)?.[1] ?? ''
+    const reactiontime = /^[+-]?\d+$/.test(rtRaw) ? parseInt(rtRaw, 10) / 100 : null
+    const status       = attrs.match(/status="([^"]*)"/i)?.[1] ?? ''
+    const backup = (n: number) => attrs.match(new RegExp(`backuptime${n}="([^"]*)"`, 'i'))?.[1] ?? ''
+    const backuptimes: [string, string, string] = [backup(1), backup(2), backup(3)]
+
+    const splits: Array<{ distance: number; swimtime: string }> = []
+    const splitPat = /<SPLIT(\s[^>]*)\/>/gi
+    let sm: RegExpExecArray | null
+    while ((sm = splitPat.exec(inner)) !== null) {
+      const sa   = sm[1]
+      const dist = parseInt(sa.match(/distance="(\d+)"/i)?.[1] ?? '0')
+      const st   = sa.match(/swimtime="([^"]+)"/i)?.[1] ?? ''
+      if (dist && st) splits.push({ distance: dist, swimtime: st })
+    }
+    results.push({ lane, swimtime, reactiontime, status, splits, backuptimes })
+  }
+  return results.length ? { heatId, results } : null
+}
 
 // ── QuantumBridge ─────────────────────────────────────────────────────────────
 
@@ -116,6 +194,11 @@ export class QuantumBridge {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
   private activeHeat: ActiveHeat | null = null
   private schedule: ScheduleEvent[] = []
+  /** Messages waiting for Quantum to consume (delete) splash_send.txt. */
+  private outbox: string[] = []
+  private lastAskedHeatId = 0
+  private lastWriteAt = 0
+  private lastWritten = ''
 
   constructor(webContents: WebContents) {
     this.webContents = webContents
@@ -133,6 +216,15 @@ export class QuantumBridge {
 
   setSchedule(events: ScheduleEvent[]): void {
     this.schedule = events
+  }
+
+  /** Quantum never pushes results: the meet manager asks with
+   *  `ASK RESULTS;EVENTID=n;HEATID=n` (Quantum splits on ';' and takes the
+   *  text after '=' of fields 1 and 2), and Quantum answers with
+   *  `SEND RESULTS;START … SEND RESULTS;END` or `SEND RESULTS;NOT FOUND`. */
+  askResults(eventId: number | string, heatId: number | string): void {
+    this.lastAskedHeatId = Number(heatId) || 0
+    this.queue(`ASK RESULTS;EVENTID=${eventId};HEATID=${heatId}`)
   }
 
   // ── XML builders ────────────────────────────────────────────────────────────
@@ -196,9 +288,30 @@ export class QuantumBridge {
     ].join('\n')
   }
 
+  /** The heat Quantum asked about: the last one sent with "→ Quantum" when it
+   *  is that heat (freshest lanes), else the schedule's copy. Never another
+   *  heat: Quantum files the reply under the heatid it asked for, so answering
+   *  with the active heat's swimmers would give its heat N our id for heat M,
+   *  and ASK RESULTS for M would then return heat N's times. */
+  private findHeat(eventId: string, heatId: string): ActiveHeat | null {
+    const a = this.activeHeat
+    if (a && String(a.eventId) === eventId && String(a.heatId) === heatId) return a
+    const ev = this.schedule.find((e) => String(e.eventId) === eventId)
+    const h = ev?.heats.find((x) => String(x.heatId) === heatId)
+    if (!ev || !h) return null
+    return {
+      eventId: ev.eventId, eventNumber: ev.eventNumber, heatId: h.heatId, heatNumber: h.heatNumber,
+      gender: ev.gender, distance: ev.distance, round: ev.round, swimstyleName: ev.swimstyleName,
+      entries: h.entries,
+    }
+  }
+
   private buildStartList(eventId: string, heatId: string): string {
-    const h = this.activeHeat
-    if (!h) return ''
+    const h = this.findHeat(eventId, heatId)
+    if (!h) {
+      this.log('SENT', `(no reply: heat ${heatId} of event ${eventId} unknown)`)
+      return ''
+    }
 
     const round     = h.round ?? 'PRE'
     const swimstyle = h.swimstyleName?.replace(/&/g, '&amp;').replace(/"/g, '&quot;') ?? ''
@@ -225,60 +338,47 @@ export class QuantumBridge {
     ].join('\n')
   }
 
-  // ── Result parser ────────────────────────────────────────────────────────────
-
-  private parseResults(content: string): QuantumResult | null {
-    const startIdx = content.indexOf('SEND RESULTS;START')
-    const endIdx   = content.indexOf('SEND RESULTS;END')
-    if (startIdx === -1 || endIdx === -1) return null
-
-    const xml = content.slice(startIdx + 'SEND RESULTS;START'.length, endIdx)
-
-    // Extract heatid from <HEAT heatid="N" ...>
-    const heatId = parseInt(xml.match(/<HEAT[^>]*heatid="(\d+)"/i)?.[1] ?? '0')
-
-    const results: QuantumResult['results'] = []
-    const resultPattern = /<RESULT([^>]*)>([\s\S]*?)<\/RESULT>|<RESULT([^>]*)\/>/gi
-    let m: RegExpExecArray | null
-    while ((m = resultPattern.exec(xml)) !== null) {
-      const attrs = m[1] ?? m[3] ?? ''
-      const inner = m[2] ?? ''
-
-      const lane         = parseInt(attrs.match(/lane="(\d+)"/i)?.[1] ?? '0')
-      const swimtime     = attrs.match(/swimtime="([^"]+)"/i)?.[1] ?? ''
-      const reactiontime = parseFloat(attrs.match(/reactiontime="([^"]+)"/i)?.[1] ?? '0')
-      const status       = attrs.match(/status="([^"]*)"/i)?.[1] ?? ''
-
-      const splits: Array<{ distance: number; swimtime: string }> = []
-      const splitPat = /<SPLIT([^>]*)\/>/gi
-      let sm: RegExpExecArray | null
-      while ((sm = splitPat.exec(inner)) !== null) {
-        const sa   = sm[1]
-        const dist = parseInt(sa.match(/distance="(\d+)"/i)?.[1] ?? '0')
-        const st   = sa.match(/swimtime="([^"]+)"/i)?.[1] ?? ''
-        if (dist && st) splits.push({ distance: dist, swimtime: st })
-      }
-      results.push({ lane, swimtime, reactiontime, status, splits })
-    }
-    return results.length ? { heatId, results } : null
-  }
 
   // ── File I/O ─────────────────────────────────────────────────────────────────
 
   private get sendFile(): string    { return join(this.folder!, 'splash_send.txt') }
   private get receiveFile(): string { return join(this.folder!, 'splash_receive.txt') }
 
-  private write(content: string): void {
+  /** Quantum reads splash_send.txt then deletes it; writing again before that
+   *  would overwrite an unread message (e.g. the heartbeat clobbering an
+   *  ASK RESULTS), so messages wait in the outbox until the file is gone. */
+  private queue(content: string): void {
     if (!this.folder) return
-    try { writeFileSync(this.sendFile, content, 'utf8') }
-    catch (e) { console.error('[Quantum] write error:', e) }
+    this.outbox.push(content)
+    this.flush()
+  }
+
+  private flush(): void {
+    if (!this.folder || !this.outbox.length) return
+    try {
+      // Quantum notices splash_send.txt through a file watcher: a file written
+      // while Quantum was closed is never read and never deleted. Past a few
+      // seconds, write over it so the queue can't stay blocked behind it.
+      // Only our own message (or a heartbeat left by a previous run) is
+      // overwritten, never a file someone else put there.
+      if (existsSync(this.sendFile)) {
+        if (Date.now() - this.lastWriteAt < STALE_SEND_MS) return
+        const pending = decodeCp1252(readFileSync(this.sendFile))
+        if (pending !== this.lastWritten && pending !== VERSION_STRING) return
+      }
+      const msg = this.outbox.shift()!
+      writeFileSync(this.sendFile, encodeCp1252(msg))
+      this.lastWriteAt = Date.now()
+      this.lastWritten = msg
+      if (!msg.startsWith('VERSION;')) this.log('SENT', msg.split('\n')[0])
+    } catch (e) { console.error('[Quantum] write error:', e) }
   }
 
   private read(): string {
     if (!this.folder) return ''
     try {
       if (!existsSync(this.receiveFile)) return ''
-      const content = readFileSync(this.receiveFile, 'utf8')
+      const content = decodeCp1252(readFileSync(this.receiveFile))
       if (content.trim()) {
         writeFileSync(this.receiveFile, '', 'utf8')
         return content
@@ -305,10 +405,10 @@ export class QuantumBridge {
           const eventId = t.match(/EVENTID=(\d+)/i)?.[1] ?? '0'
           const heatId  = t.match(/HEATID=(\d+)/i)?.[1]  ?? '0'
           const response = this.buildStartList(eventId, heatId)
-          if (response) this.write(response)
+          if (response) this.queue(response)
         } else {
           const response = this.buildSchedule()
-          if (response) this.write(response)
+          if (response) this.queue(response)
         }
         continue
       }
@@ -319,26 +419,51 @@ export class QuantumBridge {
         const status  = t.match(/;(READY|OFFICIAL)$/i)?.[1]?.toUpperCase()
         if (eventId && heatId && status) {
           this.webContents?.send('quantum:heat-status', { eventId, heatId, status })
+          // A heat made official in Quantum: fetch its results right away.
+          if (status === 'OFFICIAL') this.askResults(eventId, heatId)
         }
+        continue
+      }
+
+      if (t.startsWith('SEND RESULTS;NOT FOUND')) {
+        this.webContents?.send('quantum:results-not-found', { heatId: this.lastAskedHeatId })
         continue
       }
     }
 
     if (content.includes('SEND RESULTS;START') && content.includes('SEND RESULTS;END')) {
-      const parsed = this.parseResults(content)
-      if (parsed) this.webContents?.send('quantum:result', parsed)
+      const parsed = parseQuantumResults(content)
+      if (parsed) {
+        if (!parsed.heatId) parsed.heatId = this.lastAskedHeatId
+        this.webContents?.send('quantum:result', parsed)
+      }
     }
   }
 
   private poll(): void {
+    this.flush()
     const content = this.read()
-    if (content) this.handle(content)
+    if (!content) return
+    if (!/^\s*VERSION;[^\n]*\s*$/.test(content)) this.log('RECEIVED', content)
+    this.handle(content)
+  }
+
+  /** Traffic except heartbeats goes to quantum.log in the Quantum folder, so a
+   *  message can be inspected after the bridge consumed it. */
+  private log(direction: 'SENT' | 'RECEIVED', text: string): void {
+    try {
+      appendFileSync(join(this.folder!, 'quantum.log'),
+        `[${new Date().toISOString()}] ${direction}\n${text}\n`, 'utf8')
+    } catch { /* logging only */ }
   }
 
   private start(): void {
-    this.write(VERSION_STRING)
+    this.outbox = []
+    this.queue(VERSION_STRING)
     this.pollTimer    = setInterval(() => this.poll(), 150)
-    this.heartbeatTimer = setInterval(() => this.write(VERSION_STRING), 6000)
+    this.heartbeatTimer = setInterval(() => {
+      if (!this.outbox.length) this.queue(VERSION_STRING)
+    }, 6000)
   }
 
   stop(): void {

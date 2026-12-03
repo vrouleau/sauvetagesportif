@@ -312,6 +312,8 @@ export interface LaneEntryRow {
   backupTimes?: Array<string | undefined>
   /** Touchpad time (Splash "Temps de plaque") */
   padTime?: string
+  /** Reaction time in ms (negative = false start); 0/NULL = none, as for Splash times */
+  reactionTime?: number
   status?: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null
   handicapex?: string
   dsqItemId?: number
@@ -534,12 +536,13 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
     ).all(...rphParams) as typeof splits
   }
 
-  const timingExtras = (r: { padtime: number | null; backuptime1: number | null; backuptime2: number | null; backuptime3: number | null }):
-    { backupTimes?: Array<string | undefined>; padTime?: string } => {
+  const timingExtras = (r: { padtime: number | null; backuptime1: number | null; backuptime2: number | null; backuptime3: number | null; reactiontime: number | null }):
+    { backupTimes?: Array<string | undefined>; padTime?: string; reactionTime?: number } => {
     const backupTimes = [r.backuptime1, r.backuptime2, r.backuptime3].map(t => msToDisplay(t))
     return {
       backupTimes: backupTimes.some(Boolean) ? backupTimes : undefined,
       padTime: msToDisplay(r.padtime),
+      reactionTime: r.reactiontime || undefined,
     }
   }
 
@@ -1554,6 +1557,27 @@ function assertRelayNotValidated(db: ReturnType<typeof getLocalDb>, relayId: num
   if (row && row.racestatus === 5) {
     throw new Error('Heat is validated — modifications are not allowed.')
   }
+}
+
+/**
+ * Backup timer times ("Tps doublage" 1-3) from the timing system (Quantum's
+ * backup buttons). Display strings ("31.25"); missing/empty → NULL. Leaves the
+ * official time alone, unlike the scan path which also writes the average.
+ */
+export async function saveBackupTimes(
+  kind: 'swimresult' | 'relay',
+  id: number,
+  times: Array<string | null | undefined>,
+  injectedDb?: ReturnType<typeof getLocalDb>,
+): Promise<void> {
+  const db = injectedDb ?? getLocalDb()
+  if (kind === 'relay') assertRelayNotValidated(db, id)
+  else assertHeatNotValidated(db, id)
+  const ms = [0, 1, 2].map((i) => displayToMs(times[i] ?? null) || null)
+  const table = kind === 'relay' ? 'relay' : 'swimresult'
+  db.prepare(
+    `UPDATE ${table} SET backuptime1=?, backuptime2=?, backuptime3=? WHERE ${table}id=?`
+  ).run(ms[0], ms[1], ms[2], id)
 }
 
 export async function saveRelayResult(

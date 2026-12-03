@@ -265,10 +265,12 @@ The **Rapport** (Report) tab provides:
 
 For venues with electronic timing:
 
-1. Configure the Quantum connection in **Fichier → Configurer la base de données…**
-2. The Heats tab shows a Quantum toolbar when connected
-3. Start/stop races from the toolbar
-4. Times are received automatically from the timing system
+1. **Séries / Chronométrage** tab, QUANTUM bar: enter the exchange folder (e.g. `C:\quantum`, the same as Quantum's Splash link, I/Os tab) and click **Connect** (the dot turns green)
+2. In Quantum, reload the start list of the **whole meet** so every heat carries its SauvetageMeet id
+3. **→ Quantum** sends the selected heat
+4. When the heat is made **official** in Quantum, its results are fetched automatically: final time, splits, reaction time and backup times (buttons 1 to 3). **← Quantum** fetches them again for the selected heat
+5. The heat must be selected on that tab for the results to be saved. Times typed by hand in Quantum ("E" prefix) are not sent, only timed races
+6. Exchanges (except heartbeats) are logged to `quantum.log` in the exchange folder
 
 ---
 
