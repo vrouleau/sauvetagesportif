@@ -31,16 +31,19 @@ function getConfigPath(): string {
 }
 
 let cached: Map<number, string> | null = null
+let cachedQuantum: Map<number, string> | null = null
 
 function loadEnglishNames(): Map<number, string> {
   if (!cached) {
     cached = new Map()
+    cachedQuantum = new Map()
     try {
       const raw = JSON.parse(readFileSync(getConfigPath(), 'utf-8')) as Record<string, unknown>
       for (const series of ['pool', 'beach']) {
-        const entries = (raw[series] ?? {}) as Record<string, { name_en?: string }>
+        const entries = (raw[series] ?? {}) as Record<string, { name_en?: string; quantum_code?: string }>
         for (const [id, v] of Object.entries(entries)) {
           if (v?.name_en) cached.set(Number(id), v.name_en)
+          if (v?.quantum_code?.trim()) cachedQuantum.set(Number(id), v.quantum_code.trim())
         }
       }
     } catch {
@@ -53,4 +56,11 @@ function loadEnglishNames(): Map<number, string> {
 /** English name for a swim style id, or `fallback` (the LENEX name) when unknown. */
 export function swimstyleNameEn(id: number | null | undefined, fallback: string): string {
   return (id != null && loadEnglishNames().get(id)) || fallback
+}
+
+/** Short code of the matching custom swim style in Swiss Timing Quantum
+ *  (`quantum_code`), sent as SWIMSTYLE@code in Quantum start lists; undefined when unset. */
+export function swimstyleQuantumCode(id: number | null | undefined): string | undefined {
+  loadEnglishNames()
+  return id != null ? cachedQuantum!.get(id) : undefined
 }

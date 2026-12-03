@@ -1060,6 +1060,8 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         status: ev.heats.length > 0 ? 'SEEDED' : undefined,
         daytime: ev.scheduledTime,
         swimstyleName: ev.nameEn,
+        swimstyleId: ev.swimstyleId ?? undefined,
+        swimstyleCode: ev.quantumCode,
         heats: ev.heats.map((h, hi) => ({
           heatId: h.id,
           heatNumber: h.number,
@@ -1107,6 +1109,8 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       distance: selectedEvent.distance,
       round: selectedEvent.phase === 'Eliminatoire' ? 'PRE' : 'FIN',
       swimstyleName: selectedEvent.nameEn,
+      swimstyleId: selectedEvent.swimstyleId ?? undefined,
+      swimstyleCode: selectedEvent.quantumCode,
       entries: currentEntries,
     })
   }

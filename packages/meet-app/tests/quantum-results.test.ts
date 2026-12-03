@@ -120,3 +120,26 @@ describe('Quantum file encoding (Windows-1252)', () => {
     expect(decodeCp1252(encodeCp1252('Dvořák'))).toBe('Dvo?ák')
   })
 })
+
+import { swimstyleXml } from '../src/main/quantum'
+
+describe('Quantum SWIMSTYLE (custom style short code)', () => {
+  it('sends the Quantum short code as SWIMSTYLE@code with the real swimstyleid', () => {
+    expect(swimstyleXml({ eventId: 1065, distance: 200, swimstyleName: '200m Obstacle Swim', swimstyleId: 503, swimstyleCode: 'OBS200' }, ''))
+      .toBe('<SWIMSTYLE distance="200" relaycount="1" swimstyleid="503" name="200m Obstacle Swim" stroke="UNKNOWN" code="OBS200" />')
+  })
+
+  it('omits code when none is configured and falls back to the event id', () => {
+    expect(swimstyleXml({ eventId: 1065, distance: 50, swimstyleName: 'A & "B"' }, ''))
+      .toBe('<SWIMSTYLE distance="50" relaycount="1" swimstyleid="1065" name="A &amp; &quot;B&quot;" stroke="UNKNOWN" />')
+  })
+
+  it('puts the code in the ASK NAMES start list of a heat', () => {
+    const q = new QuantumBridge(null as never)
+    q.setSchedule([{ eventId: 7, eventNumber: 3, gender: 'F', distance: 100, swimstyleId: 501, swimstyleCode: 'OBS100',
+      heats: [{ heatId: 70, heatNumber: 1, entries: [] }] }])
+    const xml = (q as unknown as { buildStartList(e: string, h: string): string }).buildStartList('7', '70')
+    expect(xml).toContain('swimstyleid="501"')
+    expect(xml).toContain('code="OBS100"')
+  })
+})

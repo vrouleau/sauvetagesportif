@@ -347,6 +347,9 @@ export interface HeatListEventRow {
   isAdmin?: boolean
   scheduledTime?: string
   relaycount?: number
+  swimstyleId?: number | null
+  /** Short code of the matching custom swim style in Quantum (config/swimstyle-names.json `quantum_code`) */
+  quantumCode?: string
   heats: HeatRow[]
   /** Final events: qualified reserves not seeded in a lane (lane 0; `category` = age group name) */
   reserves?: LaneEntryRow[]
@@ -787,6 +790,8 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
       isAdmin: isAdm,
       scheduledTime: formatDaytime(e.daytime),
       relaycount: e.relaycount ?? 1,
+      swimstyleId: e.swimstyleid ?? null,
+      quantumCode: isAdm ? undefined : swimstyleQuantumCode(e.swimstyleid),
       heats: heatMap.get(e.swimeventid) ?? [],
       reserves: reserveMap.get(e.swimeventid),
     })
@@ -2168,7 +2173,7 @@ export function deleteAthlete(athleteId: number, injectedDb?: ReturnType<typeof 
 // ── Local SQLite schema — imported from schema.ts to avoid circular dependency ──
 
 import { runSchemaInit } from './schema'
-import { swimstyleNameEn } from './swimstyleNames'
+import { swimstyleNameEn, swimstyleQuantumCode } from './swimstyleNames'
 
 export { runSchemaInit }
 

@@ -81,6 +81,9 @@ export interface HeatListEvent {
   scheduledTime?: string
   isAdmin?: boolean
   relaycount?: number
+  swimstyleId?: number | null
+  /** Short code of the matching custom swim style in Quantum (config/swimstyle-names.json `quantum_code`) */
+  quantumCode?: string
   heats: Heat[]
   /** Final events: qualified reserves not seeded in a lane (`category` = age group name) */
   reserves?: LaneEntry[]

@@ -1,187 +1,232 @@
 {
-  "$comment": "Swim style names by swimstyleid (pool 500-531, beach 601-624), French and English. name_fr matches the LENEX SWIMSTYLE@name in config/template_*.lxf; name_en is shown when the UI is in English. LENEX files always carry the French name (Splash expects it). Ids missing here fall back to the LENEX name. English names are drafts based on docs/ILS_COMPETITION_REFERENCE.md - to be reviewed. Read by meet-app (src/main/swimstyleNames.ts) and team-app (backend/app/swimstyle_names.py).",
+  "$comment": "Swim style names by swimstyleid (pool 500-531, beach 601-624), French and English. name_fr matches the LENEX SWIMSTYLE@name in config/template_*.lxf; name_en is shown when the UI is in English. LENEX files always carry the French name (Splash expects it). Ids missing here fall back to the LENEX name. English names are drafts based on docs/ILS_COMPETITION_REFERENCE.md - to be reviewed. Read by meet-app (src/main/swimstyleNames.ts) and team-app (backend/app/swimstyle_names.py). quantum_code: optional short code of the matching custom swim style defined in Swiss Timing Quantum; meet-app sends it as SWIMSTYLE@code in the start list it hands Quantum (src/main/quantum.ts), so Quantum can pick the style instead of UNKNOWN. Empty = not sent.",
   "pool": {
     "500": {
       "name_fr": "50m Nage avec obstacles",
-      "name_en": "50m Obstacle Swim"
+      "name_en": "50m Obstacle Swim",
+      "quantum_code": ""
     },
     "501": {
       "name_fr": "100m Nage avec obstacles",
-      "name_en": "100m Obstacle Swim"
+      "name_en": "100m Obstacle Swim",
+      "quantum_code": ""
     },
     "503": {
       "name_fr": "200m Nage avec obstacles",
-      "name_en": "200m Obstacle Swim"
+      "name_en": "200m Obstacle Swim",
+      "quantum_code": ""
     },
     "504": {
       "name_fr": "50m Portage du mannequin plein",
-      "name_en": "50m Manikin Carry"
+      "name_en": "50m Manikin Carry",
+      "quantum_code": ""
     },
     "505": {
       "name_fr": "100m Portage du mannequin plein",
-      "name_en": "100m Manikin Carry"
+      "name_en": "100m Manikin Carry",
+      "quantum_code": ""
     },
     "506": {
       "name_fr": "50m Portage du mannequin ½plein",
-      "name_en": "50m Manikin Carry (half-full)"
+      "name_en": "50m Manikin Carry (half-full)",
+      "quantum_code": ""
     },
     "508": {
       "name_fr": "50m Portage du mannequin ½ plein + palmes",
-      "name_en": "50m Manikin Carry with Fins (half-full)"
+      "name_en": "50m Manikin Carry with Fins (half-full)",
+      "quantum_code": ""
     },
     "509": {
       "name_fr": "100m Portage du mannequin plein + palmes",
-      "name_en": "100m Manikin Carry with Fins"
+      "name_en": "100m Manikin Carry with Fins",
+      "quantum_code": ""
     },
     "510": {
       "name_fr": "100m Remorquage mannequin ½ plein + palmes",
-      "name_en": "100m Manikin Tow with Fins (half-full)"
+      "name_en": "100m Manikin Tow with Fins (half-full)",
+      "quantum_code": ""
     },
     "511": {
       "name_fr": "100m Remorquage du mannequin palmes",
-      "name_en": "100m Manikin Tow with Fins"
+      "name_en": "100m Manikin Tow with Fins",
+      "quantum_code": ""
     },
     "513": {
       "name_fr": "50m Remorquage mannequin ½ plein +palmes",
-      "name_en": "50m Manikin Tow with Fins (half-full)"
+      "name_en": "50m Manikin Tow with Fins (half-full)",
+      "quantum_code": ""
     },
     "514": {
       "name_fr": "100m Sauveteur d'acier",
-      "name_en": "100m Super Lifesaver"
+      "name_en": "100m Super Lifesaver",
+      "quantum_code": ""
     },
     "515": {
       "name_fr": "200m Sauveteur d'acier",
-      "name_en": "200m Super Lifesaver"
+      "name_en": "200m Super Lifesaver",
+      "quantum_code": ""
     },
     "521": {
       "name_fr": "4m Lancer de précision",
-      "name_en": "4m Precision Throw"
+      "name_en": "4m Precision Throw",
+      "quantum_code": ""
     },
     "522": {
       "name_fr": "7m Lancer de précision",
-      "name_en": "7m Precision Throw"
+      "name_en": "7m Precision Throw",
+      "quantum_code": ""
     },
     "523": {
       "name_fr": "10m Lancer de la corde",
-      "name_en": "10m Line Throw"
+      "name_en": "10m Line Throw",
+      "quantum_code": ""
     },
     "524": {
       "name_fr": "12.5m Lancer de la corde",
-      "name_en": "12.5m Line Throw"
+      "name_en": "12.5m Line Throw",
+      "quantum_code": ""
     },
     "526": {
       "name_fr": "100m Sauvetage Combiné",
-      "name_en": "100m Rescue Medley"
+      "name_en": "100m Rescue Medley",
+      "quantum_code": ""
     },
     "527": {
       "name_fr": "4x50m Relais Sauvetage Combiné",
-      "name_en": "4x50m Medley Relay"
+      "name_en": "4x50m Medley Relay",
+      "quantum_code": ""
     },
     "528": {
       "name_fr": "4x50m Relais obstacles",
-      "name_en": "4x50m Obstacle Relay"
+      "name_en": "4x50m Obstacle Relay",
+      "quantum_code": ""
     },
     "530": {
       "name_fr": "SERC",
-      "name_en": "SERC"
+      "name_en": "SERC",
+      "quantum_code": ""
     },
     "531": {
       "name_fr": "4x25m Relais portage du mannequin",
-      "name_en": "4x25m Manikin Relay"
+      "name_en": "4x25m Manikin Relay",
+      "quantum_code": ""
     }
   },
   "beach": {
     "601": {
       "name_fr": "Drapeau Sur Plage",
-      "name_en": "Beach Flags"
+      "name_en": "Beach Flags",
+      "quantum_code": ""
     },
     "602": {
       "name_fr": "Sprint Sur Plage 90m",
-      "name_en": "Beach Sprint 90m"
+      "name_en": "Beach Sprint 90m",
+      "quantum_code": ""
     },
     "603": {
       "name_fr": "Surf Ski 800m",
-      "name_en": "Surf Ski 800m"
+      "name_en": "Surf Ski 800m",
+      "quantum_code": ""
     },
     "604": {
       "name_fr": "Relais Sprint  Sur Plage 4x90m",
-      "name_en": "Beach Sprint Relay 4x90m"
+      "name_en": "Beach Sprint Relay 4x90m",
+      "quantum_code": ""
     },
     "605": {
       "name_fr": "Aquaplane 200m",
-      "name_en": "Board Race 200m"
+      "name_en": "Board Race 200m",
+      "quantum_code": ""
     },
     "606": {
       "name_fr": "Aquaplane 400m",
-      "name_en": "Board Race 400m"
+      "name_en": "Board Race 400m",
+      "quantum_code": ""
     },
     "607": {
       "name_fr": "Aquaplane 600m",
-      "name_en": "Board Race 600m"
+      "name_en": "Board Race 600m",
+      "quantum_code": ""
     },
     "608": {
       "name_fr": "Course sur plage 500m",
-      "name_en": "Beach Run 500m"
+      "name_en": "Beach Run 500m",
+      "quantum_code": ""
     },
     "609": {
       "name_fr": "Course sur plage 1000m",
-      "name_en": "Beach Run 1000m"
+      "name_en": "Beach Run 1000m",
+      "quantum_code": ""
     },
     "610": {
       "name_fr": "Course sur plage 1500m",
-      "name_en": "Beach Run 1500m"
+      "name_en": "Beach Run 1500m",
+      "quantum_code": ""
     },
     "611": {
       "name_fr": "Course sur plage 2000m",
-      "name_en": "Beach Run 2000m"
+      "name_en": "Beach Run 2000m",
+      "quantum_code": ""
     },
     "612": {
       "name_fr": "Course 100m-nage 100m-course 100m",
-      "name_en": "Run 100m-Swim 100m-Run 100m"
+      "name_en": "Run 100m-Swim 100m-Run 100m",
+      "quantum_code": ""
     },
     "613": {
       "name_fr": "Course 100m-nage 300m-course 100m",
-      "name_en": "Run 100m-Swim 300m-Run 100m"
+      "name_en": "Run 100m-Swim 300m-Run 100m",
+      "quantum_code": ""
     },
     "614": {
       "name_fr": "Nage dans les brisants 100m",
-      "name_en": "Surf Swim 100m"
+      "name_en": "Surf Swim 100m",
+      "quantum_code": ""
     },
     "615": {
       "name_fr": "Nage dans les brisants 200m",
-      "name_en": "Surf Swim 200m"
+      "name_en": "Surf Swim 200m",
+      "quantum_code": ""
     },
     "616": {
       "name_fr": "Nage dans les brisants 400m",
-      "name_en": "Surf Swim 400m"
+      "name_en": "Surf Swim 400m",
+      "quantum_code": ""
     },
     "617": {
       "name_fr": "Sauveteur océanique N100m, C500m, A200m, S50m",
-      "name_en": "Ironperson S100m, R500m, B200m, S50m"
+      "name_en": "Ironperson S100m, R500m, B200m, S50m",
+      "quantum_code": ""
     },
     "618": {
       "name_fr": "Sauveteur océanique N200m, C1000m, A400m, S50m",
-      "name_en": "Ironperson S200m, R1000m, B400m, S50m"
+      "name_en": "Ironperson S200m, R1000m, B400m, S50m",
+      "quantum_code": ""
     },
     "619": {
       "name_fr": "Sauveteur océanique N400m, SK700m, A600m, S50m",
-      "name_en": "Ironperson S400m, SK700m, B600m, S50m"
+      "name_en": "Ironperson S400m, SK700m, B600m, S50m",
+      "quantum_code": ""
     },
     "621": {
       "name_fr": "Relais océanique N200m, C1000m, A400m, S50",
-      "name_en": "Ocean Relay S200m, R1000m, B400m, S50"
+      "name_en": "Ocean Relay S200m, R1000m, B400m, S50",
+      "quantum_code": ""
     },
     "622": {
       "name_fr": "Relais océanique N400m, SK700m, A600m, S50m",
-      "name_en": "Ocean Relay S400m, SK700m, B600m, S50m"
+      "name_en": "Ocean Relay S400m, SK700m, B600m, S50m",
+      "quantum_code": ""
     },
     "623": {
       "name_fr": "Sauvetage avec aquaplane",
-      "name_en": "Board Rescue"
+      "name_en": "Board Rescue",
+      "quantum_code": ""
     },
     "624": {
       "name_fr": "Sauvetage avec bouée tube",
-      "name_en": "Rescue Tube Rescue"
+      "name_en": "Rescue Tube Rescue",
+      "quantum_code": ""
     }
   }
 }
