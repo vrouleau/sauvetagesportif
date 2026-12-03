@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.7.2] - 2026-12-03
+
+### 🔧 Chores
+
+- add ILS pool DSQ codes 53-56, document SERC numbering (#165 A5, A6) (#187) (`3d3a35a`)
+- add populate_relay_finals.vbs for relay prelim/final meets (#186) (`fc90977`)
+- Bump cross-spawn from 7.0.6 to 7.1.2 (#176) (`03cbc02`)
+- category as source of truth, generator for the shared-event setup (#181) (`0d6b72a`)
+
+### Other
+
+- meet-app: fetch results from Swiss Timing Quantum (ASK RESULTS) (#188) (`87eea9d`)
+- meet-app: heat panel split table uses the total relay distance (#185) (`abd4450`)
+- meet-app: heat panel shows splits, touchpad and backup (doublage) times (#184) (`c3db606`)
+- meet-app: Outils → Transférer les Masters vers les finales (#182) (`a75b0e9`)
+- Team backup / entries generators: --masters PCT (Masters athletes, events, registrations) (#180) (`a165596`)
+- Unit tests: date best-time results relative to today (#179) (`12d0d1f`)
+- Integration test: re-date the results fixture so best times don't expire (#178) (`52b3497`)
+- Add masters knowledge skill (#177) (`665d146`)
+
 ## [0.7.1] - 2026-12-01
 
 ### 🔧 Chores
