@@ -230,8 +230,8 @@ function applyMeetLevelFields(
 
 function encodeHeatStatus(s: string | undefined): number {
   switch ((s ?? '').toUpperCase()) {
-    case 'SEEDED': return 2  // Splash's seeded code (HEAT_SEEDED, db.ts)
-    case 'OFFICIAL': case 'UNOFF': return 8
+    case 'SEEDED': case 'UNOFF': return 2  // Splash's seeded code (HEAT_SEEDED, db.ts)
+    case 'OFFICIAL': return 5  // validated: the only status results reports count
     default: return 0
   }
 }
@@ -560,6 +560,10 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
     }
   }
 
+  // Final A/B heats (<HEAT final="A">): their swims get that letter as qualcode,
+  // so a faster Final B time never ranks above a Final A swimmer
+  const finalHeats = new Map<number, string>()
+
   // ── Sessions → swimsession ─────────────────────────────────────────────
   // (skipEventStructure computed above, before the meet-level bsglobal writes)
   const sessionsElem = child(meet, 'SESSIONS')
@@ -714,6 +718,10 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
             encodeHeatStatus(ha.status),
             parseInt(ha.order ?? ha.number ?? '0', 10)
           )
+          const finalCode = (ha.final ?? '').toUpperCase() || null
+          db.prepare(`UPDATE heat SET agegroupid=?, finalcode=? WHERE heatid=?`)
+            .run(agRef(parseInt(ha.agegroupid ?? '0', 10) || null), finalCode, heatId)
+          if (finalCode) finalHeats.set(heatId, finalCode)
           summary.heats++
         } catch (e) {
           summary.errors.push(`Heat ${heatId}: ${e}`)
@@ -737,6 +745,26 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
     const flipPrelim = db.prepare(`UPDATE agegroup SET useformedals='F', useforscoring='F' WHERE swimeventid=?`)
     for (const link of finalLinks) flipPrelim.run(link.preveventid)
   }
+
+  // ── RANKINGS → result age group ──────────────────────────────────────────
+  // Splash puts no agegroupid on <RESULT>: a result's age group is the AGEGROUP
+  // whose RANKINGS list its resultid. Without it no report places the result.
+  const rankedAgeGroup = new Map<number, number>()
+  for (const sess of children(sessionsElem ?? meet, 'SESSION')) {
+    for (const event of children(child(sess, 'EVENTS') ?? sess, 'EVENT')) {
+      for (const ag of children(child(event, 'AGEGROUPS') ?? event, 'AGEGROUP')) {
+        const agId = agRef(parseInt(ag.attrs.agegroupid ?? '0', 10) || null)
+        if (!agId) continue
+        for (const ranking of children(child(ag, 'RANKINGS') ?? ag, 'RANKING')) {
+          const rankedId = parseInt(ranking.attrs.resultid ?? '0', 10)
+          if (rankedId && !rankedAgeGroup.has(rankedId)) rankedAgeGroup.set(rankedId, agId)
+        }
+      }
+    }
+  }
+  const resultAgeGroup = (attrs: Record<string, string>): number | null =>
+    agRef(parseInt(attrs.agegroupid ?? '0', 10) || null)
+      ?? rankedAgeGroup.get(parseInt(attrs.resultid ?? '0', 10)) ?? null
 
   // ── Auto-detect meet type from swim style IDs ─────────────────────────────────
   // If no MEET_TYPE is already set, infer from imported styles: IDs >= 600 are beach events
@@ -863,7 +891,7 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
         const resId = parseInt(ra.resultid ?? '0', 10)
         if (!resId) continue
         const entrytime = lenexTimeToMs(ra.entrytime)
-        const agegroupid = agRef(parseInt(ra.agegroupid ?? '0', 10) || null)
+        const agegroupid = resultAgeGroup(ra)
         const entrycourse = ra.entrycourse ? encodeCourse(ra.entrycourse) : null
         const swimtime = lenexTimeToMs(ra.swimtime)
         const reactiontime = lenexTimeToMs(ra.reactiontime)
@@ -888,6 +916,32 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
       }
     }
 
+    // pa.athleteid is the same external id the ATHLETE loop above already resolved to a
+    // local athleteid (via externalid) — never the local id itself, so it must go
+    // through the same lookup rather than being used directly.
+    const importRelayPositions = (relayId: number, positionsElem: XmlElem | undefined | null): void => {
+      if (!positionsElem) return
+      for (const pos of children(positionsElem, 'RELAYPOSITION')) {
+        const pa = pos.attrs
+        const posNumber = parseInt(pa.number ?? '0', 10)
+        const posAthleteExternalId = pa.athleteid
+        if (!posNumber || !posAthleteExternalId) continue
+        const posAthleteRow = findAthleteByExternalId.get(posAthleteExternalId) as { athleteid: number } | undefined
+        if (!posAthleteRow) {
+          summary.errors.push(`RelayPosition relay=${relayId} pos=${posNumber}: no athlete found for external id ${posAthleteExternalId}`)
+          continue
+        }
+        try {
+          // Plain INSERT: relayId is freshly minted, so nothing to conflict with.
+          db.prepare(
+            `INSERT INTO relayposition (relayid, relaynumber, athleteid) VALUES (?, ?, ?)`
+          ).run(relayId, posNumber, posAthleteRow.athleteid)
+        } catch (e) {
+          summary.errors.push(`RelayPosition relay=${relayId} pos=${posNumber}: ${e}`)
+        }
+      }
+    }
+
     // ── RELAYS (relay teams for this club) ──────────────────────────────
     const relaysElem = child(club, 'RELAYS')
     for (const relay of children(relaysElem ?? club, 'RELAY')) {
@@ -898,6 +952,34 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
 
       // Relay positions can be at RELAY level (Lenex spec) or inside ENTRY (team-app export)
       const relayLevelPositions = child(relay, 'RELAYPOSITIONS')
+
+      // ── RELAY RESULTS (standard Lenex / Splash format) → relay ───────
+      for (const res of children(child(relay, 'RESULTS') ?? relay, 'RESULT')) {
+        const rr = res.attrs
+        const eventId = parseInt(rr.eventid ?? '0', 10)
+        if (!eventId) continue
+        const relayId = mintId()
+        try {
+          db.prepare(
+            `INSERT INTO relay (relayid, clubid, swimeventid, agegroupid, teamnumber, name, gender, heatid, lane, entrytime, entrycourse, swimtime, resultstatus, reactiontime)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            relayId, clubId, eventId, resultAgeGroup(rr), teamNumber, teamName, relayGender,
+            parseInt(rr.heatid ?? '0', 10) || null,
+            parseInt(rr.lane ?? '0', 10) || null,
+            lenexTimeToMs(rr.entrytime),
+            rr.entrycourse ? encodeCourse(rr.entrycourse) : null,
+            lenexTimeToMs(rr.swimtime),
+            encodeResultStatus(rr.status),
+            lenexTimeToMs(rr.reactiontime)
+          )
+          stmts.setRelayQt.run(...readMeetInfo(res), relayId)
+          importRelayPositions(relayId, child(res, 'RELAYPOSITIONS') ?? relayLevelPositions)
+          summary.results++
+        } catch (e) {
+          summary.errors.push(`Relay result club=${clubId} event=${eventId} team=${teamNumber}: ${e}`)
+        }
+      }
 
       // Each relay can have entries for multiple events
       const relayEntriesElem = child(relay, 'ENTRIES')
@@ -928,40 +1010,17 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
           stmts.setRelayQt.run(...readMeetInfo(entry), relayId)
 
           // Import relay positions — check ENTRY first, then fall back to RELAY level
-          const entryPositions = child(entry, 'RELAYPOSITIONS')
-          const positionsElem = entryPositions ?? relayLevelPositions
-          for (const pos of children(positionsElem ?? entry, 'RELAYPOSITION')) {
-            const pa = pos.attrs
-            const posNumber = parseInt(pa.number ?? '0', 10)
-            // pa.athleteid is the same external id the ATHLETE loop above already resolved to a
-            // local athleteid (via externalid) — never the local id itself, so it must go
-            // through the same lookup rather than being used directly.
-            const posAthleteExternalId = pa.athleteid
-            if (!posNumber || !posAthleteExternalId) continue
-            const posAthleteRow = findAthleteByExternalId.get(posAthleteExternalId) as { athleteid: number } | undefined
-            if (!posAthleteRow) {
-              summary.errors.push(`RelayPosition relay=${relayId} pos=${posNumber}: no athlete found for external id ${posAthleteExternalId}`)
-              continue
-            }
-            const posAthleteId = posAthleteRow.athleteid
-            try {
-              // 'OR IGNORE' was a no-op here even on SQLite — relayposition has no unique
-              // constraint on (relayid, relaynumber) or any other column combo (schema.ts), and
-              // relayId is always a freshly minted id from mintId() just above, so there's never
-              // an actual conflict to ignore within one import. Plain INSERT is Postgres-valid
-              // and behaves identically to the old SQLite-only syntax.
-              db.prepare(
-                `INSERT INTO relayposition (relayid, relaynumber, athleteid) VALUES (?, ?, ?)`
-              ).run(relayId, posNumber, posAthleteId)
-            } catch (e2) {
-              summary.errors.push(`RelayPosition relay=${relayId} pos=${posNumber}: ${e2}`)
-            }
-          }
+          importRelayPositions(relayId, child(entry, 'RELAYPOSITIONS') ?? relayLevelPositions)
         } catch (e) {
           summary.errors.push(`Relay club=${clubId} event=${eventId} team=${teamNumber}: ${e}`)
         }
       }
     }
+  }
+
+  for (const [heatId, finalCode] of finalHeats) {
+    db.prepare(`UPDATE swimresult SET qualcode=? WHERE heatid=?`).run(finalCode, heatId)
+    db.prepare(`UPDATE relay SET qualcode=? WHERE heatid=?`).run(finalCode, heatId)
   }
 
   // ── Beach number generation (after all clubs/athletes/entries processed) ────
@@ -974,7 +1033,7 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
     }
   }
 
-  // ── Imported heats carry no age group in LENEX — give each one, like Splash (fillHeatAgeGroups)
+  // ── Heats the file gave no age group get one, like Splash (fillHeatAgeGroups)
   for (const { swimeventid } of db.prepare(`SELECT DISTINCT swimeventid FROM heat`).all() as Array<{ swimeventid: number }>) {
     fillHeatAgeGroups(db, swimeventid)
   }
