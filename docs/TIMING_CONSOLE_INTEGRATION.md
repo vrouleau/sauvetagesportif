@@ -68,8 +68,13 @@ buttons); command handling read from QuantumSW.exe (`LSTSplashRead.AddOneElem`).
   picks the custom style whose short code equals `SWIMSTYLE@code` (verified
   with Quantum-AQ: event shows "100 m · OBS100" instead of UNKNOWN). The codes
   are `quantum_code` in `config/swimstyle-names.json` (empty = not sent); the
-  same codes must be defined as custom styles in Quantum. Distance is a
+  same codes must be defined as custom styles in Quantum. Pool only: beach
+  styles carry no code (beach is not timed with Quantum). Distance is a
   separate Quantum field, taken from `SWIMSTYLE@distance`.
+- Event date / time / print title (**under test**): EVENT now carries
+  `date="YYYY-MM-DD"` (session date), `daytime="HH:MM"` (event time, else
+  session time) and `name="<FR event name> – <gender>"`. Without them Quantum
+  shows 01/01/0001 00:00:00 and an empty "Title for print".
 - Simulator: the "Simu" tab exists only when the meet setting `Enable_Simulator`
   is on; race scripts are in `…\Quantum\Swimming\Simu\` (A/B/C = backup buttons,
   T = touchpad, P = platform). Manual touches: Ctrl+Shift+lane; Official: F11.

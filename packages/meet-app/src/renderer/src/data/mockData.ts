@@ -94,6 +94,8 @@ export interface HeatListSession {
   number: number
   name: string
   time?: string
+  /** Session date YYYY-MM-DD */
+  date?: string
   laneMin: number
   laneMax: number
   events: HeatListEvent[]

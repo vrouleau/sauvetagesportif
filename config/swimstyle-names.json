@@ -1,5 +1,5 @@
 {
-  "$comment": "Swim style names by swimstyleid (pool 500-531, beach 601-624), French and English. name_fr matches the LENEX SWIMSTYLE@name in config/template_*.lxf; name_en is shown when the UI is in English. LENEX files always carry the French name (Splash expects it). Ids missing here fall back to the LENEX name. English names are drafts based on docs/ILS_COMPETITION_REFERENCE.md - to be reviewed. Read by meet-app (src/main/swimstyleNames.ts) and team-app (backend/app/swimstyle_names.py). quantum_code: optional short code of the matching custom swim style defined in Swiss Timing Quantum; meet-app sends it as SWIMSTYLE@code in the start list it hands Quantum (src/main/quantum.ts), so Quantum can pick the style instead of UNKNOWN. Empty = not sent.",
+  "$comment": "Swim style names by swimstyleid (pool 500-531, beach 601-624), French and English. name_fr matches the LENEX SWIMSTYLE@name in config/template_*.lxf; name_en is shown when the UI is in English. LENEX files always carry the French name (Splash expects it). Ids missing here fall back to the LENEX name. English names are drafts based on docs/ILS_COMPETITION_REFERENCE.md - to be reviewed. Read by meet-app (src/main/swimstyleNames.ts) and team-app (backend/app/swimstyle_names.py). quantum_code (pool only; beach is not timed with Quantum): short code of the matching custom swim style defined in Swiss Timing Quantum; meet-app sends it as SWIMSTYLE@code in the start list it hands Quantum (src/main/quantum.ts), so Quantum can pick the style instead of UNKNOWN. Empty = not sent.",
   "pool": {
     "500": {
       "name_fr": "50m Nage avec obstacles",
@@ -115,118 +115,95 @@
   "beach": {
     "601": {
       "name_fr": "Drapeau Sur Plage",
-      "name_en": "Beach Flags",
-      "quantum_code": "FLAGS"
+      "name_en": "Beach Flags"
     },
     "602": {
       "name_fr": "Sprint Sur Plage 90m",
-      "name_en": "Beach Sprint 90m",
-      "quantum_code": "SPR90"
+      "name_en": "Beach Sprint 90m"
     },
     "603": {
       "name_fr": "Surf Ski 800m",
-      "name_en": "Surf Ski 800m",
-      "quantum_code": "SKI800"
+      "name_en": "Surf Ski 800m"
     },
     "604": {
       "name_fr": "Relais Sprint  Sur Plage 4x90m",
-      "name_en": "Beach Sprint Relay 4x90m",
-      "quantum_code": "RSPR"
+      "name_en": "Beach Sprint Relay 4x90m"
     },
     "605": {
       "name_fr": "Aquaplane 200m",
-      "name_en": "Board Race 200m",
-      "quantum_code": "BRD200"
+      "name_en": "Board Race 200m"
     },
     "606": {
       "name_fr": "Aquaplane 400m",
-      "name_en": "Board Race 400m",
-      "quantum_code": "BRD400"
+      "name_en": "Board Race 400m"
     },
     "607": {
       "name_fr": "Aquaplane 600m",
-      "name_en": "Board Race 600m",
-      "quantum_code": "BRD600"
+      "name_en": "Board Race 600m"
     },
     "608": {
       "name_fr": "Course sur plage 500m",
-      "name_en": "Beach Run 500m",
-      "quantum_code": "RN500"
+      "name_en": "Beach Run 500m"
     },
     "609": {
       "name_fr": "Course sur plage 1000m",
-      "name_en": "Beach Run 1000m",
-      "quantum_code": "RN1000"
+      "name_en": "Beach Run 1000m"
     },
     "610": {
       "name_fr": "Course sur plage 1500m",
-      "name_en": "Beach Run 1500m",
-      "quantum_code": "RN1500"
+      "name_en": "Beach Run 1500m"
     },
     "611": {
       "name_fr": "Course sur plage 2000m",
-      "name_en": "Beach Run 2000m",
-      "quantum_code": "RN2000"
+      "name_en": "Beach Run 2000m"
     },
     "612": {
       "name_fr": "Course 100m-nage 100m-course 100m",
-      "name_en": "Run 100m-Swim 100m-Run 100m",
-      "quantum_code": "RSR100"
+      "name_en": "Run 100m-Swim 100m-Run 100m"
     },
     "613": {
       "name_fr": "Course 100m-nage 300m-course 100m",
-      "name_en": "Run 100m-Swim 300m-Run 100m",
-      "quantum_code": "RSR300"
+      "name_en": "Run 100m-Swim 300m-Run 100m"
     },
     "614": {
       "name_fr": "Nage dans les brisants 100m",
-      "name_en": "Surf Swim 100m",
-      "quantum_code": "SSW100"
+      "name_en": "Surf Swim 100m"
     },
     "615": {
       "name_fr": "Nage dans les brisants 200m",
-      "name_en": "Surf Swim 200m",
-      "quantum_code": "SSW200"
+      "name_en": "Surf Swim 200m"
     },
     "616": {
       "name_fr": "Nage dans les brisants 400m",
-      "name_en": "Surf Swim 400m",
-      "quantum_code": "SSW400"
+      "name_en": "Surf Swim 400m"
     },
     "617": {
       "name_fr": "Sauveteur océanique N100m, C500m, A200m, S50m",
-      "name_en": "Ironperson S100m, R500m, B200m, S50m",
-      "quantum_code": "IRN100"
+      "name_en": "Ironperson S100m, R500m, B200m, S50m"
     },
     "618": {
       "name_fr": "Sauveteur océanique N200m, C1000m, A400m, S50m",
-      "name_en": "Ironperson S200m, R1000m, B400m, S50m",
-      "quantum_code": "IRN200"
+      "name_en": "Ironperson S200m, R1000m, B400m, S50m"
     },
     "619": {
       "name_fr": "Sauveteur océanique N400m, SK700m, A600m, S50m",
-      "name_en": "Ironperson S400m, SK700m, B600m, S50m",
-      "quantum_code": "IRN400"
+      "name_en": "Ironperson S400m, SK700m, B600m, S50m"
     },
     "621": {
       "name_fr": "Relais océanique N200m, C1000m, A400m, S50",
-      "name_en": "Ocean Relay S200m, R1000m, B400m, S50",
-      "quantum_code": "ORL200"
+      "name_en": "Ocean Relay S200m, R1000m, B400m, S50"
     },
     "622": {
       "name_fr": "Relais océanique N400m, SK700m, A600m, S50m",
-      "name_en": "Ocean Relay S400m, SK700m, B600m, S50m",
-      "quantum_code": "ORL400"
+      "name_en": "Ocean Relay S400m, SK700m, B600m, S50m"
     },
     "623": {
       "name_fr": "Sauvetage avec aquaplane",
-      "name_en": "Board Rescue",
-      "quantum_code": "BRESC"
+      "name_en": "Board Rescue"
     },
     "624": {
       "name_fr": "Sauvetage avec bouée tube",
-      "name_en": "Rescue Tube Rescue",
-      "quantum_code": "TUBE"
+      "name_en": "Rescue Tube Rescue"
     }
   }
 }
