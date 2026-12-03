@@ -2,6 +2,10 @@
 
 Competition management software for lifesaving sport (sauvetage sportif). Replaces Splash Meet Manager (Delphi) with modern cross-platform tools while maintaining full schema compatibility with the original.
 
+![SauvetageTeam — entry page (Inscription): clubs, athletes and their events with entry times](packages/team-app/frontend/public/docs/assets/team-coach.png)
+
+*SauvetageTeam — the Inscription (entries) tab: clubs and athletes on top, the selected athlete's events and entry times below.*
+
 ## Structure
 
 ```
