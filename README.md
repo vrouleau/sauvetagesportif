@@ -2,6 +2,10 @@
 
 Competition management software for lifesaving sport (sauvetage sportif). Replaces Splash Meet Manager (Delphi) with modern cross-platform tools while maintaining full schema compatibility with the original.
 
+![SauvetageTeam — entry page (Inscription): clubs, athletes and their events with entry times](packages/team-app/frontend/public/docs/assets/team-coach.png)
+
+*SauvetageTeam — the Inscription (entries) tab: clubs and athletes on top, the selected athlete's events and entry times below.*
+
 ## Structure
 
 ```
@@ -86,25 +90,6 @@ npm test
 cd packages/meet-app
 npm run clean   # wipes out/, rebuilds native modules for Electron, runs full Vite build
 ```
-
-### DSQ codes XML (Splash import)
-
-Generate the disqualification codes XML file for Splash Meet Manager from the shared `config/dsq-codes.json`:
-
-```bash
-# Default: French, pool → config/dsq.xml
-python scripts/generate_dsq_xml.py
-
-# English, beach, custom output
-python scripts/generate_dsq_xml.py --lang en --type beach --output config/dsq_beach.xml
-```
-
-Options:
-- `--lang fr|en` — Language for DSQ code names (default: `fr`)
-- `--type pool|beach` — Meet type (default: `pool`)
-- `--output FILE` — Output path (default: `config/dsq.xml`)
-
-The output is Windows-1252 encoded XML matching Splash's `<DSQITEMS>` import format.
 
 ### Sample data (team-app backup)
 
@@ -226,244 +211,24 @@ Pushing the tag triggers the [Release CI](.github/workflows/release.yml) which b
 - Docker images pushed to `ghcr.io`
 - A GitHub Release with auto-generated notes (grouped by conventional-commit type: `feat`, `fix`, `docs`, other)
 
-## Architecture
-
-### Shared UI (`packages/shared-ui`)
-
-Contains React components shared between both apps:
-- `EventsPage` — sessions/events tree with drag-and-drop reordering, meet properties panel, event/age group editors
-- `IndividualEntryPage` — individual event entry (relaycount=1)
-- `RelayEntryPage` — relay team management (flat event list, team CRUD, member assignment dropdowns)
-- `LangContext` — FR/EN language toggle
-- `ApiContext` — dependency injection for the data layer
-- `MeetAPI` interface — abstract API that each app implements differently
-
-### Meet App (`packages/meet-app`)
-
-Electron desktop app for running competitions at the venue.
-
-- **Local SQLite** (better-sqlite3) — self-contained, works offline
-- **SMB save/restore** — Splash Meet Backup format (cross-platform)
-- **LENEX import**: entries .lxf (clubs, athletes, registrations) from team-app
-- **LENEX export**: meet structure .lxf (events/sessions/agegroups, no athletes) for team-app invitation setup; results .lxf (full athletes + times) for team-app historical archival
-- **Swiss Timing Quantum** — file-based protocol bridge for live timing
-- **Heat generation** — FINA/World Aquatics-compliant seeding (circle, pyramid, straight) with qualification period, entry priority, and configurable lane order
-- **Timing sheet OCR** — camera barcode scanning + Gemini vision for handwritten time recognition
-- **Data adapter**: `meetApiElectron.ts` wraps `window.api.db.*` (Electron IPC → SQLite)
-
-### Team App (`packages/team-app`)
-
-Web app for team registration before the competition.
-
-- **FastAPI backend** (Python) + SQLite (Docker)
-- **React frontend** with shared EventsPage from `shared-ui`
-- **Unified schema**: Team Manager tables (clubs, members, meets, results) + Meet Manager tables (swimresult.athleteid → members.membersid directly, no separate athlete/club tables)
-- **Features**: athlete registration, relay assignment, best times (from historical results), invoices (Stripe), email invitations, backup/restore (SQLite snapshots with auto-scheduler)
-- **Historical meets**: import from results .lxf (from meet-app); best times computed across all results (18-month expiry); meets deduplicated by name on re-import
-- **Close-meet flow**: organizer imports results .lxf → archived as historical meet → current meet reset → all club PINs regenerated → organizer cleared → admin invites next organizer
-- **Data adapter**: `meetApi.js` wraps HTTP `fetch('/api/...')` → FastAPI backend
-
-#### Payments & Invoicing
-
-Clubs are billed for registrations in one of two ways, chosen per event by cost and scale:
-
-**Tier 1 — PDF invoice + Interac e-Transfer (default for most events).**
-The organizer downloads the selected clubs' PDF invoices as a ZIP (`/api/invoices/pdf-zip`), or has the platform email it (**Send PDF** → `/api/clubs/{id}/send-invoice-email`, via Resend): an HTML invoice with the PDF attached and Interac instructions — pay to the organizer club's email, invoice number in the memo, Reply-To the organizer. After a batch, the organizer gets one summary email (`/api/invoices/notify-organizer`); when the admin sends, the contact/Reply-To and the summary use `SUPPORT_EMAIL` instead. Payment goes to the organizer's email — or to `SUPPORT_EMAIL` when the meet has no organizer (the admin acts as organizer). Invoice numbers are deterministic — `YEAR-MEET-CLUB`, with an `-R2`, `-R3`… suffix when a club's total changes after a send — and shared by the PDF, the email and Stripe. Clubs pay by e-Transfer settled outside the app. **No Stripe account, no onboarding, near-zero fees.** This is the right fit for the smaller Québec events, where the ~3% card cost and Stripe's mandatory KYC onboarding (business URL, phone, bank account, identity) aren't worth it.
-
-**Tier 2 — Stripe card payments (reserved for the national event).**
-Used only for the yearly Canadian championship managed by the Société de sauvetage (~350 athletes, ~20 clubs). Invoices are issued and paid by credit card through Stripe.
-
-- **Single central account.** The Société de sauvetage is the one onboarded Stripe merchant; invoices to all Canadian clubs are issued from that account (the platform `STRIPE_API_KEY`). Clubs are simply invoice **customers** — they do **not** create Stripe accounts, so there is **no per-club onboarding**.
-- **Fees.** Stripe's ~2.9% + CA$0.30 per domestic card charge is all-inclusive — card-network/interchange fees are already bundled, not added on top. Foreign cards add ~1% plus currency conversion.
-- **Invoice rendering.** The invoice header title comes from the Stripe account's business name/website (set during that account's onboarding) and **cannot** be overridden per invoice; line items use `price_data` (unit_amount × quantity) so quantities render correctly.
-
-> **On Stripe Connect (historical note).** Earlier work explored per-club Stripe **Connect** accounts (one connected account per organizer club, created via `stripe.Account.create` + hosted `AccountLink` onboarding, with prefill from the club record). This was set aside: the platform's Stripe risk configuration requires Stripe to be the losses collector, which rules out the lighter **Express**/Custom dashboards (verified against the Connect API — only **Standard** is available), and Standard onboarding's KYC requirements are too heavy for volunteer-run clubs. The central-account model above avoids per-club onboarding entirely. The `clubs.stripe_account_id` column and the `/api/stripe/*` connect endpoints remain from that exploration.
-
-### Code Sharing Pattern
-
-Both apps render the same `EventsPage` component. Each provides its own `MeetAPI` implementation via React Context:
-
-```
-shared-ui/EventsPage.tsx
-    ↓ useApi()
-    ├── meet-app: meetApiElectron.ts → Electron IPC → SQLite
-    └── team-app: meetApi.js → HTTP fetch → FastAPI → SQLite
-```
-
-## Database Schema
-
-### Meet-app (SQLite)
-Uses the **Splash Meet Manager schema** — identical table names, column names, and data encoding. The Delphi Splash app can connect to this database without issues.
-
-Key tables: `swimstyle`, `club`, `swimsession`, `athlete`, `swimevent`, `agegroup`, `heat`, `swimresult`, `split`, `relay`, `relayposition`, `relaysplit`, `bsglobal`
-
-### Team-app (SQLite)
-
-**Team Manager tables** (authoritative for clubs, athletes, historical data):
-- `clubs`, `members`, `meets`, `sessions`, `events`, `results`, `membersmeets`, `relays`, `relayspos`
-- Supports multi-meet (historical + current), best times computed from results
-
-**Meet Manager tables** (current meet operations — registration, export, heats):
-- `swimstyle`, `swimsession`, `swimevent`, `agegroup`, `swimresult`, `heat`, `split`
-- `swimresult.athleteid` → references `members.membersid` directly (no separate `athlete`/`club` tables)
-
-**Shared**: `bsglobal`, `secret_links`
-
-### bsglobal (key-value store)
-
-Meet-level configuration is stored in `bsglobal` using the Splash `MEETVALUES` format (`KEY=TYPE;VALUE\r\n`). App-specific data (admin PIN, closure date, current meet ID, Gemini keys) also lives here as separate keys.
-
-### Team-app extra columns
-
-Team-specific fields (`pin`, `email`, `invite_send_count`, `stripe_account_id`) live on the `clubs` and `members` tables. The `swimresult.athleteid` column references `members.membersid` directly.
-
-## Encoding Conventions
-
-| Field | Encoding |
-|-------|----------|
-| Gender | 0=All (individual events), 1=Male, 2=Female, 3=Mixed (relay events) |
-| Round | 1=Prelims, 2=Semis, 4=Finals, 5=Direct Finals |
-| Course | 1=50m LCM, 2=25yd SCY, 3=25m SCM |
-| Boolean | CHAR(1): 'T'/'F' |
-| Times | INTEGER milliseconds |
-| Stroke | 1=Free, 2=Back, 3=Breast, 4=Fly, 5=IM, 6=Relay |
-
-## Timing Sheet OCR Scanning
-
-Replaces manual time entry from handwritten timing sheets with a camera-based workflow.
-
-### How it works
-1. **Print** timing sheets from HeatsPage — portrait, 3 strips/page, full-width Code128 barcode per lane
-2. **Scan** sheets in batch (Scanner tab) — camera reads barcode, captures image, hands-free
-3. **Process** (Traitement tab) — Gemini 2.5 Flash Lite reads handwritten times (~1.4s/scan), operator validates
-4. **Accept** → writes `backuptime1`, `backuptime2`, averaged `swimtime` to `swimresult`
-
-### Gemini API key management
-- Two keys: free tier (15 req/min, 1500/day) + paid tier (fallback on rate limit)
-- Keys stored in `bsglobal` as `GEMINI_KEY_FREE` / `GEMINI_KEY_PAID`
-- Admin sets keys in team-app (Admin page → "Clés API Gemini")
-- Keys travel to meet-app via `.lxf` export (embedded as `.keys` dotfile)
-- Auto-fallback: free → paid on 429 → back to free after 60s
-- Background processing runs in main process (works on any page)
-- Toggle ON/OFF in Traitement page header
-
-### Sheet format
-- Barcode: `E{eventNumber}-H{heatNumber}-L{lane}` (Code128, full-width SVG)
-- Two time rows: "Chrono 1" / "Chrono 2" (5 digit boxes each: M:SS.HH)
-- Athlete name + club code for timer reference
-
-### Timing scan storage
-Separate SQLite file (`%APPDATA%/@meetmgr/meet-app/timing_scans.sqlite`) stores scanned images and processing state. Cleared via "Vider les scans" button or `npm run clean`.
-
-### Dependencies (timing/OCR)
-
-Barcode scanning uses `@ericblade/quagga2` (a regular meet-app dependency, installed by the root `npm install` — no separate install step). Handwritten-time recognition is done server-side by the Gemini vision API (see above), not a bundled OCR engine.
-
-## Combined Events (Cumulative Point Standings)
-
-The `COMBINEDEVENTS` row in `bsglobal` stores an XML definition that tells Splash how to compute cumulative point standings across multiple events per age group/gender category. This is auto-generated by both apps whenever events or age groups change.
-
-## Heat Generation
-
-The meet-app implements FINA/World Aquatics SW 3.1-compliant heat seeding. Full documentation: [`packages/meet-app/docs/HEAT_GENERATION_RULES.md`](packages/meet-app/docs/HEAT_GENERATION_RULES.md).
-
-### Pool meets (timed events)
-
-### Seeding methods
-- **Circle seeding** (default) — round-robin distribution for balanced prelim heats
-- **Pyramid seeding** — fastest swimmers in last heat (timed finals)
-- **Straight seeding** — fastest in heat 1, sequential fill
-
-### Key features
-- FINA "last N heats" rule (`fastheatcount`)
-- Qualification period filtering (date range + course type)
-- Entry priority ordering (bonus/exhibition/late entries seeded last)
-- Combine age groups option
-- Minimum swimmers per heat enforcement
-- Center-out lane assignment with custom override (`lanesbyplace`)
-
-### Configuration
-Meet-level seeding config is stored in `MEETVALUES` (bsglobal):
-- `SEEDMETHOD`, `FASTHEATCOUNT`, `MINPERHEAT`
-- `SEEDBONUSLAST`, `SEEDEXHLAST`, `SEEDLATELAST`, `COMBINEAGEGROUPS`
-- `QUALIFROM`, `QUALITO`, `QUALICOURSE`
-
-Per-age-group overrides: `agegroup.finalseedtype`, `agegroup.fastheatcount`
-
-### Beach meets (ranked events)
-
-Beach events use positions (1st, 2nd, 3rd) instead of times. Heat generation works differently:
-- **No lanes** — athletes are assigned sequentially, not center-out
-- **Random seeding** — athletes shuffled randomly into heats
-- **Max participants** from `swimevent.maxentries` (override) or `swimstyle.distance` (template default)
-- **Finals** qualify by best position from prelims (lowest value = best)
-
-Meet type is stored in `bsglobal` as `MEET_TYPE` (`POOL` or `BEACH`). Templates:
-- `config/template_pool.lxf` — swimstyleids 500-531
-- `config/template_beach.lxf` — swimstyleids 601-624
-
-### Beach numbers (athlete identifiers)
-
-In beach competitions, athletes wear numbered jerseys/bibs instead of being identified by lane. The meet-app generates deterministic beach numbers stored in `athlete.nameprefix`.
-
-**Format:** `Letter + 3 chars` (e.g., `C201`, or `C A01` for Masters — 4 chars total, no space)
-- **Letter (A-Z):** Club identifier, derived from the first available character in the club code (fallback: first unused letter A-Z)
-- **Category char:** A **fixed global code** per (age bracket, sex) — the same everywhere, not assigned dynamically per club. Age brackets follow the canonical order (`10-, 11-12, 13-14, 15-18, Open, Masters`), each with a female slot then a male slot: `10-F=0, 10-M=1, 11-12F=2, 11-12M=3, 13-14F=4, 13-14M=5, 15-18F=6, 15-18M=7, OpenF=8, OpenM=9, MastersF=A, MastersM=B`. Digits `0-9` cover the first 5 brackets; Masters overflows into letters. The bracket comes from the athlete's age group; the sex comes from the athlete's own `gender` (not the age group's, which can be mixed).
-- **Last 2 chars (01-99):** Sequential athlete number within the category, sorted alphabetically by last name then first name
-
-**When generated:**
-| Trigger | Behavior |
-|---------|----------|
-| LXF import (beach meet) | Full regeneration for all registered athletes |
-| Late entry registration | Assigns next available number in the athlete's category |
-| Heat generation | Auto-assigns to any athlete with entries but no beach number |
-
-**Constraints:** Max 26 clubs (one letter each), 12 categories (6 age brackets × 2 sexes), 99 athletes per category per club.
-
-**Properties:** Deterministic (same input → same output), unique, idempotent (re-running produces identical results), stable (late arrivals don't change existing numbers).
-
-**Display:** Shown on HeatsPage and in the "Identifiants plage" PDF report.
-
-**Implementation:** `packages/meet-app/src/main/beachNumber.ts` (`generateBeachNumbers`, `assignLateBeachNumber`)
-
-### Configuration
-
-`config/combined-events-config.json` — single source of truth shared by both apps. Defines:
-- **Categories**: one per age group/gender combination (9 for Canadian lifesaving: a single all-gender `10 and under`, plus M and F each for `11-12`, `13-14`, `15-18`, and `Open`)
-- **Points scales**: comma-separated points per rank (e.g. `"20,18,16,14,13,12,11,10,8,7,6,5,4,3,2,1"`)
-- **Flags**: `sortbyresfirst`, `finalusetype`, `isSpecialNoEvents`
-
-This file is editable at runtime (meet-app copies it to userData on first launch; team-app mounts it in the Docker container). Modify it to adjust points scales or categories for a specific meet without rebuilding.
-
-### How it works
-
-1. Query all individual pool events (relaycount=1, distance≥25m, no finals linked to prelims, no admin events)
-2. For each category in the config, find events whose age groups match the category's age range and gender
-3. Build the XML with event IDs sorted ascending, points scale from config
-4. Upsert into `bsglobal` row `name='COMBINEDEVENTS'`
-
-### When it regenerates
-
-| App | Trigger |
-|-----|---------|
-| meet-app | `createEvent`, `deleteEvent`, `updateEvent` (gender/style), `createAgeGroup`, `deleteAgeGroup`, `updateAgeGroup` (age/gender) |
-| team-app | `upload_meet` (LXF upload that loads event structure) |
-
-### XML format (produced)
-
-```xml
-<?xml version="1.0" encoding="UTF-16"?>
-<COMBINEDEVENTDEFINITION>
-  <COMBINEDEVENTS>
-    <COMBINEDEVENT combinedeventid="1077" name="Cumulatif 10 ans et moins - filles et garçons"
-      titleforprints="..." sumtype="2" pointsforplaces="20,18,16,..." maxresults="100"
-      sortbyresfirst="F" penalty="10" inpercent="T" completedsq="F" finalusetype="2"
-      agegroupeventid="1077">
-      <EVENTS>
-        <EVENT eventid="1077" mandatory="F" />
-        <EVENT eventid="1095" mandatory="F" />
-      </EVENTS>
-    </COMBINEDEVENT>
-  </COMBINEDEVENTS>
-</COMBINEDEVENTDEFINITION>
-```
+## Knowledge topics
+
+| Topic | Document |
+|---|---|
+| Architecture (shared UI, meet-app, team-app, code sharing pattern) | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Payments & invoicing (PDF + Interac, Stripe) | [docs/PAYMENTS_INVOICING.md](docs/PAYMENTS_INVOICING.md) |
+| Database schema (meet-app, team-app, bsglobal) | [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) |
+| Encoding conventions (gender, round, course, times, booleans) | [docs/ENCODING_CONVENTIONS.md](docs/ENCODING_CONVENTIONS.md) |
+| DSQ codes XML for Splash | [docs/DSQ_CODES.md](docs/DSQ_CODES.md) |
+| Timing sheet OCR scanning | [docs/TIMING_SHEET_OCR.md](docs/TIMING_SHEET_OCR.md) |
+| Combined events (cumulative point standings, configuration) | [docs/COMBINED_EVENTS.md](docs/COMBINED_EVENTS.md) |
+| Heat generation (pool seeding, beach meets, configuration) | [packages/meet-app/docs/HEAT_GENERATION_RULES.md](packages/meet-app/docs/HEAT_GENERATION_RULES.md) |
+| Beach numbers (bibs) | [docs/BEACH_NUMBERS.md](docs/BEACH_NUMBERS.md) |
+| Deployment | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
+| LENEX export matrix | [docs/LENEX_EXPORT_MATRIX.md](docs/LENEX_EXPORT_MATRIX.md) |
+| Meet reset behavior | [docs/MEET_RESET_BEHAVIOR.md](docs/MEET_RESET_BEHAVIOR.md) |
+| Relay team rules | [docs/RELAY_TEAM_RULES.md](docs/RELAY_TEAM_RULES.md) |
+| Masters transfer (Splash script) | [docs/MASTERS_TRANSFER.md](docs/MASTERS_TRANSFER.md) |
+| ILS competition reference | [docs/ILS_COMPETITION_REFERENCE.md](docs/ILS_COMPETITION_REFERENCE.md) |
+| Timing console integration | [docs/TIMING_CONSOLE_INTEGRATION.md](docs/TIMING_CONSOLE_INTEGRATION.md) |
+| Shared config files | [config/CLAUDE.md](config/CLAUDE.md) |
