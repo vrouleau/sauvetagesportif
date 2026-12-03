@@ -55,6 +55,8 @@ buttons); command handling read from QuantumSW.exe (`LSTSplashRead.AddOneElem`).
   backuptime1..3><SPLITS><SPLIT distance swimtime/>`, times `HH:MM:SS.cc`.
   Only timed races are exported; times typed into Quantum's list ("E" prefix)
   are not.
+- Both exchange files are **Windows-1252** (UTF-8 names showed up as
+  "LÃ©a Fournier" in Quantum).
 - Quantum notices `splash_send.txt` through a file watcher and deletes it after
   reading: write only once it is gone, but overwrite our own file if it stays
   unread (written while Quantum was closed).

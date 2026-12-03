@@ -92,3 +92,20 @@ describe('QuantumBridge ASK NAMES for one heat', () => {
     expect(xml).not.toContain('HeatOne')
   })
 })
+
+import { encodeCp1252, decodeCp1252 } from '../src/main/quantum'
+
+describe('Quantum file encoding (Windows-1252)', () => {
+  it('writes accented names as single Windows-1252 bytes, not UTF-8', () => {
+    const b = encodeCp1252('Léa Fournier, Club de sauvetage de Sept-Îles')
+    expect(b.includes(0xe9)).toBe(true)   // é
+    expect(b.includes(0xce)).toBe(true)   // Î
+    expect(b.includes(0xc3)).toBe(false)  // no UTF-8 lead byte ("LÃ©a")
+    expect(decodeCp1252(b)).toBe('Léa Fournier, Club de sauvetage de Sept-Îles')
+  })
+
+  it('maps the Windows-1252 extras and replaces what it cannot hold', () => {
+    expect([...encodeCp1252('Œuvre – “x” €')]).toEqual([0x8c, 0x75, 0x76, 0x72, 0x65, 0x20, 0x96, 0x20, 0x93, 0x78, 0x94, 0x20, 0x80])
+    expect(decodeCp1252(encodeCp1252('Dvořák'))).toBe('Dvo?ák')
+  })
+})
