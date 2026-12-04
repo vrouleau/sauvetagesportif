@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.7.3] - 2026-12-04
+
+### ✨ Features
+
+- add color feedback and tooltip to Quantum buttons (#195) (`944e50b`)
+
+### 🐛 Bug Fixes
+
+- sync relay teams, club code, relaycount, and leg swimmers with Quantum (#196) (`1b635de`)
+
+### 📝 Documentation
+
+- move AI instructions to vendor-neutral AGENTS.md and add Antigravity config (#193) (`b6b34de`)
+- slim README, move reference sections to docs/ (#191) (`8559643`)
+
+### 🔧 Chores
+
+- remove Stripe artefacts (use QuickBooks and Interac only) (#194) (`50d3e10`)
+
+### Other
+
+- Update Quantum swimstyle codes and add LSTSTYLE.en-UK config & docs (`3c3a5b2`)
+- meet-app: keep age group, relays and Final A/B on LENEX results import (#192) (`f6c5770`)
+- meet-app: Quantum custom swim style codes, event time; quantum-link skill (#190) (`4563475`)
+
 ## [0.7.2] - 2026-12-03
 
 ### 🔧 Chores
