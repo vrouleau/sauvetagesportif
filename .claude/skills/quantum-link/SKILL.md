@@ -75,3 +75,7 @@ If the file is not emptied, meet-app is not connected (restart → click **Conne
 ## Still unverified on real hardware
 
 Reaction times and backup buttons were checked only with fake replies (format from Quantum's code). Verify at a real meet: keep `quantum.log`, expect reaction times ≈ 0.6–0.8 s.
+
+## Installing custom swim styles in Quantum
+
+Copy `config/LSTSTYLE.en-UK` to `C:\SwissTiming\DRC64App\Quantum\Swimming\Defaults\LSTSTYLE.en-UK` (the same `Defaults\` folder that holds `LSTCAT.en-UK`). Restart Quantum if it is running. Quantum matches `SWIMSTYLE@code` (from `config/swimstyle-names.json`) against `StyleAbrév` and displays the 32-character `Style` name on the scoreboard.

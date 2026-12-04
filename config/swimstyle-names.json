@@ -4,92 +4,92 @@
     "500": {
       "name_fr": "50m Nage avec obstacles",
       "name_en": "50m Obstacle Swim",
-      "quantum_code": "OBS50"
+      "quantum_code": "OBS"
     },
     "501": {
       "name_fr": "100m Nage avec obstacles",
       "name_en": "100m Obstacle Swim",
-      "quantum_code": "OBS100"
+      "quantum_code": "OBS"
     },
     "503": {
       "name_fr": "200m Nage avec obstacles",
       "name_en": "200m Obstacle Swim",
-      "quantum_code": "OBS200"
+      "quantum_code": "OBS"
     },
     "504": {
       "name_fr": "50m Portage du mannequin plein",
       "name_en": "50m Manikin Carry",
-      "quantum_code": "CAR50"
+      "quantum_code": "CAR"
     },
     "505": {
       "name_fr": "100m Portage du mannequin plein",
       "name_en": "100m Manikin Carry",
-      "quantum_code": "CAR100"
+      "quantum_code": "CAR"
     },
     "506": {
       "name_fr": "50m Portage du mannequin ½plein",
       "name_en": "50m Manikin Carry (half-full)",
-      "quantum_code": "CARH50"
+      "quantum_code": "CAR"
     },
     "508": {
       "name_fr": "50m Portage du mannequin ½ plein + palmes",
       "name_en": "50m Manikin Carry with Fins (half-full)",
-      "quantum_code": "CFH50"
+      "quantum_code": "CF"
     },
     "509": {
       "name_fr": "100m Portage du mannequin plein + palmes",
       "name_en": "100m Manikin Carry with Fins",
-      "quantum_code": "CF100"
+      "quantum_code": "CF"
     },
     "510": {
       "name_fr": "100m Remorquage mannequin ½ plein + palmes",
       "name_en": "100m Manikin Tow with Fins (half-full)",
-      "quantum_code": "TFH100"
+      "quantum_code": "TF"
     },
     "511": {
       "name_fr": "100m Remorquage du mannequin palmes",
       "name_en": "100m Manikin Tow with Fins",
-      "quantum_code": "TF100"
+      "quantum_code": "TF"
     },
     "513": {
       "name_fr": "50m Remorquage mannequin ½ plein +palmes",
       "name_en": "50m Manikin Tow with Fins (half-full)",
-      "quantum_code": "TFH50"
+      "quantum_code": "TF"
     },
     "514": {
       "name_fr": "100m Sauveteur d'acier",
       "name_en": "100m Super Lifesaver",
-      "quantum_code": "SUP100"
+      "quantum_code": "SUP"
     },
     "515": {
       "name_fr": "200m Sauveteur d'acier",
       "name_en": "200m Super Lifesaver",
-      "quantum_code": "SUP200"
+      "quantum_code": "SUP"
     },
     "521": {
       "name_fr": "4m Lancer de précision",
       "name_en": "4m Precision Throw",
-      "quantum_code": "PT4"
+      "quantum_code": "PT"
     },
     "522": {
       "name_fr": "7m Lancer de précision",
       "name_en": "7m Precision Throw",
-      "quantum_code": "PT7"
+      "quantum_code": "PT"
     },
     "523": {
       "name_fr": "10m Lancer de la corde",
       "name_en": "10m Line Throw",
-      "quantum_code": "LT10"
+      "quantum_code": "LT"
     },
     "524": {
       "name_fr": "12.5m Lancer de la corde",
       "name_en": "12.5m Line Throw",
-      "quantum_code": "LT125"
+      "quantum_code": "LT"
     },
     "526": {
       "name_fr": "100m Sauvetage Combiné",
       "name_en": "100m Rescue Medley",
-      "quantum_code": "MED100"
+      "quantum_code": "MED"
     },
     "527": {
       "name_fr": "4x50m Relais Sauvetage Combiné",

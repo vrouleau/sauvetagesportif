@@ -12,6 +12,10 @@ workflow.
 
 ### Swiss Timing Quantum
 
+### Installing custom swim styles in Quantum
+
+To display bilingual lifesaving event names on the Quantum scoreboard, copy `config/LSTSTYLE.en-UK` to `C:\SwissTiming\DRC64App\Quantum\Swimming\Defaults\LSTSTYLE.en-UK` and restart Quantum if it is running. Quantum matches `SWIMSTYLE@code` (from `config/swimstyle-names.json`) against `StyleAbrév` and displays the 32-character `Style` name.
+
 - No public SDK or API. Swiss Timing only publishes user/installation manuals
   (swisstiming.com/download), not developer documentation.
 - **Software downloads**: Quantum Swimming installers and updates are hosted on
