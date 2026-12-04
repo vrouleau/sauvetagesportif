@@ -14,6 +14,13 @@ workflow.
 
 - No public SDK or API. Swiss Timing only publishes user/installation manuals
   (swisstiming.com/download), not developer documentation.
+- **Software downloads**: Quantum Swimming installers and updates are hosted on
+  the IC Control Media & Sport Helpdesk:
+  `https://support.iccmediasport.com/en-US/downloads/swiss-timing-swimming`
+  (full package e.g. `APP3480.640_Quantum_full_v6_1_24163.zip` + incremental
+  `.msi` updates e.g. `QuantumSwimming-6.1.26043.0.msi`). Note that the
+  package filenames use a `YYDDD` date code (e.g. `26043` = 2026 day 43),
+  while `QuantumSW.exe` itself reports a sequential build (e.g. `6.1.24.0`).
 - The interface this repo already implements (`splash_send.txt` /
   `splash_receive.txt`, polled every 150ms, XML payloads framed by
   `SEND NAMES;START…END` / `ASK NAMES` / `STATUS;` / `SEND RESULTS;START…END`)
