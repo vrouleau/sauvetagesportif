@@ -321,6 +321,10 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   const [quantumFolder, setQuantumFolder] = useState('C:\\quantum')
   const [quantumConnected, setQuantumConnected] = useState(false)
   const [quantumVersion, setQuantumVersion] = useState('')
+  const [sendQuantumState, setSendQuantumState] = useState<'idle' | 'sent'>('idle')
+  const [fetchQuantumState, setFetchQuantumState] = useState<'idle' | 'pending' | 'changed' | 'unchanged' | 'none'>('idle')
+  const fetchPendingRef = useRef(false)
+  const quantumFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [generating, setGenerating] = useState(false)
   const selectedHeatIdRef = useRef(selectedHeatId)
 
@@ -438,6 +442,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     api.onResult((result: { heatId: number; results: QuantumResultEntry[] }) => {
       const hid = result.heatId || selectedHeatIdRef.current
       if (!hid) return
+      let anyChanged = false
       setHeatData((prev) => {
         const lanes = (prev[hid] ?? []).map((e) => {
           const r = result.results.find((x) => x.lane === e.lane)
@@ -456,6 +461,15 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
             backupTimes: backupTimes.some(Boolean) ? backupTimes : undefined,
             reactionTime: r.reactiontime ? Math.round(r.reactiontime * 1000) : undefined,
           }
+          if (
+            updated.finalTime !== e.finalTime ||
+            updated.status !== e.status ||
+            updated.reactionTime !== e.reactionTime ||
+            JSON.stringify(updated.splitTimes) !== JSON.stringify(e.splitTimes ?? {}) ||
+            JSON.stringify(updated.backupTimes) !== JSON.stringify(e.backupTimes)
+          ) {
+            anyChanged = true
+          }
           // Save to DB immediately
           saveEntryResult(e, updated.finalTime, r.reactiontime, updated.status ?? null, updated.splitTimes)
           const db = dbApi()
@@ -465,11 +479,23 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           }
           return updated
         })
+        if (fetchPendingRef.current) {
+          fetchPendingRef.current = false
+          setFetchQuantumState(anyChanged ? 'changed' : 'unchanged')
+          if (quantumFeedbackTimerRef.current) clearTimeout(quantumFeedbackTimerRef.current)
+          quantumFeedbackTimerRef.current = setTimeout(() => setFetchQuantumState('idle'), 2500)
+        }
         return { ...prev, [hid]: lanes }
       })
     })
 
     api.onResultsNotFound?.(() => {
+      if (fetchPendingRef.current) {
+        fetchPendingRef.current = false
+        setFetchQuantumState('none')
+        if (quantumFeedbackTimerRef.current) clearTimeout(quantumFeedbackTimerRef.current)
+        quantumFeedbackTimerRef.current = setTimeout(() => setFetchQuantumState('idle'), 2500)
+      }
       alert('Quantum : aucun résultat pour cette série (pas encore chronométrée ?).')
     })
 
@@ -1120,10 +1146,14 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       swimstyleCode: selectedEvent.quantumCode,
       entries: currentEntries,
     })
+    setSendQuantumState('sent')
+    setTimeout(() => setSendQuantumState('idle'), 2000)
   }
 
   function handleFetchFromQuantum() {
     if (!selectedPair || !selectedEvent) return
+    fetchPendingRef.current = true
+    setFetchQuantumState('pending')
     quantumApi()?.askResults(selectedEvent.id, selectedPair.heat.id)
   }
 
@@ -1398,7 +1428,12 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         <button
           onClick={handleSendToQuantum}
           disabled={!selectedPair || !quantumConnected || isSelectedHeatValidated}
-          className="border border-blue-600 bg-blue-800 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-default px-2 py-0 text-xs font-medium"
+          title="Envoyer/activer cette série dans Quantum (utile après avoir modifié les couloirs/athlètes ou pour sauter directement à cette série)"
+          className={`border px-2 py-0 text-xs font-medium disabled:opacity-40 disabled:cursor-default transition-colors ${
+            sendQuantumState === 'sent'
+              ? 'border-green-500 bg-green-700 text-white'
+              : 'border-blue-600 bg-blue-800 hover:bg-blue-700'
+          }`}
         >
           → Quantum
         </button>
@@ -1406,7 +1441,17 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           onClick={handleFetchFromQuantum}
           disabled={!selectedPair || !quantumConnected || isSelectedHeatValidated}
           title="Récupérer les résultats de cette série dans Quantum (aussi automatique quand la série devient officielle dans Quantum)"
-          className="border border-blue-600 bg-blue-800 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-default px-2 py-0 text-xs font-medium"
+          className={`border px-2 py-0 text-xs font-medium disabled:opacity-40 disabled:cursor-default transition-colors ${
+            fetchQuantumState === 'changed'
+              ? 'border-green-500 bg-green-700 text-white'
+              : fetchQuantumState === 'unchanged'
+                ? 'border-slate-400 bg-slate-600 text-white'
+                : fetchQuantumState === 'none'
+                  ? 'border-amber-500 bg-amber-700 text-white'
+                  : fetchQuantumState === 'pending'
+                    ? 'border-blue-400 bg-blue-600 text-white'
+                    : 'border-blue-600 bg-blue-800 hover:bg-blue-700'
+          }`}
         >
           ← Quantum
         </button>
