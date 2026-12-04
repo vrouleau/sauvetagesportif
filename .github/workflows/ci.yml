@@ -7,6 +7,76 @@ on:
     branches: [main]
 
 jobs:
+  # ─── Agent Config: Drift Check ────────────────────────────────────────────
+  agent-config-check:
+    name: Agent Config — Drift Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify dual Claude Code + Antigravity invariants
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, subprocess, sys, re
+
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          errors = []
+
+          skills_json = Path(".agents/skills.json")
+          if not skills_json.is_file():
+              errors.append(".agents/skills.json: missing")
+          else:
+              data = json.loads(skills_json.read_text(encoding="utf-8"))
+              paths = [e.get("path") for e in data.get("entries", [])]
+              if ".claude/skills" not in paths:
+                  errors.append(".agents/skills.json: must include '.claude/skills' in entries")
+
+          for p in tracked:
+              path = Path(p)
+              if path.name == "CLAUDE.md":
+                  content = path.read_text(encoding="utf-8").strip()
+                  if content != "@AGENTS.md":
+                      errors.append(f"{p}: must contain only '@AGENTS.md' (put rules in AGENTS.md)")
+                  sibling = path.with_name("AGENTS.md")
+                  if not sibling.is_file():
+                      errors.append(f"{p}: missing sibling {sibling.as_posix()}")
+              if path.name == "GEMINI.md":
+                  errors.append(f"{p}: do not commit GEMINI.md; use AGENTS.md instead")
+              if p.startswith(".agents/skills/"):
+                  errors.append(f"{p}: put skills in .claude/skills/ (shared via .agents/skills.json), not .agents/skills/")
+
+          for skill_dir in sorted(Path(".claude/skills").iterdir()):
+              if not skill_dir.is_dir():
+                  continue
+              skill_md = skill_dir / "SKILL.md"
+              if not skill_md.is_file():
+                  errors.append(f"{skill_dir.as_posix()}: missing SKILL.md")
+                  continue
+              text = skill_md.read_text(encoding="utf-8")
+              m = re.match(r"^---\r?\n(.*?)\r?\n---\r?\n", text, re.S)
+              if not m:
+                  errors.append(f"{skill_md.as_posix()}: missing YAML frontmatter (required by Antigravity)")
+                  continue
+              fm = m.group(1)
+              name_m = re.search(r"^name:[ \t]*(.+)$", fm, re.M)
+              desc_m = re.search(
+                  r"^description:(?:[ \t]+(?![>|])(\S.*)|[ \t]*(?:[>|][-+]?)?[ \t]*\r?\n[ \t]+(\S.*))$",
+                  fm,
+                  re.M,
+              )
+              desc_val = ((desc_m.group(1) or desc_m.group(2)).strip().strip("'\"") if desc_m else "")
+              if not name_m or name_m.group(1).strip().strip("'\"") != skill_dir.name:
+                  errors.append(f"{skill_md.as_posix()}: frontmatter 'name' must match folder '{skill_dir.name}'")
+              if not desc_val:
+                  errors.append(f"{skill_md.as_posix()}: frontmatter 'description' must be non-empty")
+
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          print("Agent config check passed.")
+          PY
+
   # ─── Meet App: Unit Tests ─────────────────────────────────────────────────
   meet-app-test:
     name: Meet App — Unit Tests

@@ -7,7 +7,7 @@ argument-hint: "[pg] [vitest file or -t pattern]"
 
 # Run meet-app tests
 
-Arguments: `$ARGUMENTS`
+Arguments: `$ARGUMENTS` (or options specified in the user's prompt)
 
 ## Steps
 1. `cd packages/meet-app`.
@@ -25,7 +25,7 @@ Arguments: `$ARGUMENTS`
 - `pg` argument: confirm Postgres is reachable first and fail loudly if not, instead of silently skipping.
 
 ## Notes
-- Do NOT launch the Electron app from the Claude Code terminal (`ELECTRON_RUN_AS_NODE=1` crashes it).
+- Do NOT launch the Electron app from an AI agent / Electron IDE terminal where `ELECTRON_RUN_AS_NODE=1` is set (`ELECTRON_RUN_AS_NODE=1` crashes it).
 - Test files: `heat-generation`, `gbin`, `lenex`, `schema`, `smb`, `meetvalues`, `timing-scan`, `concurrency`, `splash-schema-contract`, `age-group-rules`, `swimstyle-ranges`.
 
 More: `pg-testing.md` (Postgres parity/concurrency tests, native Windows Postgres on port 5433).

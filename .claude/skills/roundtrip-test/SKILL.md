@@ -7,7 +7,7 @@ argument-hint: "[--type pool|beach] [--clubs N] [--athletes N] [--dsq-pct N] [--
 
 # End-to-end synthetic meet round-trip
 
-Arguments: `$ARGUMENTS` (defaults: `--type pool --clubs 12 --athletes 300 --dsq-pct 5`; pass `--seed` for reproducibility). Reference: root `README.md` → "End-to-end test with a large meet", and the `lxf-roundtrip` skill.
+Arguments: `$ARGUMENTS`, or options specified in the user's prompt (defaults: `--type pool --clubs 12 --athletes 300 --dsq-pct 5`; pass `--seed` for reproducibility). Reference: root `README.md` → "End-to-end test with a large meet", and the `lxf-roundtrip` skill.
 
 **Honest scope**: heat generation, qualification/finals seeding, and the LXF import/export menus are meet-app GUI/TypeScript only — they cannot be scripted. This skill automates what can be (file generation, results fill, verification) and gives the user exact prompts for the rest. Tell the user which steps need them; don't pretend to have run GUI steps.
 
@@ -27,6 +27,6 @@ Arguments: `$ARGUMENTS` (defaults: `--type pool --clubs 12 --athletes 300 --dsq-
 7. **Verify in team-app**: Organizer → *Importer résultats* with that file (or, if a running test stack exists on `http://127.0.0.1:8000`, upload via the API). Check: results archived as a historical meet, relay history present in `relays`/`relayspos`, club PINs regenerated, current meet reset.
 
 ## Report
-Per step: done by me / needs user / blocked, plus anything suspicious (rows with no heat, DSQ codes missing, athletes without results, relay results absent, swimstyle warnings on import). For automated regression coverage instead of a manual run, point to `/team-tests` and `/meet-tests` (LXF round-trip unit tests live in `test_meet_course_roundtrip.py` and `lenex.test.ts`).
+Per step: done by me / needs user / blocked, plus anything suspicious (rows with no heat, DSQ codes missing, athletes without results, relay results absent, swimstyle warnings on import). For automated regression coverage instead of a manual run, point to the `team-tests` and `meet-tests` skills (LXF round-trip unit tests live in `test_meet_course_roundtrip.py` and `lenex.test.ts`).
 
 More: `generate-results.md` (generate_results.py details, default DB detection, fixtures).

@@ -7,7 +7,7 @@ argument-hint: "<path/to/team.db> [plan.csv]"
 
 # Deduplicate team-app athletes
 
-Arguments: `$ARGUMENTS` — a team-app SQLite DB (a backup/export, **never** the live dev volume) and optionally an existing plan CSV. If no DB path is given, ask for one.
+Arguments: `$ARGUMENTS` (or options specified in the user's prompt) — a team-app SQLite DB (a backup/export, **never** the live dev volume) and optionally an existing plan CSV. If no DB path is given, ask for one.
 
 Scripts (repo `scripts/`): `audit_duplicate_athletes.py`, `merge_duplicate_athletes.py`. Both open the input DB **read-only**.
 

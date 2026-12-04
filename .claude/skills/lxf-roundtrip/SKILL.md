@@ -11,7 +11,7 @@ description: How LENEX (.lxf) data flows between meet-app and team-app — meet 
 | Entries | team-app (Organizer → Télécharger LXF) | meet-app (File → Importer LENEX) | Clubs, athletes, registrations, entry times |
 | Results | meet-app (File → Exporter résultats) | team-app (Organizer → Importer résultats) | Athletes + final times → archived as historical meet |
 
-The meet can be set up in either app (team-app → create meet → entries → export → meet-app → heats → run). Organizer import of results also closes the meet cycle: resets current meet (admin and organizer paths), regenerates club PINs, clears organizer role. Empty meet state is supported — self-invite shows "no meet planned". See `docs/MEET_RESET_BEHAVIOR.md`, `docs/LENEX_EXPORT_MATRIX.md`, and `packages/team-app/CLAUDE.md`.
+The meet can be set up in either app (team-app → create meet → entries → export → meet-app → heats → run). Organizer import of results also closes the meet cycle: resets current meet (admin and organizer paths), regenerates club PINs, clears organizer role. Empty meet state is supported — self-invite shows "no meet planned". See `docs/MEET_RESET_BEHAVIOR.md`, `docs/LENEX_EXPORT_MATRIX.md`, and `packages/team-app/AGENTS.md`.
 
 ## Meet-level fields: one shared map
 `config/lenex-meet-fields.json` is the single source of truth for where each meet editor field (MEETVALUES key) travels. **Add a field there, not in code.**
@@ -44,6 +44,6 @@ Relay teams travel as `RELAY`/`RELAYPOSITION` with `ENTRY@entrytime`; HC = `ENTR
 - LENEX `GENDER` enum is `ALL|M|F|MIXED`. Old exports wrote `X` for Mixed; still accepted on import.
 - LXF files keep the French swimstyle name (Splash expects it).
 - Meet type auto-detected on import (see `beach-meet` skill).
-- Synthetic round-trip testing: see the `/roundtrip-test` skill.
+- Synthetic round-trip testing: see the `roundtrip-test` skill.
 
 More detail: `meet-app-details.md` (importLenex/export specifics), `team-app-lifecycle.md` (meet lifecycle, reset, meet_type, swimstyle catalog, MEETVALUES/course helpers).
