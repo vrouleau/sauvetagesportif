@@ -231,4 +231,4 @@ Pushing the tag triggers the [Release CI](.github/workflows/release.yml) which b
 | Masters transfer (Splash script) | [docs/MASTERS_TRANSFER.md](docs/MASTERS_TRANSFER.md) |
 | ILS competition reference | [docs/ILS_COMPETITION_REFERENCE.md](docs/ILS_COMPETITION_REFERENCE.md) |
 | Timing console integration | [docs/TIMING_CONSOLE_INTEGRATION.md](docs/TIMING_CONSOLE_INTEGRATION.md) |
-| Shared config files | [config/CLAUDE.md](config/CLAUDE.md) |
+| Shared config files | [config/AGENTS.md](config/AGENTS.md) |

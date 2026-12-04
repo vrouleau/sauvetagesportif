@@ -7,9 +7,9 @@ argument-hint: "[unit | integration | keep | skip-stack] [pytest -k expr or path
 
 # Run team-app tests
 
-Tests live in `packages/team-app/tests/`. Integration tests need Docker and are meant to run from a **WSL terminal** on the user's Windows machine (repo at `/mnt/c/Users/eoivnru/Documents/MeetManager/sauvetagesportif`). This Claude session may be a Linux container with no Docker: check first with `docker info`; if Docker is unavailable, run only the unit tests and say integration tests could not run.
+Tests live in `packages/team-app/tests/`. Integration tests need Docker and are meant to run from a **WSL terminal** on the user's Windows machine (repo under `/mnt/c/<path-to-repo>/sauvetagesportif`). This agent session may run in a sandbox or Linux container with no Docker: check first with `docker info`; if Docker is unavailable, run only the unit tests and say integration tests could not run.
 
-Arguments: `$ARGUMENTS`
+Arguments: `$ARGUMENTS` (or options specified in the user's prompt)
 
 ## Modes
 | Arg | Command (from `packages/team-app/`) |

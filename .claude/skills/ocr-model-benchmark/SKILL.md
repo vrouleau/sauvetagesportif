@@ -25,14 +25,14 @@ description: How to choose and change the Gemini model used for timing-sheet OCR
    npm rebuild better-sqlite3 && npm run bench:ocr -- --db <path>/timing_scans.sqlite --limit 50 --models ...
    ```
    Useful flags: `--repeat 3` (run-to-run stability), `--thinking-budget 0` (thinking off on 2.5 models; default = identical to production), `--limit/--seed`, `--out DIR`.
-   After a DB run, `npm rebuild better-sqlite3` is for system Node; run `npm run rebuild` before `npm run dev` again (see meet-app CLAUDE.md).
+   After a DB run, `npm rebuild better-sqlite3` is for system Node; run `npm run rebuild` before `npm run dev` again (see `packages/meet-app/AGENTS.md`).
 3. Read the table: `sheets✓`/`times✓` (exact to the hundredth), `unclear` (model abstained → safe, operator is asked), **`WRONG`** (confident but incorrect → silent bad result, the number to minimise), p50/p95 latency, tokens, `$/1000 sheets`. `results.csv` lists every misread for eyeballing the images.
 
 ### Decision rule
 - Prefer the model with the lowest WRONG rate; among near-equals, lower latency, then cost.
 - A candidate must not regress WRONG vs. current primary. Slight increase in `unclear` is acceptable.
 - Thinking models: tokens used for thinking count against `maxOutputTokens` (1000) and are billed as output; if a 2.5 Flash answer comes back empty/truncated, that's why — compare with `--thinking-budget 0`.
-- To switch: edit `DEFAULT_ATTEMPTS` (and the `ocr-fallback` test), update the model lines in `.claude/skills/ocr-scanning/SKILL.md` ("Gemini OCR") and `packages/meet-app/CLAUDE.md` (`ocrGemini.ts` / `ocrFallback.ts` lines).
+- To switch: edit `DEFAULT_ATTEMPTS` (and the `ocr-fallback` test), update the model lines in `.claude/skills/ocr-scanning/SKILL.md` ("Gemini OCR") and `packages/meet-app/AGENTS.md` (`ocrGemini.ts` / `ocrFallback.ts` lines).
 
 ### Script internals
 `packages/meet-app/scripts/benchmark-ocr.ts` is standalone (no Electron): imports only `CHRONO_PROMPT` / `parseChronoTimes` from `blankTimingSheet.ts`, mirrors `generate()` in `ocrGemini.ts`, retries 429/5xx with backoff, interleaves models per sheet so outages hit all evenly. `GEMINI_BASE_URL` overrides the endpoint (useful for a local mock when testing the script offline). Keep its request shape in sync with `ocrGemini.ts` if that changes.

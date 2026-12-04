@@ -16,8 +16,8 @@ All test commands run from a **WSL terminal**. The test suite is in `tests/`.
 ### Standard run (let pytest manage the stack)
 
 ```bash
-# In WSL terminal
-cd /mnt/c/Users/eoivnru/Documents/MeetManager/sauvetagesportif/packages/team-app
+# In WSL terminal (under /mnt/c/<path-to-repo>/sauvetagesportif)
+cd packages/team-app
 pip install -r tests/requirements-test.txt   # first time: pytest + requests
 python3 -m pytest tests/ -v
 ```

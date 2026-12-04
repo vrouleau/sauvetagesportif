@@ -5,7 +5,7 @@ description: Database column encoding conventions shared by meet-app (SQLite and
 
 # Splash column encoding
 
-meet-app stores every Splash column **the way Splash does** — Splash reads our rows directly on a shared Postgres database (see `packages/meet-app/CLAUDE.md`, "Splash's encoding"). Schema reference: `config/splash-pg-schema.sql`, seed rows: `config/splash-pg-seed.sql`.
+meet-app stores every Splash column **the way Splash does** — Splash reads our rows directly on a shared Postgres database (see `packages/meet-app/AGENTS.md`, "Splash's encoding"). Schema reference: `config/splash-pg-schema.sql`, seed rows: `config/splash-pg-seed.sql`.
 
 | Column | Encoding |
 |---|---|

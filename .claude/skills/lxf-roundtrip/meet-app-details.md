@@ -3,11 +3,11 @@
 ### LXF round-trip details
 
 **Import (`importLenex`):**
-- Swimstyle id guard (`file:import-lenex` handler, runs before the DB wipe): ids outside `config/swimstyle-ranges.json` (pool 500-531 / beach 601-624) → confirmation dialog; pool+beach mixed → refused. See `config/CLAUDE.md`.
+- Swimstyle id guard (`file:import-lenex` handler, runs before the DB wipe): ids outside `config/swimstyle-ranges.json` (pool 500-531 / beach 601-624) → confirmation dialog; pool+beach mixed → refused. See `config/AGENTS.md`.
 - Loads team-app's `.swimstyles` zip dotfile (full style catalog, incl. styles no event uses) before the events; an event's own SWIMSTYLE still wins
 - Remaps `swimstyleid` via `uniqueid` attribute (Splash uses internal auto-increment IDs in MDB but canonical 5xx UIDs in Lenex)
 - Break/pause events (`internalevent="T"`) get Splash's round `11`; other rounds map LENEX ↔ Splash codes via `rounds.ts`
-- Meet editor fields (`applyMeetLevelFields`): every field mapped by `config/lenex-meet-fields.json` (`lenexMeetFields.ts`, shared with team-app — see `config/CLAUDE.md`), read from Splash's own places (MEET attributes, POOL, FACILITY, QUALIFY, CONTACT, FEES) plus the `.meetvalues` dotfile's heat settings; lanes fall back to the first SESSION's. Mirrored into `MeetName/MeetCity/MeetNation/MeetCourse/MeetOrganizer(Url)/PoolLaneMin/Max`. A structure import takes them all; an entries import into an existing meet fills only the empty ones (locally edited values kept — it used to skip them all, #110). AGEDATE is always synced.
+- Meet editor fields (`applyMeetLevelFields`): every field mapped by `config/lenex-meet-fields.json` (`lenexMeetFields.ts`, shared with team-app — see `config/AGENTS.md`), read from Splash's own places (MEET attributes, POOL, FACILITY, QUALIFY, CONTACT, FEES) plus the `.meetvalues` dotfile's heat settings; lanes fall back to the first SESSION's. Mirrored into `MeetName/MeetCity/MeetNation/MeetCourse/MeetOrganizer(Url)/PoolLaneMin/Max`. A structure import takes them all; an entries import into an existing meet fills only the empty ones (locally edited values kept — it used to skip them all, #110). AGEDATE is always synced.
 - Session course = `SESSION@course`, else `MEET@course`, else LCM (was always LCM). New sessions created in the app take the meet's course.
 - Auto-detects `MEET_TYPE` from swim style IDs: if any `swimstyleid >= 600` → `BEACH`, else `POOL` (only when not already set)
 

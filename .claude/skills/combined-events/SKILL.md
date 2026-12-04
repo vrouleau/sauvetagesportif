@@ -8,7 +8,7 @@ description: Combined events / cumulative point standings in meet-app (combinedE
 Auto-generated XML in `bsglobal` defining cumulative point standings per age/gender category.
 
 - **Implementation**: `src/main/combinedEvents.ts` — called from `db.ts` after event/agegroup CRUD
-- **Config**: `../../config/combined-events-config.json` (see `config/CLAUDE.md` at repo root)
+- **Config**: `../../config/combined-events-config.json` (see `config/AGENTS.md` at repo root)
 
 ### Prelim/Final resolution
 
@@ -42,7 +42,7 @@ printed "Liste des résultats" report (medals) reads its rank order from.
 
 ## Combined Events
 
-Meet-app only (`src/main/combinedEvents.ts`, see `packages/meet-app/CLAUDE.md`)
+Meet-app only (`src/main/combinedEvents.ts`, see `packages/meet-app/AGENTS.md`)
 — generates cumulative point-standings XML from `config/combined-events-config.json`
 in meet-app's own `bsglobal`. team-app had a Python port (`combined_events.py`)
 until 2026-06-16, when it was swapped for `point_scores.py` (a different,
