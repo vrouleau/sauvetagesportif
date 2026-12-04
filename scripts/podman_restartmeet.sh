@@ -53,7 +53,6 @@ podman run -d --pod sauvetage-pod \
   -e RESEND_FROM_EMAIL="${RESEND_FROM_EMAIL:-noreply@example.com}" \
   -e APP_BASE_URL="${APP_BASE_URL:-http://localhost}" \
   -e SECRET_KEY="${SECRET_KEY}" \
-  -e STRIPE_API_KEY="${STRIPE_API_KEY:-}" \
   -e SUPPORT_EMAIL="${SUPPORT_EMAIL:-}" \
   -e TURNSTILE_SECRET_KEY="${TURNSTILE_SECRET_KEY:-}" \
   -v appdata:/app/data:Z \

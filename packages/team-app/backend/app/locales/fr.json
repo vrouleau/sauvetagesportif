@@ -187,7 +187,6 @@
   "email.invite.team.subject": "Invitation — {meet}",
   "email.invite.team.deadline": "<p style=\"color:#c00;font-weight:bold\">⚠️ Date limite d'inscription : {date}. Après cette date, vous ne pourrez plus accéder au portail d'inscription.</p>",
   "email.invite.team.body": "<p>Bonjour,</p><p>Vous êtes invité(e) à inscrire les athlètes de votre équipe <strong>{club}</strong> à la compétition <strong>{meet}</strong>{organized_by}.</p>{deadline}<p><strong>Marche à suivre :</strong></p><ol><li><strong>Récupérer votre NIP.</strong> Cliquer sur le lien sécurisé ci-dessous pour afficher votre NIP. <em>Le lien est à usage unique et expire dans 7 jours — prenez le NIP en note immédiatement, il ne pourra plus être affiché par la suite.</em><br><a href=\"{secret_url}\">{secret_url}</a></li><li><strong>Ouvrir le portail d'inscription</strong> à l'adresse <a href=\"{base_url}\">{base_url}</a> et se connecter avec le NIP de votre équipe.</li><li><strong>Inscrire vos athlètes.</strong> Sélectionner un athlète, cocher les épreuves, choisir la catégorie (15-18 / Open / Masters) et ajuster le temps d'inscription si nécessaire. Répéter pour chaque athlète à inscrire.</li></ol><p>Bonne compétition!</p>",
-  "invoice.stripe.registrations": "Inscriptions",
   "invoice.line_fallback": "Inscription",
   "invoice.pdf_filename": "facture_{no}.pdf",
 
