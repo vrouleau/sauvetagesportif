@@ -29,7 +29,6 @@ export default function Organizer() {
   const [meetInfo, setMeetInfo] = useState(null)
   const [clubs, setClubs] = useState([])
   const [checked, setChecked] = useState({})
-  const [stripeStatus, setStripeStatus] = useState(null)
   const [msg, setMsg] = useState('')
   const [msgError, setMsgError] = useState(false)
   const [showImportConfirm, setShowImportConfirm] = useState(false)
@@ -38,7 +37,7 @@ export default function Organizer() {
   const importResultsRef = useRef(null)
   const isAdmin = localStorage.getItem('role') === 'admin'
 
-  useEffect(() => { loadMeetInfo(); loadClubs(); loadStripeStatus() }, [])
+  useEffect(() => { loadMeetInfo(); loadClubs() }, [])
 
   async function loadMeetInfo() {
     const r = await api.get('/meet-info')
@@ -49,29 +48,6 @@ export default function Organizer() {
     const r = await api.get('/clubs')
     const orgId = parseInt(localStorage.getItem('club_id') || '0')
     setClubs(r.data.filter(c => c.id !== orgId))
-  }
-
-  async function loadStripeStatus() {
-    try {
-      const r = await api.get('/stripe/status')
-      setStripeStatus(r.data)
-    } catch { setStripeStatus({ configured: false, connected: false }) }
-  }
-
-  async function connectStripe() {
-    try {
-      const r = await api.post('/stripe/connect', {})
-      window.location.href = r.data.url
-    } catch (e) { setMsg(e.detail || e.message || 'Error') }
-  }
-
-  async function disconnectStripe() {
-    if (!confirm(lang === 'fr' ? 'Déconnecter Stripe ?' : 'Disconnect Stripe?')) return
-    try {
-      await api.post('/stripe/disconnect', {})
-      setStripeStatus({ connected: false })
-      setMsg(lang === 'fr' ? 'Stripe déconnecté' : 'Stripe disconnected')
-    } catch (e) { setMsg(e.message || 'Error') }
   }
 
   // After an admin closes a meet, the stored meet_id still points at it and
@@ -300,9 +276,8 @@ export default function Organizer() {
   }
 
   // Send invoices to the checked clubs that have an email, one request per
-  // club. `channel` is 'email' (HTML + PDF with Interac instructions) or
-  // 'stripe' (Stripe-hosted invoice). Both bump the same per-club send count.
-  async function sendSelectedInvoices(channel) {
+  // club (HTML + PDF with Interac instructions).
+  async function sendSelectedInvoices() {
     const ids = selectedSendableIds()
     if (!ids.length) return
     if (!confirm(t.confirm_send_invoices(ids.length))) return
@@ -312,8 +287,7 @@ export default function Organizer() {
     const failures = []
     for (const id of ids) {
       try {
-        if (channel === 'stripe') await api.post(`/clubs/${id}/invoice`, { lang })
-        else await api.post(`/clubs/${id}/send-invoice-email`, { lang })
+        await api.post(`/clubs/${id}/send-invoice-email`, { lang })
         sentIds.push(id)
       } catch (e) {
         failures.push({ name: clubName(id), reason: errorReason(e) })
@@ -321,7 +295,7 @@ export default function Organizer() {
     }
     // Emailed invoices go out in the organizer's name: send them one summary
     // listing the whole batch. Best-effort — the invoices themselves are sent.
-    if (channel === 'email' && sentIds.length) {
+    if (sentIds.length) {
       try {
         await api.post('/invoices/notify-organizer', { club_ids: sentIds, lang })
       } catch (e) {
@@ -330,7 +304,7 @@ export default function Organizer() {
     }
     setChecked({})
     loadClubs()
-    setMsg(summarizeSendResult(sentIds.length, t.stripe_invoices_sent, failures))
+    setMsg(summarizeSendResult(sentIds.length, t.invoices_sent, failures))
   }
 
   async function downloadSelectedPdfZip() {
@@ -384,9 +358,6 @@ export default function Organizer() {
   // becomes non-selectable.
   const checkedCount = selectableClubs.filter(c => checked[c.id]).length
   const sendableCount = selectableClubs.filter(c => checked[c.id] && hasEmail(c)).length
-  // No STRIPE_API_KEY on the server (or status not loaded yet): no Stripe buttons at all.
-  const stripeConfigured = !!stripeStatus?.configured
-  const stripeConnected = stripeConfigured && !!stripeStatus?.connected
 
   function statusText(c) {
     const parts = []
@@ -414,11 +385,6 @@ export default function Organizer() {
           </span>
         )}
         <div className="flex-1" />
-        {/* Stripe status (passive indicator only — the connect/disconnect
-            control lives in the actions bar below) */}
-        {stripeConnected && (
-          <span className="text-xs text-green-700">✓ Stripe</span>
-        )}
         {/* Closure date */}
         {/* Closure date (read-only, set via meet config) */}
         {meetInfo?.closure_date && (
@@ -448,17 +414,10 @@ export default function Organizer() {
             </button>
             <QuickBooksExport clubIds={selectedActionableIds()}
               onMessage={(m, isError) => { setMsgError(isError); setMsg(m) }} />
-            <button onClick={() => sendSelectedInvoices('email')} disabled={!sendableCount}
+            <button onClick={sendSelectedInvoices} disabled={!sendableCount}
               className="text-white px-3 py-1 rounded text-xs disabled:opacity-50 bg-teal-600 hover:bg-teal-700">
               {t.send_pdf_btn} {sendableCount > 0 && `(${sendableCount})`}
             </button>
-            {stripeConfigured && (
-              <button onClick={() => sendSelectedInvoices('stripe')} disabled={!stripeConnected || !sendableCount}
-                title={stripeConnected ? undefined : t.stripe_connect_first}
-                className="text-white px-3 py-1 rounded text-xs disabled:opacity-50 bg-blue-600 hover:bg-blue-700">
-                {t.send_stripe_btn} {stripeConnected && sendableCount > 0 && `(${sendableCount})`}
-              </button>
-            )}
           </>
         )}
         <div className="w-px h-4 bg-gray-300" />
@@ -480,25 +439,6 @@ export default function Organizer() {
           className="px-3 py-1 bg-gray-500 text-white text-xs rounded hover:bg-gray-600">
           {lang === 'fr' ? 'Fermer sans résultats' : 'Close without results'}
         </button>
-        {stripeConfigured && (
-          <>
-            <div className="w-px h-4 bg-gray-300" />
-            {/* Single Stripe toggle: connect when disconnected, disconnect when
-                connected — replaces the old ambiguous "Disconnect" link and the
-                separate connect link that used to sit in the toolbar. */}
-            {stripeConnected ? (
-              <button onClick={disconnectStripe}
-                className="px-3 py-1 bg-red-600 text-white text-xs rounded hover:bg-red-700">
-                {t.stripe_disconnect_btn}
-              </button>
-            ) : (
-              <button onClick={connectStripe}
-                className="px-3 py-1 bg-purple-600 text-white text-xs rounded hover:bg-purple-700">
-                {t.stripe_connect_btn}
-              </button>
-            )}
-          </>
-        )}
         <div className="flex-1" />
         {msg && <span className={`text-xs max-w-xl truncate ${msgError ? 'text-red-600' : 'text-green-700'}`} title={msg}>{msg}</span>}
       </div>

@@ -20,7 +20,6 @@ docker compose up -d     # builds images, starts DB + backend + frontend
 | `SECRET_KEY` | Session encryption — **change this** | `change-me-to-a-random-string` |
 | `ADMIN_PIN` | Admin login PIN | `314159` |
 | `RESEND_API_KEY` | Email delivery (optional) | empty |
-| `STRIPE_API_KEY` | Invoice generation (optional) | empty |
 | `TURNSTILE_SITE_KEY` / `_SECRET_KEY` | Cloudflare CAPTCHA (optional) | empty |
 
 **Common operations:**

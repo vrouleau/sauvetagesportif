@@ -187,7 +187,6 @@
   "email.invite.team.subject": "Invitation — {meet}",
   "email.invite.team.deadline": "<p style=\"color:#c00;font-weight:bold\">⚠️ Entry deadline: {date}. After this date, you will no longer be able to access the registration portal.</p>",
   "email.invite.team.body": "<p>Hello,</p><p>You are invited to register the athletes of your team <strong>{club}</strong> for <strong>{meet}</strong>{organized_by}.</p>{deadline}<p><strong>How to proceed:</strong></p><ol><li><strong>Get your PIN.</strong> Click the secure link below to reveal your PIN. <em>The link can only be used once and expires in 7 days — write the PIN down immediately, it will not be shown again.</em><br><a href=\"{secret_url}\">{secret_url}</a></li><li><strong>Open the registration portal</strong> at <a href=\"{base_url}\">{base_url}</a> and log in with your team's PIN.</li><li><strong>Register your athletes.</strong> Pick an athlete, check the events, select the category (15-18 / Open / Masters) and adjust the entry time if needed. Repeat for every athlete you want to register.</li></ol><p>Good luck!</p>",
-  "invoice.stripe.registrations": "Registrations",
   "invoice.line_fallback": "Registration",
   "invoice.pdf_filename": "invoice_{no}.pdf",
 
