@@ -1094,6 +1094,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         swimstyleName: ev.nameEn,
         swimstyleId: ev.swimstyleId ?? undefined,
         swimstyleCode: ev.quantumCode,
+        relayCount: ev.relaycount,
         heats: ev.heats.map((h, hi) => ({
           heatId: h.id,
           heatNumber: h.number,
@@ -1101,15 +1102,16 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           heatOrder: hi + 1,
           entries: (heatData[h.id] ?? h.entries).map((e) => ({
             lane: e.lane,
-            athleteId: e.athleteId,
+            athleteId: e.athleteId || e.relayId || 0,
             lastName: e.lastName,
             firstName: e.firstName,
-            birthdate: `${e.birthYear}-01-01`,
+            birthdate: e.birthYear > 0 ? `${e.birthYear}-01-01` : undefined,
             gender: ev.gender,
             nation: e.nation,
             clubCode: e.clubCode,
             clubName: e.clubName,
             entryTime: e.entryTime,
+            relayMembers: e.relayMembers,
           })),
         })),
       }))
@@ -1122,15 +1124,16 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     if (!api) return
     const currentEntries = (heatData[selectedHeatId!] ?? []).map((e) => ({
       lane: e.lane,
-      athleteId: e.athleteId,
+      athleteId: e.athleteId || e.relayId || 0,
       lastName: e.lastName,
       firstName: e.firstName,
-      birthdate: `${e.birthYear}-01-01`,
+      birthdate: e.birthYear > 0 ? `${e.birthYear}-01-01` : undefined,
       gender: selectedEvent.gender,
       nation: e.nation,
       clubCode: e.clubCode,
       clubName: e.clubName,
       entryTime: e.entryTime,
+      relayMembers: e.relayMembers,
     }))
     api.activateHeat({
       eventId: selectedEvent.id,
@@ -1144,6 +1147,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       swimstyleName: selectedEvent.nameEn,
       swimstyleId: selectedEvent.swimstyleId ?? undefined,
       swimstyleCode: selectedEvent.quantumCode,
+      relayCount: selectedEvent.relaycount,
       entries: currentEntries,
     })
     setSendQuantumState('sent')
