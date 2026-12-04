@@ -48,6 +48,7 @@ export interface ScheduleEvent {
   swimstyleId?: number
   /** Short code of the matching custom swim style in Quantum (SWIMSTYLE@code) */
   swimstyleCode?: string
+  relayCount?: number
   heats: Array<{
     heatId: number
     heatNumber: number
@@ -69,6 +70,7 @@ export interface ActiveHeat {
   swimstyleName?: string
   swimstyleId?: number
   swimstyleCode?: string
+  relayCount?: number
   entries: ScheduleEntry[]
 }
 
@@ -105,12 +107,12 @@ const xmlAttr = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').
  *  the event id when the event has no swim style. relaycount stays 1: relay
  *  heats are sent as plain ENTRY/ATHLETE rows, not LENEX relay entries. */
 export function swimstyleXml(
-  s: { eventId: number | string; distance: number; swimstyleName?: string; swimstyleId?: number; swimstyleCode?: string },
+  s: { eventId: number | string; distance: number; relayCount?: number; swimstyleName?: string; swimstyleId?: number; swimstyleCode?: string },
   indent: string,
 ): string {
   const code = s.swimstyleCode ? ` code="${xmlAttr(s.swimstyleCode)}"` : ''
   if (!(s.distance > 0)) return `${indent}<SWIMSTYLE stroke="UNKNOWN"${code} />`
-  return `${indent}<SWIMSTYLE distance="${s.distance}" relaycount="1" swimstyleid="${s.swimstyleId ?? s.eventId}"` +
+  return `${indent}<SWIMSTYLE distance="${s.distance}" relaycount="${s.relayCount ?? 1}" swimstyleid="${s.swimstyleId ?? s.eventId}"` +
     ` name="${xmlAttr(s.swimstyleName ?? '')}" stroke="UNKNOWN"${code} />`
 }
 
@@ -333,7 +335,7 @@ export class QuantumBridge {
       eventId: ev.eventId, eventNumber: ev.eventNumber, heatId: h.heatId, heatNumber: h.heatNumber,
       gender: ev.gender, distance: ev.distance, round: ev.round, swimstyleName: ev.swimstyleName,
       daytime: ev.daytime,
-      swimstyleId: ev.swimstyleId, swimstyleCode: ev.swimstyleCode,
+      swimstyleId: ev.swimstyleId, swimstyleCode: ev.swimstyleCode, relayCount: ev.relayCount,
       entries: h.entries,
     }
   }
