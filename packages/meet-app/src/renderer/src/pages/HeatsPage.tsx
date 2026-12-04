@@ -1111,6 +1111,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
             clubCode: e.clubCode,
             clubName: e.clubName,
             entryTime: e.entryTime,
+            relayMembers: e.relayMembers,
           })),
         })),
       }))
@@ -1132,6 +1133,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       clubCode: e.clubCode,
       clubName: e.clubName,
       entryTime: e.entryTime,
+      relayMembers: e.relayMembers,
     }))
     api.activateHeat({
       eventId: selectedEvent.id,

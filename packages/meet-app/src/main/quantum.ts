@@ -32,7 +32,16 @@ export interface ScheduleEntry {
   nation: string
   clubCode: string
   clubName?: string
-  entryTime?: string   // "NT" or "MM:SS.cc" — converted to HH:MM:SS.cc on send
+  entryTime?: string
+  relayMembers?: Array<{
+    position: number
+    athleteId?: number
+    firstName?: string
+    lastName: string
+    birthYear?: number
+    gender?: string
+    nation?: string
+  }>   // "NT" or "MM:SS.cc" — converted to HH:MM:SS.cc on send
 }
 
 export interface ScheduleEvent {
@@ -128,6 +137,22 @@ export function daytimeAttr(ev: { daytime?: string }): string {
 function entryXml(e: ScheduleEntry, indent: string): string {
   const entrytime = toQuantumTime(e.entryTime)
   const clubname  = (e.clubCode || e.clubName || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+  const relayLegs = (e.relayMembers ?? []).filter((m) => m.athleteId && m.athleteId > 0)
+  if (relayLegs.length > 1) {
+    const athletes = relayLegs.map((m) => {
+      const fn = (m.firstName ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+      const ln = (m.lastName ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+      return `${indent}  <ATHLETE firstname="${fn}" lastname="${ln}"` +
+        (m.birthYear && m.birthYear > 0 ? ` birthdate="${m.birthYear}-01-01"` : '') +
+        (m.gender ? ` gender="${m.gender}"` : '') +
+        ` nation="${m.nation ?? ''}" athleteid="${m.athleteId}" number="${m.position}" />`
+    }).join('\n')
+    return [
+      `${indent}<ENTRY lane="${e.lane}" entrytime="${entrytime}" clubname="${clubname}" code="${e.clubCode}">`,
+      athletes,
+      `${indent}</ENTRY>`,
+    ].join('\n')
+  }
   const firstname = e.firstName.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
   const lastname  = e.lastName.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
   return [

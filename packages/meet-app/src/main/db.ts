@@ -318,7 +318,16 @@ export interface LaneEntryRow {
   handicapex?: string
   dsqItemId?: number
   beachNumber?: string
-  relayMembers?: Array<{ position: number; lastName: string; beachNumber?: string }>
+  relayMembers?: Array<{
+    position: number
+    athleteId?: number
+    firstName?: string
+    lastName: string
+    birthYear?: number
+    gender?: 'M' | 'F'
+    nation?: string
+    beachNumber?: string
+  }>
   relayTeamName?: string
 }
 
@@ -635,11 +644,22 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
         relaySplitMap.get(s.relayid)![s.distance] = t
       }
     }
-    let relayMemberRows: Array<{ relayid: number; relaynumber: number; lastname: string | null; beachnumber: string | null }> = []
+    let relayMemberRows: Array<{
+      relayid: number
+      relaynumber: number
+      athleteid: number | null
+      firstname: string | null
+      lastname: string | null
+      birthdate: string | number | null
+      gender: number | null
+      nation: string | null
+      beachnumber: string | null
+    }> = []
     if (relayIds.length > 0) {
       const { clause: rIdPh, params: rIdParams } = inClause(relayIds)
       relayMemberRows = db.prepare(`
-        SELECT rp.relayid, rp.relaynumber, a.lastname, a.nameprefix AS beachnumber
+        SELECT rp.relayid, rp.relaynumber, a.athleteid, a.firstname, a.lastname,
+               a.birthdate, a.gender, a.nation, a.nameprefix AS beachnumber
         FROM relayposition rp
         LEFT JOIN athlete a ON rp.athleteid = a.athleteid
         WHERE rp.relayid IN (${rIdPh})
@@ -647,12 +667,17 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
       `).all(...rIdParams) as typeof relayMemberRows
     }
 
-    const membersByRelay = new Map<number, Array<{ position: number; lastName: string; beachNumber?: string }>>()
+    const membersByRelay = new Map<number, LaneEntryRow['relayMembers']>()
     for (const m of relayMemberRows) {
       if (!membersByRelay.has(m.relayid)) membersByRelay.set(m.relayid, [])
       membersByRelay.get(m.relayid)!.push({
         position: m.relaynumber,
+        athleteId: m.athleteid ?? undefined,
+        firstName: m.firstname ?? '',
         lastName: m.lastname ?? '',
+        birthYear: m.birthdate != null ? parseBirthYear(m.birthdate) : undefined,
+        gender: m.gender === 1 ? 'M' : m.gender === 2 ? 'F' : undefined,
+        nation: m.nation ?? '',
         beachNumber: m.beachnumber || undefined,
       })
     }
