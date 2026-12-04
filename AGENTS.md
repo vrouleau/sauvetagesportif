@@ -158,3 +158,9 @@ Detailed implementation knowledge lives in `.claude/skills/` (shared with Antigr
 | Swiss Timing Quantum link: testing a race, logs, fake replies, decompiling QuantumSW.exe | `quantum-link` |
 
 Action skills (run on request — `/<skill>` in Claude Code, or ask in plain language in Antigravity): `team-tests`, `meet-tests`, `roundtrip-test`, `dedupe-athletes`.
+
+## Maintaining AI instructions & skills (Claude Code + Antigravity)
+To prevent drift when switching between Claude Code and Antigravity (`ci.yml` enforces these):
+- **Instructions**: Always edit `AGENTS.md` (`AGENTS.md`, `packages/*/AGENTS.md`, `config/AGENTS.md`). Every `CLAUDE.md` must stay a 1-line `@AGENTS.md` stub — never append rules to `CLAUDE.md` or commit a `GEMINI.md`.
+- **Skills**: Always create and edit project skills in `.claude/skills/<name>/SKILL.md` (shared with Antigravity via `.agents/skills.json`) — never create `.agents/skills/`. Every `SKILL.md` must include YAML frontmatter with `name: <folder-name>` and a non-empty `description` (required by Antigravity).
+- **Shared learnings**: Persist repo-wide conventions and gotchas in `AGENTS.md` or `.claude/skills/`, not only in tool-local memory (`~/.claude/` or `~/.gemini/config/`).
