@@ -127,7 +127,7 @@ export function daytimeAttr(ev: { daytime?: string }): string {
 
 function entryXml(e: ScheduleEntry, indent: string): string {
   const entrytime = toQuantumTime(e.entryTime)
-  const clubname  = (e.clubName ?? e.clubCode).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+  const clubname  = (e.clubCode || e.clubName || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
   const firstname = e.firstName.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
   const lastname  = e.lastName.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
   return [
