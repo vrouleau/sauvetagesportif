@@ -912,7 +912,7 @@ function crc32(buf: Buffer): number {
 // ── Public API ────────────────────────────────────────────────────────────────
 
 // Splash build our .smb files identify as (geologix.ini) — see GBIN_FORMAT.md version history
-export const SPLASH_BACKUP_VERSION = '11.85709'
+export const SPLASH_BACKUP_VERSION = '11.85927'
 export const SPLASH_DDL_VERSION_APPLICATION = '20260901'
 
 /**

@@ -145,11 +145,11 @@ describe('SMB save/restore', () => {
     expect(rows[0].data).toBe('Meet Manager - MEET')
   })
 
-  it('writes the Splash 11.85709 header and names the restore target after the meet', () => {
+  it('writes the Splash 11.85927 header and names the restore target after the meet', () => {
     db.prepare(`INSERT INTO bsglobal (name, data) VALUES ('MeetName', 'Invitation Provinciale Novembre 2026')`).run()
     saveSMB(smbPath, backend)
     const ini = readZipEntries(smbPath).get('geologix.ini')!.toString('utf8')
-    expect(ini).toContain('Version=11.85709')
+    expect(ini).toContain('Version=11.85927')
     expect(ini).toContain('BSDB_DDL_VERSION_APPLICATION=20260901')
     expect(ini).toContain('DBFilename=Invitation Provinciale Novembre 2026.mdb')
   })
