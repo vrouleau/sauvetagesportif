@@ -1923,10 +1923,21 @@ def create_session(request: Request, data: dict = Body(default={}), db: Session 
     name = data.get("name", "New Session")
     number = data.get("number", 1)
     meetsid = resolve_meetsid(request, db)
+    mv = read_meetvalues(db, meetsid)
+    is_beach = _get_meet_type(db) == "BEACH"
+    try:
+        lanemin = int(mv["LANEMIN"]) if "LANEMIN" in mv else (None if is_beach else 1)
+    except ValueError:
+        lanemin = None if is_beach else 1
+    try:
+        lanemax = int(mv["LANEMAX"]) if "LANEMAX" in mv else (None if is_beach else 8)
+    except ValueError:
+        lanemax = None if is_beach else 8
     session = SwimSession(swimsessionid=next_id, meetsid=meetsid, name=name,
                           sessionnumber=number,
-                          # A new session takes the meet's pool length
+                          # A new session takes the meet's pool length and first/last lane #
                           course=COURSE_TO_INT[_get_meet_course(db, meetsid)],
+                          lanemin=lanemin, lanemax=lanemax,
                           following='F', poolglobal='F', roundtotenths='F')
     db.add(session)
     db.commit()

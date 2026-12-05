@@ -1718,14 +1718,23 @@ export function nextId(table: string, pkCol: string, injectedDb?: ReturnType<typ
 export async function createSession(name: string, sessionNumber: number): Promise<number> {
   const db = getLocalDb()
   const id = nextId('swimsession', 'swimsessionid')
-  // A new session takes the meet's pool length (MeetCourse, else MEETVALUES COURSE, else 50 m).
-  const g = db.prepare(`SELECT data FROM bsglobal WHERE name='MeetCourse'`).get() as { data: string | null } | undefined
-  const meetCourse = parseInt(g?.data || readMeetValues(db)['COURSE'] || '1', 10)
+  // A new session takes the meet's pool length (MeetCourse, else MEETVALUES COURSE, else 50 m)
+  // and first/last lane # (PoolLaneMin/PoolLaneMax, else MEETVALUES LANEMIN/LANEMAX, else 1..8 for pool meets).
+  const mv = readMeetValues(db)
+  const gCourse = db.prepare(`SELECT data FROM bsglobal WHERE name='MeetCourse'`).get() as { data: string | null } | undefined
+  const meetCourse = parseInt(gCourse?.data || mv['COURSE'] || '1', 10)
   const course = ([COURSE.LCM, COURSE.SCM, COURSE.SCY] as number[]).includes(meetCourse) ? meetCourse : COURSE.LCM
+  const gLaneMin = db.prepare(`SELECT data FROM bsglobal WHERE name='PoolLaneMin'`).get() as { data: string | null } | undefined
+  const gLaneMax = db.prepare(`SELECT data FROM bsglobal WHERE name='PoolLaneMax'`).get() as { data: string | null } | undefined
+  const isBeach = (mv['MEET_TYPE'] || '').toUpperCase() === 'BEACH'
+  const laneMinRaw = parseInt(gLaneMin?.data || mv['LANEMIN'] || (isBeach ? '' : '1'), 10)
+  const laneMaxRaw = parseInt(gLaneMax?.data || mv['LANEMAX'] || (isBeach ? '' : '8'), 10)
+  const laneMin = Number.isFinite(laneMinRaw) ? laneMinRaw : null
+  const laneMax = Number.isFinite(laneMaxRaw) ? laneMaxRaw : null
   db.prepare(
-    `INSERT INTO swimsession (swimsessionid, sessionnumber, name, course, following, poolglobal, roundtotenths)
-     VALUES (?, ?, ?, ?, 'F', 'F', 'F')`
-  ).run(id, sessionNumber, name, course)
+    `INSERT INTO swimsession (swimsessionid, sessionnumber, name, course, following, poolglobal, roundtotenths, lanemin, lanemax)
+     VALUES (?, ?, ?, ?, 'F', 'F', 'F', ?, ?)`
+  ).run(id, sessionNumber, name, course, laneMin, laneMax)
   return id
 }
 
