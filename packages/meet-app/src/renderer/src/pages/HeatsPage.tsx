@@ -327,6 +327,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   const quantumFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [generating, setGenerating] = useState(false)
   const selectedHeatIdRef = useRef(selectedHeatId)
+  const validatedHeatIdsRef = useRef<Set<number>>(new Set())
 
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; lane: number; entry: LaneEntry | null } | null>(null)
@@ -427,6 +428,17 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
 
   useEffect(() => { if (editingLane !== null && inputRef.current) { inputRef.current.focus(); inputRef.current.select() } }, [editingLane])
   useEffect(() => { selectedHeatIdRef.current = selectedHeatId }, [selectedHeatId])
+  useEffect(() => {
+    const ids = new Set<number>()
+    for (const s of sessions) {
+      for (const ev of s.events) {
+        for (const h of ev.heats) {
+          if (h.status === 'validated') ids.add(h.id)
+        }
+      }
+    }
+    validatedHeatIdsRef.current = ids
+  }, [sessions])
 
   // ── Quantum events ─────────────────────────────────────────────────────────
 
@@ -442,6 +454,13 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     api.onResult((result: { heatId: number; results: QuantumResultEntry[] }) => {
       const hid = result.heatId || selectedHeatIdRef.current
       if (!hid) return
+      if (validatedHeatIdsRef.current.has(hid)) {
+        if (fetchPendingRef.current) {
+          fetchPendingRef.current = false
+          setFetchQuantumState('unchanged')
+        }
+        return
+      }
       let anyChanged = false
       setHeatData((prev) => {
         const lanes = (prev[hid] ?? []).map((e) => {
