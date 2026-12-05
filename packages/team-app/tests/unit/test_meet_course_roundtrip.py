@@ -269,15 +269,23 @@ class TestCourseStorage:
 
     def test_new_session_takes_the_meet_course(self, db):
         mid = api.create_new_meet({"meet_type": "pool"}, db=db)["meet_id"]
-        api.set_meet_config({"COURSE": {"type": "I", "value": "3"}}, request=_Req(meet_id=mid), db=db)
+        api.set_meet_config({
+            "COURSE": {"type": "I", "value": "3"},
+            "LANEMIN": {"type": "I", "value": "0"},
+            "LANEMAX": {"type": "I", "value": "9"},
+        }, request=_Req(meet_id=mid), db=db)
         db.commit()
         api.create_session(_Req(meet_id=mid), {"name": "S1", "number": 1}, db=db)
         ses = db.query(SwimSession).filter(SwimSession.meetsid == mid).one()
         assert ses.course == 3
+        assert ses.lanemin == 0
+        assert ses.lanemax == 9
         listed = api.list_sessions(_Req(meet_id=mid), db=db)
         listed = listed["sessions"] if isinstance(listed, dict) else listed
         assert listed[0]["course"] == "SCM"  # LENEX name for the shared editor
         assert listed[0]["poolSize"] == 25
+        assert listed[0]["laneMin"] == 0
+        assert listed[0]["laneMax"] == 9
 
 
     def test_session_without_course_shows_50m(self, db):
@@ -411,12 +419,19 @@ class TestSplashFile:
         assert mv["QUALIFROM"] == "S;2024-09-01" and mv["QUALITO"] == "S;2026-04-01"
         assert mv["CONTACTNAME"] == "S;Nathalie Plante" and mv["CONTACTEMAIL"] == "S;fp107@ncf.ca"
 
-    def test_no_lanes_no_deadline_no_pool(self, db):
-        mid = api.create_new_meet({"meet_type": "pool"}, db=db)["meet_id"]
-        meet = _meet_el(generate_meet_lxf_from_db(db, mid))
-        assert meet.find("POOL") is None
-        assert meet.get("deadline") is None
-        assert meet.get("course") == _TEMPLATE_COURSE
+    def test_pool_template_has_default_lanes_and_beach_has_no_pool(self, db):
+        pool_mid = api.create_new_meet({"meet_type": "pool"}, db=db)["meet_id"]
+        pool_meet = _meet_el(generate_meet_lxf_from_db(db, pool_mid))
+        pool_el = pool_meet.find("POOL")
+        assert pool_el is not None
+        assert pool_el.get("lanemin") == "1"
+        assert pool_el.get("lanemax") == "8"
+        assert pool_meet.get("deadline") is None
+        assert pool_meet.get("course") == _TEMPLATE_COURSE
+
+        beach_mid = api.create_new_meet({"meet_type": "beach"}, db=db)["meet_id"]
+        beach_meet = _meet_el(generate_meet_lxf_from_db(db, beach_mid))
+        assert beach_meet.find("POOL") is None
 
 
 # ── Fixing the pool length late ─────────────────────────────────────────────

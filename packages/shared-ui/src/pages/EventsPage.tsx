@@ -413,16 +413,17 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
       window.alert('Erreur lors de la création de la session')
       return
     }
-    const newSession: Session = {
+    const updatedSessions = await api.getSessions()
+    const created = updatedSessions.find((s) => s.id === realId) ?? {
       id: realId,
       number: newNum,
       name,
       poolSize,
       events: [],
     }
-    setLocalSessions((prev) => [...prev, newSession])
-    setSelected({ type: 'session', session: newSession })
-    setExpandedSessions((prev) => new Set([...prev, newSession.id]))
+    setLocalSessions(updatedSessions)
+    setSelected({ type: 'session', session: created })
+    setExpandedSessions((prev) => new Set([...prev, created.id]))
   }
 
   async function handleAddBreak() {
