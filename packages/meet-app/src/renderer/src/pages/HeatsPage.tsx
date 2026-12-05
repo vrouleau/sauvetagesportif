@@ -19,7 +19,7 @@
 import React, { useState, useRef, useEffect } from 'react'
 import { type HeatListEvent, type HeatListSession, type Heat, type LaneEntry } from '../data/mockData'
 import { useLang } from '@shared/context/LangContext'
-import { parseLooseTimeInput, displayToMs, msToDisplay } from '@shared/logic/timeFormat'
+import { parseSingleTime, parseLooseTimeInput, displayToMs, msToDisplay } from '@shared/logic/timeFormat'
 import { eventDisplayName } from '@shared/logic/eventName'
 /** Late-entry search: does the typed text match one of these beach numbers? (case and spaces ignored, partial ok) */
 function matchesBeachNumber(query: string, numbers: Array<string | undefined>): boolean {
@@ -732,13 +732,36 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       }
     }
 
+    let manualBackupTimes: (string | undefined)[] | undefined
+    if (!isBeach) {
+      const parts = editValue.trim().split(/[\s,]+/).filter(Boolean)
+      if (parts.length >= 2) {
+        const parsedParts = parts.map(p => parseSingleTime(p)).filter((t): t is string => t !== null)
+        if (parsedParts.length >= 2) {
+          manualBackupTimes = [parsedParts[0], parsedParts[1], parsedParts[2]]
+        }
+      }
+    }
+
     setHeatData((prev) => {
       if (selectedHeatId === null) return prev
       const updated = (prev[selectedHeatId] ?? []).map((e) => {
         if (e.lane !== lane) return e
-        const next: LaneEntry = { ...e, finalTime: parsed || undefined, status: null }
+        const next: LaneEntry = {
+          ...e,
+          finalTime: parsed || undefined,
+          status: null,
+          ...(manualBackupTimes ? { backupTimes: manualBackupTimes } : {}),
+        }
         // Persist to DB
         saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes)
+        if (manualBackupTimes) {
+          const db = dbApi()
+          if (db?.saveBackupTimes) {
+            if (e.relayId) db.saveBackupTimes('relay', e.relayId, manualBackupTimes).catch(console.error)
+            else if (e.swimresultId) db.saveBackupTimes('swimresult', e.swimresultId, manualBackupTimes).catch(console.error)
+          }
+        }
         return next
       })
       return { ...prev, [selectedHeatId]: updated }
