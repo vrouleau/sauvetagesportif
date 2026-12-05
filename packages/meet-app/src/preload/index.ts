@@ -62,6 +62,8 @@ const api = {
       ipcRenderer.on('quantum:connected', (_e, v) => cb(v)),
     onResult: (cb: (result: unknown) => void) =>
       ipcRenderer.on('quantum:result', (_e, r) => cb(r)),
+    onHeatStatus: (cb: (info: { eventId: string; heatId: string; status: string }) => void) =>
+      ipcRenderer.on('quantum:heat-status', (_e, info) => cb(info)),
     removeAllListeners: (channel: string) =>
       ipcRenderer.removeAllListeners(channel),
   },

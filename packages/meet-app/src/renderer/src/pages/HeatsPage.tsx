@@ -323,6 +323,8 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   const [quantumVersion, setQuantumVersion] = useState('')
   const [sendQuantumState, setSendQuantumState] = useState<'idle' | 'sent'>('idle')
   const [fetchQuantumState, setFetchQuantumState] = useState<'idle' | 'pending' | 'changed' | 'unchanged' | 'none'>('idle')
+  const [autoFollowQuantum, setAutoFollowQuantum] = useState(false)
+  const autoFollowQuantumRef = useRef(false)
   const fetchPendingRef = useRef(false)
   const quantumFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [generating, setGenerating] = useState(false)
@@ -518,6 +520,22 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       alert('Quantum : aucun résultat pour cette série (pas encore chronométrée ?).')
     })
 
+    api.onHeatStatus?.(({ heatId }: { eventId: string; heatId: string; status: string }) => {
+      if (!autoFollowQuantumRef.current) return
+      const hid = Number(heatId)
+      if (hid > 0 && hid !== selectedHeatIdRef.current) {
+        const match = allHeatsRef.current.find((p) => p.heat.id === hid)
+        if (match) {
+          setExpandedSessions((prev) => new Set(prev).add(match.session.id))
+          setExpandedEvents((prev) => new Set(prev).add(match.event.id))
+        }
+        setSelectedHeatId(hid)
+        setSelectedEventId(null)
+        setSelectedSessionId(null)
+        setEditingLane(null)
+      }
+    })
+
     return () => {
       api.removeAllListeners('quantum:connected')
       api.removeAllListeners('quantum:result')
@@ -530,6 +548,8 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
 
   const allHeats: { event: HeatListEvent; heat: Heat; session: HeatListSession }[] = []
   sessions.forEach((s) => s.events.forEach((ev) => ev.heats.forEach((h) => allHeats.push({ event: ev, heat: h, session: s }))))
+  const allHeatsRef = useRef(allHeats)
+  allHeatsRef.current = allHeats
   const selectedPair = allHeats.find((p) => p.heat.id === selectedHeatId)
   const selectedEvent = selectedPair?.event
   const selectedSession = selectedPair?.session
@@ -1501,6 +1521,21 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         >
           ← Quantum
         </button>
+        <label
+          className="flex items-center gap-1 text-xs text-blue-200 cursor-pointer select-none ml-1"
+          title="Ouvrir automatiquement la série chargée dans Quantum"
+        >
+          <input
+            type="checkbox"
+            checked={autoFollowQuantum}
+            onChange={(e) => {
+              setAutoFollowQuantum(e.target.checked)
+              autoFollowQuantumRef.current = e.target.checked
+            }}
+            className="accent-blue-500"
+          />
+          Auto-follow
+        </label>
         {quantumConnected && (
           <span className="text-blue-400 text-2xs ml-1 truncate">{quantumVersion}</span>
         )}
