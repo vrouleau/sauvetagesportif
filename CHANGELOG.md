@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.7.4] - 2026-12-05
+
+### ✨ Features
+
+- add club/meet nation & region dropdowns, meet level, and scoring filters (#198) (`b5ca848`)
+- add Quantum auto-follow toggle in HeatsPage (`684a323`)
+- save space-separated manual times into backupTimes (#197) (`9a1e1df`)
+
+### 🐛 Bug Fixes
+
+- add default 1-8 lanes to pool template and inherit meet lanes on session creation (#199) (`45b03ce`)
+
+### 🔧 Chores
+
+- bump SPLASH_BACKUP_VERSION to 11.85927 (`f0031e5`)
+
 ## [0.7.3] - 2026-12-04
 
 ### ✨ Features
