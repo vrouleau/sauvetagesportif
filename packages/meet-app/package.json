@@ -77,6 +77,10 @@
       {
         "from": "../../config/lenex-meet-fields.json",
         "to": "lenex-meet-fields.json"
+      },
+      {
+        "from": "../../config/nations-regions.json",
+        "to": "nations-regions.json"
       }
     ],
     "win": {

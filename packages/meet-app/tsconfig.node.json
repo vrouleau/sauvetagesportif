@@ -5,7 +5,8 @@
     "composite": true,
     "types": ["electron-vite/node"],
     "paths": {
-      "@shared/*": ["../shared-ui/src/*"]
+      "@shared/*": ["../shared-ui/src/*"],
+      "@config/*": ["../../config/*"]
     }
   }
 }

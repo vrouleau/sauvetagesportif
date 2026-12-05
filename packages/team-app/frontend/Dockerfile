@@ -5,6 +5,7 @@ WORKDIR /app
 # The vite alias @shared resolves to path.resolve(__dirname, '../../shared-ui/src')
 # which from WORKDIR /app = /shared-ui/src
 COPY packages/shared-ui/src /shared-ui/src
+COPY config/nations-regions.json /config/nations-regions.json
 
 # Copy frontend
 COPY packages/team-app/frontend/package.json ./

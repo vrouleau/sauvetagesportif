@@ -267,11 +267,14 @@ def _find_or_create_club(db: DbSession, club_el: Element, counts: dict) -> int:
         club = db.query(TeamClub).filter(TeamClub.name == name).first() if name else None
     counts["clubs_matched"] += 1
     if club:
+        if not club.region and club_el.get("region"):
+            club.region = club_el.get("region")
         return club.clubsid
     club_id = _next_id(db, TeamClub, TeamClub.clubsid)
     db.add(TeamClub(
         clubsid=club_id, name=name, code=code,
         nation=club_el.get("nation") or "CAN",
+        region=club_el.get("region") or "QC",
         pin="".join(secrets.choice(string.digits) for _ in range(6)),
         email="",
     ))

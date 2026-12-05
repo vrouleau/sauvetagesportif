@@ -58,10 +58,16 @@ export interface SplashPlacePoint {
   relay: number
 }
 
+export interface NationRegionFilter {
+  nations?: string[]
+  regions?: string[]
+}
+
 export interface SplashPointScoreConfig {
   pointscoreid: number
   name: string
   titleforprints?: string
+  filter?: NationRegionFilter
   attributes: Record<string, string>
   ageGroups: SplashAgeGroupRange[]
   placePoints: SplashPlacePoint[]
@@ -144,6 +150,20 @@ export function loadPointScoresConfig(): PointScoresConfig {
     const bundled = JSON.parse(readFileSync(bundledConfigPath, 'utf-8')) as PointScoresConfig
     if (bundled.splashPointScore && bundled.splashPointScore.ageGroups.length > 1) {
       config = { ...config, splashPointScore: { ...config.splashPointScore, ageGroups: bundled.splashPointScore.ageGroups } }
+      if (configPath === userConfigPath) {
+        writeFileSync(userConfigPath, JSON.stringify(config, null, 2), 'utf-8')
+      }
+    }
+  }
+
+  if (
+    config.splashPointScore &&
+    !config.splashPointScore.filter &&
+    existsSync(bundledConfigPath)
+  ) {
+    const bundled = JSON.parse(readFileSync(bundledConfigPath, 'utf-8')) as PointScoresConfig
+    if (bundled.splashPointScore?.filter) {
+      config = { ...config, splashPointScore: { ...config.splashPointScore, filter: bundled.splashPointScore.filter } }
       if (configPath === userConfigPath) {
         writeFileSync(userConfigPath, JSON.stringify(config, null, 2), 'utf-8')
       }
