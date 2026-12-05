@@ -1,4 +1,8 @@
 {
+  "filter": {
+    "nations": ["CAN", "USA"],
+    "regions": []
+  },
   "categories": [
     {
       "ageMin": 0,

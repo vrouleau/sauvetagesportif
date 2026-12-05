@@ -29,6 +29,7 @@ import type { OffCategoryEntry } from '@shared/data/api'
 import {
   regenerateCombinedEvents, resolveToFinal, loadCombinedEventsConfig,
   queryRelayEventsWithAgeGroups, queryShortDistanceIndividualEventsWithAgeGroups, findMatchingEvents,
+  matchesNationRegionFilter,
 } from './combinedEvents'
 import { regeneratePointScores, loadPointScoresConfig } from './pointScores'
 import { getDb as getActiveDb, isPgConnected, closeDb as closeActiveDb } from './connectionManager'
@@ -4047,6 +4048,7 @@ export function getCombinedResults(selectedEventIds: number[], injectedDb?: Retu
 
   // Ensure combined event definitions are up-to-date before querying
   regenerateCombinedEvents(db)
+  const ceFilter = loadCombinedEventsConfig().filter
 
   // Read COMBINEDEVENTS XML from bsglobal
   const row = db.prepare(`SELECT data FROM bsglobal WHERE name = 'COMBINEDEVENTS'`).get() as { data: string } | undefined
@@ -4139,10 +4141,11 @@ export function getCombinedResults(selectedEventIds: number[], injectedDb?: Retu
       // time ordering, unchanged. An event can host multiple age groups under
       // the same swimeventid, so results must be scoped to the age group
       // matching this category, not the whole event.
-      const results = db.prepare(`
+      const rawResults = db.prepare(`
         SELECT r.athleteid, r.swimtime, r.resultstatus,
                a.lastname, a.firstname, a.birthdate,
-               COALESCE(c.shortname, c.code, c.name, '') AS clubname
+               COALESCE(c.shortname, c.code, c.name, '') AS clubname,
+               c.nation AS clubnation, c.region AS clubregion
         FROM swimresult r
         JOIN athlete a ON r.athleteid = a.athleteid
         JOIN heat h ON r.heatid = h.heatid
@@ -4157,8 +4160,9 @@ export function getCombinedResults(selectedEventIds: number[], injectedDb?: Retu
       `).all(eventId, agegroupId) as Array<{
         athleteid: number; swimtime: number; resultstatus: number | null
         lastname: string; firstname: string; birthdate: string | number | null
-        clubname: string
+        clubname: string; clubnation: string | null; clubregion: string | null
       }>
+      const results = rawResults.filter(r => matchesNationRegionFilter(r.clubnation, r.clubregion, ceFilter))
 
       // Award points based on place
       let place = 0
@@ -4691,6 +4695,7 @@ export function getPointStandings(selectedEventIds: number[], injectedDb?: Retur
   // Ensure combined event definitions are up-to-date before querying
   regenerateCombinedEvents(db)
   regeneratePointScores(db)
+  const psFilter = loadPointScoresConfig().splashPointScore?.filter
 
   // Use the same combined events logic to compute points per club
   const row = db.prepare(`SELECT data FROM bsglobal WHERE name = 'COMBINEDEVENTS'`).get() as { data: string } | undefined
@@ -4740,10 +4745,11 @@ export function getPointStandings(selectedEventIds: number[], injectedDb?: Retur
       // out relay events), so these are always swimresult rows, never relay ones.
       const { eventId, agegroupId } = resolveToFinal(db, prelimEventId, prelimAgegroupId)
 
-      const results = db.prepare(
+      const rawResults = db.prepare(
         `SELECT r.swimtime, r.resultstatus,
                 COALESCE(c.name, c.code, '') AS clubname,
-                COALESCE(c.code, '') AS clubcode
+                COALESCE(c.code, '') AS clubcode,
+                c.nation AS clubnation, c.region AS clubregion
          FROM swimresult r
          JOIN athlete a ON r.athleteid = a.athleteid
          JOIN heat h ON r.heatid = h.heatid
@@ -4758,7 +4764,9 @@ export function getPointStandings(selectedEventIds: number[], injectedDb?: Retur
       ).all(eventId, agegroupId) as Array<{
         swimtime: number; resultstatus: number | null
         clubname: string; clubcode: string
+        clubnation: string | null; clubregion: string | null
       }>
+      const results = rawResults.filter(r => matchesNationRegionFilter(r.clubnation, r.clubregion, psFilter))
 
       awardPlacePoints(results, pointsScale, categoryName, clubPoints)
     }
@@ -4801,10 +4809,11 @@ export function getPointStandings(selectedEventIds: number[], injectedDb?: Retur
     for (const { eventId: prelimEventId, agegroupId: prelimAgegroupId } of matchingRelayEvents) {
       const { eventId, agegroupId } = resolveToFinal(db, prelimEventId, prelimAgegroupId)
 
-      const results = db.prepare(
+      const rawResults = db.prepare(
         `SELECT r.swimtime, r.resultstatus,
                 COALESCE(c.name, c.code, '') AS clubname,
-                COALESCE(c.code, '') AS clubcode
+                COALESCE(c.code, '') AS clubcode,
+                c.nation AS clubnation, c.region AS clubregion
          FROM relay r
          JOIN heat h ON r.heatid = h.heatid
          LEFT JOIN club c ON r.clubid = c.clubid
@@ -4818,7 +4827,9 @@ export function getPointStandings(selectedEventIds: number[], injectedDb?: Retur
       ).all(eventId, agegroupId) as Array<{
         swimtime: number; resultstatus: number | null
         clubname: string; clubcode: string
+        clubnation: string | null; clubregion: string | null
       }>
+      const results = rawResults.filter(r => matchesNationRegionFilter(r.clubnation, r.clubregion, psFilter))
 
       awardPlacePoints(results, pointsScale, category.name, clubPoints)
     }
@@ -4845,10 +4856,11 @@ export function getPointStandings(selectedEventIds: number[], injectedDb?: Retur
     for (const { eventId: prelimEventId, agegroupId: prelimAgegroupId } of matchingEvents) {
       const { eventId, agegroupId } = resolveToFinal(db, prelimEventId, prelimAgegroupId)
 
-      const results = db.prepare(
+      const rawResults = db.prepare(
         `SELECT r.swimtime, r.resultstatus,
                 COALESCE(c.name, c.code, '') AS clubname,
-                COALESCE(c.code, '') AS clubcode
+                COALESCE(c.code, '') AS clubcode,
+                c.nation AS clubnation, c.region AS clubregion
          FROM swimresult r
          JOIN athlete a ON r.athleteid = a.athleteid
          JOIN heat h ON r.heatid = h.heatid
@@ -4863,7 +4875,9 @@ export function getPointStandings(selectedEventIds: number[], injectedDb?: Retur
       ).all(eventId, agegroupId) as Array<{
         swimtime: number; resultstatus: number | null
         clubname: string; clubcode: string
+        clubnation: string | null; clubregion: string | null
       }>
+      const results = rawResults.filter(r => matchesNationRegionFilter(r.clubnation, r.clubregion, psFilter))
 
       awardPlacePoints(results, pointsScale, category.name, clubPoints)
     }

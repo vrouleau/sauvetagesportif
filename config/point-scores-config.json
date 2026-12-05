@@ -4,6 +4,10 @@
     "pointscoreid": 1198,
     "name": "Classement de sauvetage",
     "titleforprints": "Classement aux points des clubs",
+    "filter": {
+      "nations": ["CAN", "USA"],
+      "regions": []
+    },
     "attributes": {
       "ispublic": "F",
       "indresultsperevent": "999",

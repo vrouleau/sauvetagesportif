@@ -147,6 +147,7 @@ class ClubCreate(BaseModel):
     name: str = Field(..., min_length=1)
     code: str = Field(..., min_length=1)
     nation: str = "CAN"
+    region: str | None = "QC"
     pin: str | None = None
     email: str | None = None
 
@@ -155,6 +156,8 @@ class ClubUpdate(BaseModel):
     email: str | None = None
     name: str | None = None
     code: str | None = None
+    nation: str | None = None
+    region: str | None = None
 
 
 class RegistrationCreate(BaseModel):
@@ -1213,6 +1216,7 @@ def list_clubs(request: Request, db: Session = Depends(get_db)):
     for c in clubs:
         invite_count, stripe_count = invite_counts.get(c.clubsid, (0, 0))
         item = {"id": c.clubsid, "name": c.name, "code": c.code,
+                "nation": c.nation or "CAN", "region": c.region or "QC",
                 "athlete_count": athlete_counts.get(c.clubsid, 0),
                 "registered_athlete_count": reg_counts.get(c.clubsid, 0),
                 "invite_send_count": invite_count,
@@ -1230,7 +1234,7 @@ def list_clubs(request: Request, db: Session = Depends(get_db)):
 @router.post("/clubs", dependencies=[Depends(require_admin)])
 def create_club(data: ClubCreate, db: Session = Depends(get_db)):
     pin = data.pin or ''.join(secrets.choice(string.digits) for _ in range(6))
-    club = TeamClub(name=data.name, code=data.code, nation=data.nation, pin=pin, email=data.email)
+    club = TeamClub(name=data.name, code=data.code, nation=data.nation or "CAN", region=data.region or "QC", pin=pin, email=data.email)
     db.add(club)
     db.commit()
     return {"id": club.clubsid, "pin": club.pin}
@@ -1274,6 +1278,10 @@ def update_club(club_id: int, data: ClubUpdate, db: Session = Depends(get_db)):
         club.name = name
     if data.code is not None:
         club.code = data.code.strip()
+    if data.nation is not None:
+        club.nation = data.nation.strip() or "CAN"
+    if data.region is not None:
+        club.region = data.region.strip() or None
     db.commit()
     return {"ok": True}
 

@@ -34,6 +34,26 @@ import type Database from 'better-sqlite3'
 
 // ── Interfaces ────────────────────────────────────────────────────────────────
 
+export interface NationRegionFilter {
+  nations?: string[]
+  regions?: string[]
+}
+
+export function matchesNationRegionFilter(
+  nation: string | null | undefined,
+  region: string | null | undefined,
+  filter?: NationRegionFilter
+): boolean {
+  if (!filter) return true
+  if (filter.nations && filter.nations.length > 0 && nation) {
+    if (!filter.nations.includes(nation.toUpperCase())) return false
+  }
+  if (filter.regions && filter.regions.length > 0 && region) {
+    if (!filter.regions.includes(region.toUpperCase())) return false
+  }
+  return true
+}
+
 export interface CategoryConfig {
   ageMin: number
   ageMax: number // -1 = no upper limit
@@ -44,9 +64,11 @@ export interface CategoryConfig {
   sortbyresfirst: string
   finalusetype: string
   isSpecialNoEvents: boolean
+  filter?: NationRegionFilter
 }
 
 export interface CombinedEventsConfig {
+  filter?: NationRegionFilter
   categories: CategoryConfig[]
 }
 

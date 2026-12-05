@@ -30,6 +30,7 @@ export default defineConfig({
       // Mock electron imports for unit tests
       electron: './tests/mocks/electron.ts',
       '@shared': resolve(__dirname, '../shared-ui/src'),
+      '@config': resolve(__dirname, '../../config'),
     },
   },
 })

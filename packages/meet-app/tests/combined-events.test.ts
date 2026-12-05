@@ -17,7 +17,8 @@
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -340,6 +341,72 @@ describe.each(BACKENDS)('combinedEvents [%s]', (kind) => {
       const categories = getCombinedResults([100], db)
       const cat = categories.find(c => c.name.includes('19 ans et plus') && c.name.includes('hommes'))
       expect(cat!.athletes[0].firstName).toBe('A') // 29000ms in the final, still fastest
+    })
+  })
+
+  describe('nation/region club filtering', () => {
+    it('filters getPointStandings and getCombinedResults by club nation and region', () => {
+      db.exec(`
+        INSERT INTO swimsession (swimsessionid, sessionnumber, name) VALUES (1, 1, 'S1');
+        INSERT INTO swimstyle (swimstyleid, name, distance, stroke, relaycount) VALUES
+          (500, '200m Obstacles', 200, 1, 1),
+          (505, '4x50m Obstacles', 50, 1, 4);
+        INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round) VALUES
+          (1, 1, 500, 1, 2, 1),
+          (2, 1, 505, 2, 2, 1);
+        INSERT INTO agegroup (agegroupid, swimeventid, agemin, agemax, gender, sortcode) VALUES
+          (1, 1, 19, -1, 2, 1),
+          (2, 2, 19, -1, 2, 1);
+        INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus) VALUES
+          (1, 1, 1, 5),
+          (2, 2, 1, 5);
+        INSERT INTO club (clubid, name, code, nation, region) VALUES
+          (1, 'Club QC', 'CQC', 'CAN', 'QC'),
+          (2, 'Club ON', 'CON', 'CAN', 'ON'),
+          (3, 'Club NY', 'CNY', 'USA', 'NY');
+        INSERT INTO athlete (athleteid, firstname, lastname, birthdate, gender, clubid) VALUES
+          (1, 'Alice', 'Qc', '2000-01-01', 2, 1),
+          (2, 'Bob', 'On', '2000-01-01', 2, 2),
+          (3, 'Carol', 'Ny', '2000-01-01', 2, 3);
+        -- ON and NY are faster, QC is slowest — if unfiltered, QC would get 3rd (16 pts);
+        -- filtered to CAN/QC, only QC remains and gets 1st (20 pts).
+        INSERT INTO swimresult (swimresultid, swimeventid, agegroupid, heatid, athleteid, lane, swimtime) VALUES
+          (1, 1, 1, 1, 3, 1, 120000),
+          (2, 1, 1, 1, 2, 2, 125000),
+          (3, 1, 1, 1, 1, 3, 130000);
+        INSERT INTO relay (relayid, swimeventid, agegroupid, heatid, clubid, lane, swimtime) VALUES
+          (1, 2, 2, 2, 3, 1, 110000),
+          (2, 2, 2, 2, 2, 2, 115000),
+          (3, 2, 2, 2, 1, 3, 120000);
+      `)
+
+      const filteredUserData = join(tmpdir(), `sauvetagemeet-test-nr-filter-${randomBytes(4).toString('hex')}`)
+      mkdirSync(filteredUserData, { recursive: true })
+      const repoConfigDir = join(__dirname, '../../../config')
+      const psCfg = JSON.parse(readFileSync(join(repoConfigDir, 'point-scores-config.json'), 'utf-8'))
+      psCfg.splashPointScore.filter = { nations: ['CAN'], regions: ['QC'] }
+      writeFileSync(join(filteredUserData, 'point-scores-config.json'), JSON.stringify(psCfg), 'utf-8')
+
+      const ceCfg = JSON.parse(readFileSync(join(repoConfigDir, 'combined-events-config.json'), 'utf-8'))
+      ceCfg.filter = { nations: ['CAN'], regions: ['QC'] }
+      writeFileSync(join(filteredUserData, 'combined-events-config.json'), JSON.stringify(ceCfg), 'utf-8')
+
+      const prevUserData = process.env.TEST_USER_DATA
+      process.env.TEST_USER_DATA = filteredUserData
+      try {
+        const { clubs } = getPointStandings([1, 2], db)
+        expect(clubs.map(c => c.clubCode)).toEqual(['CQC'])
+        expect(clubs[0].totalPoints).toBe(40) // 20 (ind 1st) + 20 (relay 1st)
+
+        const categories = getCombinedResults([1], db)
+        const cat = categories.find(c => c.name.includes('19 ans et plus') && c.name.includes('dames'))
+        expect(cat).toBeDefined()
+        expect(cat!.athletes.map(a => a.clubName)).toEqual(['CQC'])
+        expect(cat!.athletes[0].totalPoints).toBe(20)
+      } finally {
+        process.env.TEST_USER_DATA = prevUserData
+        rmSync(filteredUserData, { recursive: true, force: true })
+      }
     })
   })
 })

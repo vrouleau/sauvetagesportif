@@ -5,7 +5,8 @@
     "composite": true,
     "paths": {
       "@renderer/*": ["./src/renderer/src/*"],
-      "@shared/*": ["../shared-ui/src/*"]
+      "@shared/*": ["../shared-ui/src/*"],
+      "@config/*": ["../../config/*"]
     }
   }
 }

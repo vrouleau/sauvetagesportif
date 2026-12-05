@@ -23,6 +23,7 @@ import { refreshAuth } from '../authMeet'
 import { notResultsFileMessage, beachResultsMessage } from '../lxfImportGuards'
 import { BUILD_TIMESTAMP } from '../buildInfo'
 import { newSwimstylesDetail, confirmNewSwimstyles } from '../newSwimstylesConfirm'
+import { getNationOptions, getRegionOptions } from '@shared/data/nationsRegions'
 
 export default function Admin() {
   const [status, setStatus] = useState(null)
@@ -30,6 +31,8 @@ export default function Admin() {
   const [organizer, setOrganizer] = useState(null)
   const [newClubName, setNewClubName] = useState('')
   const [newClubCode, setNewClubCode] = useState('')
+  const [newClubNation, setNewClubNation] = useState('CAN')
+  const [newClubRegion, setNewClubRegion] = useState('QC')
   const [newClubEmail, setNewClubEmail] = useState('')
   const [msg, setMsg] = useState('')
   const [geminiFreeKey, setGeminiFreeKey] = useState('')
@@ -101,8 +104,14 @@ export default function Admin() {
   async function addClub() {
     if (!newClubName.trim() || !newClubCode.trim()) return
     try {
-      await api.post('/clubs', { name: newClubName.trim(), code: newClubCode.trim() || undefined, email: newClubEmail.trim() || undefined })
-      setNewClubName(''); setNewClubCode(''); setNewClubEmail('')
+      await api.post('/clubs', {
+        name: newClubName.trim(),
+        code: newClubCode.trim() || undefined,
+        nation: newClubNation || 'CAN',
+        region: newClubRegion || undefined,
+        email: newClubEmail.trim() || undefined,
+      })
+      setNewClubName(''); setNewClubCode(''); setNewClubNation('CAN'); setNewClubRegion('QC'); setNewClubEmail('')
       loadClubs(); loadStatus()
       setMsg(lang === 'fr' ? 'Club ajouté' : 'Club added')
     } catch (e) { setMsg(e.detail || e.message || 'Error') }
@@ -137,6 +146,22 @@ export default function Admin() {
   async function updateClubCode(club, code) {
     try {
       await api.put(`/clubs/${club.id}`, { code: code.trim() })
+      loadClubs()
+    } catch (e) { setMsg(e.detail || e.message || 'Error'); loadClubs() }
+  }
+
+  async function updateClubNation(club, nation) {
+    try {
+      const validRegions = getRegionOptions(nation, lang).map(r => r.value)
+      const keepRegion = club.region && validRegions.includes(club.region) ? club.region : ''
+      await api.put(`/clubs/${club.id}`, { nation, region: keepRegion })
+      loadClubs()
+    } catch (e) { setMsg(e.detail || e.message || 'Error'); loadClubs() }
+  }
+
+  async function updateClubRegion(club, region) {
+    try {
+      await api.put(`/clubs/${club.id}`, { region })
       loadClubs()
     } catch (e) { setMsg(e.detail || e.message || 'Error'); loadClubs() }
   }
@@ -268,6 +293,8 @@ export default function Admin() {
                 <tr>
                   <th className="px-2 py-1 border-b border-gray-300 text-left font-medium">{t.club}</th>
                   <th className="px-2 py-1 border-b border-gray-300 text-left font-medium">Code</th>
+                  <th className="px-2 py-1 border-b border-gray-300 text-left font-medium">Nation</th>
+                  <th className="px-2 py-1 border-b border-gray-300 text-left font-medium">{lang === 'fr' ? 'Région' : 'Region'}</th>
                   <th className="px-2 py-1 border-b border-gray-300 text-left font-medium">Email</th>
                   <th className="px-2 py-1 border-b border-gray-300 w-14"></th>
                 </tr>
@@ -295,6 +322,25 @@ export default function Admin() {
                         placeholder="Code" />
                     </td>
                     <td className="px-2 py-0.5">
+                      <select className="border border-gray-300 px-1 py-0.5 rounded text-xs w-20"
+                        value={c.nation || 'CAN'}
+                        onChange={e => updateClubNation(c, e.target.value)}>
+                        {getNationOptions(lang).map(n => (
+                          <option key={n.value} value={n.value}>{n.value}</option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="px-2 py-0.5">
+                      <select className="border border-gray-300 px-1 py-0.5 rounded text-xs w-32"
+                        value={c.region || 'QC'}
+                        onChange={e => updateClubRegion(c, e.target.value)}>
+                        <option value="">—</option>
+                        {getRegionOptions(c.nation || 'CAN', lang).map(r => (
+                          <option key={r.value} value={r.value}>{r.label}</option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="px-2 py-0.5">
                       <input type="email" className="border border-gray-300 px-1 py-0.5 rounded text-xs w-full"
                         defaultValue={c.email}
                         onKeyDown={e => { if (e.key === 'Enter') e.target.blur() }}
@@ -314,6 +360,19 @@ export default function Admin() {
               value={newClubName} onChange={e => setNewClubName(e.target.value)} />
             <input type="text" className="border border-gray-300 px-2 py-0.5 rounded text-xs w-20" placeholder="Code"
               value={newClubCode} onChange={e => setNewClubCode(e.target.value)} />
+            <select className="border border-gray-300 px-1 py-0.5 rounded text-xs w-20"
+              value={newClubNation} onChange={e => { setNewClubNation(e.target.value); setNewClubRegion('') }}>
+              {getNationOptions(lang).map(n => (
+                <option key={n.value} value={n.value}>{n.value}</option>
+              ))}
+            </select>
+            <select className="border border-gray-300 px-1 py-0.5 rounded text-xs w-32"
+              value={newClubRegion} onChange={e => setNewClubRegion(e.target.value)}>
+              <option value="">—</option>
+              {getRegionOptions(newClubNation, lang).map(r => (
+                <option key={r.value} value={r.value}>{r.label}</option>
+              ))}
+            </select>
             <input type="email" className="border border-gray-300 px-2 py-0.5 rounded text-xs flex-1" placeholder="Email"
               value={newClubEmail} onChange={e => setNewClubEmail(e.target.value)} />
             <button onClick={addClub} className="px-3 py-1 bg-green-600 text-white text-xs rounded hover:bg-green-700">

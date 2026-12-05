@@ -33,6 +33,7 @@ import {
   useSortable,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
+import { getNationOptions, getRegionOptions } from '../data/nationsRegions'
 import type { Session, CompetitionEvent, AgeGroup, SwimStyle } from '../data/api'
 import { ALLOW_UP_CATEGORY_KEY, isUpCategoryAllowed } from '../logic/ageGroupCode'
 import HelpTip from '../components/HelpTip'
@@ -2353,7 +2354,7 @@ function SelectFieldRow({ label, fieldKey, options, type }: { label: string; fie
 }
 
 function CompetitionPropertiesPanel({ sessions, onMeetNameChange }: { sessions: Session[]; onMeetNameChange: (name: string) => void }) {
-  const { t } = useLang()
+  const { t, lang } = useLang()
   const api = useApi()
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [meetValues, setMeetValues] = useState<Record<string, string>>({})
@@ -2416,6 +2417,26 @@ function CompetitionPropertiesPanel({ sessions, onMeetNameChange }: { sessions: 
     { value: '0', label: t.events.meetPanel.ageByBirthYear },
     { value: '1', label: t.events.meetPanel.ageByExactDate },
   ]
+  const meetLevelOptions = [
+    { value: '', label: t.events.meetPanel.meetLevelNone },
+    { value: 'REGIONAL', label: t.events.meetPanel.meetLevelRegional },
+    { value: 'PROVINCIAL', label: t.events.meetPanel.meetLevelProvincial },
+    { value: 'NATIONAL', label: t.events.meetPanel.meetLevelNational },
+  ]
+  const baseNations = getNationOptions(lang)
+  const curNation = meetValues['NATION'] ?? ''
+  const nationOptions = [
+    { value: '', label: '—' },
+    ...baseNations,
+    ...(curNation && !baseNations.some(n => n.value === curNation) ? [{ value: curNation, label: curNation }] : []),
+  ]
+  const baseRegions = getRegionOptions(curNation, lang)
+  const curState = meetValues['STATE'] ?? ''
+  const stateOptions = [
+    { value: '', label: '—' },
+    ...baseRegions,
+    ...(curState && !baseRegions.some(r => r.value === curState) ? [{ value: curState, label: curState }] : []),
+  ]
 
   return (
     <MeetConfigContext.Provider value={{ meetValues, saveField }}>
@@ -2441,6 +2462,7 @@ function CompetitionPropertiesPanel({ sessions, onMeetNameChange }: { sessions: 
               <TextFieldRow label={t.events.meetPanel.name} fieldKey="NAME" />
               <NumberFieldRow label={t.events.meetPanel.number} fieldKey="MEETNUMBER" />
               <TextFieldRow label={t.events.meetPanel.meetType} fieldKey="MEETTYPE" />
+              <SelectFieldRow label={t.events.meetPanel.meetLevel} fieldKey="MEETLEVEL" type="S" options={meetLevelOptions} />
               <CheckFieldRow label={t.events.meetPanel.masters} fieldKey="MASTERS" />
             </>
           )}
@@ -2452,8 +2474,8 @@ function CompetitionPropertiesPanel({ sessions, onMeetNameChange }: { sessions: 
               <TextFieldRow label={t.events.meetPanel.poolName} fieldKey="FACILITYNAME" />
               <TextFieldRow label={t.events.meetPanel.street} fieldKey="FACILITYSTREET" />
               <TextFieldRow label={t.events.meetPanel.city} fieldKey="CITY" />
-              <TextFieldRow label={t.events.meetPanel.state} fieldKey="STATE" />
-              <TextFieldRow label={t.events.meetPanel.nation} fieldKey="NATION" />
+              <SelectFieldRow label={t.events.meetPanel.state} fieldKey="STATE" type="S" options={stateOptions} />
+              <SelectFieldRow label={t.events.meetPanel.nation} fieldKey="NATION" type="S" options={nationOptions} />
             </>
           )}
 

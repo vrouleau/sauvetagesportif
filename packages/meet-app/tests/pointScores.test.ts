@@ -27,16 +27,18 @@
  * whatever backend is active) a live-shared Postgres database.
  */
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest'
-import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { createTestDb } from './helpers'
 import type Database from 'better-sqlite3'
-import { regeneratePointScores } from '../src/main/pointScores'
+import { regeneratePointScores, loadPointScoresConfig } from '../src/main/pointScores'
+import { loadCombinedEventsConfig, matchesNationRegionFilter } from '../src/main/combinedEvents'
 
 beforeAll(() => {
   const userData = join(tmpdir(), 'sauvetagemeet-test-point-scores')
+  rmSync(userData, { recursive: true, force: true })
   mkdirSync(userData, { recursive: true })
   process.env.TEST_USER_DATA = userData
 })
@@ -164,5 +166,21 @@ describe('pointScores', () => {
     } finally {
       process.env.TEST_USER_DATA = prevUserData
     }
+  })
+
+  it('includes CAN and USA with empty regions (all regions) in default point-scores and combined-events filters', () => {
+    const psFilter = loadPointScoresConfig().splashPointScore.filter
+    const ceFilter = loadCombinedEventsConfig().filter
+    expect(psFilter?.nations).toEqual(['CAN', 'USA'])
+    expect(ceFilter?.nations).toEqual(['CAN', 'USA'])
+    expect(psFilter?.regions).toEqual([])
+    expect(ceFilter?.regions).toEqual([])
+
+    expect(matchesNationRegionFilter('CAN', 'QC', psFilter)).toBe(true)
+    expect(matchesNationRegionFilter('USA', 'NY', ceFilter)).toBe(true)
+    expect(matchesNationRegionFilter('CAN', 'QC', { nations: ['CAN'], regions: ['QC'] })).toBe(true)
+    expect(matchesNationRegionFilter('CAN', 'ON', { nations: ['CAN'], regions: ['QC'] })).toBe(false)
+    expect(matchesNationRegionFilter('USA', 'NY', { nations: ['CAN'], regions: ['QC', 'NY'] })).toBe(false)
+    expect(matchesNationRegionFilter(null, null, psFilter)).toBe(true)
   })
 })

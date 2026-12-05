@@ -34,6 +34,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@shared': path.resolve(rootDir, '../../shared-ui/src'),
+      '@config': path.resolve(rootDir, '../../../config'),
     },
   },
   server: {

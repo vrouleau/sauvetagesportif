@@ -50,7 +50,8 @@ export default defineConfig({
     resolve: {
       alias: {
         '@renderer': resolve('src/renderer/src'),
-        '@shared': resolve('../shared-ui/src')
+        '@shared': resolve('../shared-ui/src'),
+        '@config': resolve('../../config')
       }
     },
     plugins: [tailwindcss(), react()]

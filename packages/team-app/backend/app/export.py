@@ -495,12 +495,15 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
 
     for club_data in clubs_map.values():
         club = club_data["club"]
-        club_xml = ET.SubElement(clubs_xml, "CLUB", {
+        club_attrs = {
             "name": club.name,
             "code": club.code or "",
             "nation": club.nation or "CAN",
             "clubid": str(club.clubsid),
-        })
+        }
+        if club.region:
+            club_attrs["region"] = club.region
+        club_xml = ET.SubElement(clubs_xml, "CLUB", club_attrs)
         athletes_xml = ET.SubElement(club_xml, "ATHLETES")
 
         for ath_data in club_data["athletes"].values():
@@ -648,12 +651,15 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
         club = db.get(TeamClub, club_id)
         if not club:
             continue
-        club_xml = ET.SubElement(clubs_xml, "CLUB", {
+        club_attrs = {
             "name": club.name or "",
             "code": club.code or "",
             "nation": club.nation or "CAN",
             "clubid": str(club.clubsid),
-        })
+        }
+        if club.region:
+            club_attrs["region"] = club.region
+        club_xml = ET.SubElement(clubs_xml, "CLUB", club_attrs)
         # Add relay members as ATHLETE elements (so athleteid refs resolve)
         athletes_xml = ET.SubElement(club_xml, "ATHLETES")
         extra_members = missing_members_by_club.get(club_id, [])

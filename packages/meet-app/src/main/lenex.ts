@@ -495,8 +495,8 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
          swimeventid=excluded.swimeventid, heatnumber=excluded.heatnumber,
          racestatus=excluded.racestatus, sortcode=excluded.sortcode`),
     upsertClub: db.prepare(
-      `INSERT INTO club (clubid, code, name, externalid) VALUES (?,?,?,?)
-       ON CONFLICT(clubid) DO UPDATE SET code=excluded.code, name=excluded.name, externalid=excluded.externalid`),
+      `INSERT INTO club (clubid, code, name, nation, region, externalid) VALUES (?,?,?,?,?,?)
+       ON CONFLICT(clubid) DO UPDATE SET code=excluded.code, name=excluded.name, nation=excluded.nation, region=excluded.region, externalid=excluded.externalid`),
     upsertAthlete: db.prepare(
       `INSERT INTO athlete (athleteid, firstname, lastname, birthdate, gender, nation, license, clubid, externalid)
        VALUES (?,?,?,?,?,?,?,?,?)
@@ -820,7 +820,7 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
       clubId = existing ? existing.clubid : mintId()
     }
     try {
-      stmts.upsertClub.run(clubId, ca.code ?? '', ca.name ?? '', incomingClubId)
+      stmts.upsertClub.run(clubId, ca.code ?? '', ca.name ?? '', ca.nation || null, ca.region || null, incomingClubId)
       summary.clubs++
     } catch (e) {
       summary.errors.push(`Club ${clubId}: ${e}`)
@@ -1381,8 +1381,8 @@ export function exportLenexResults(filePath: string, db: Database.Database): Exp
 
   // ── Clubs ───────────────────────────────────────────────────────────────────
   const clubs = db.prepare(
-    `SELECT clubid, code, name, nation FROM club ORDER BY clubid`
-  ).all() as Array<{ clubid: number; code: string | null; name: string | null; nation: string | null }>
+    `SELECT clubid, code, name, nation, region FROM club ORDER BY clubid`
+  ).all() as Array<{ clubid: number; code: string | null; name: string | null; nation: string | null; region: string | null }>
 
   // Build club map and determine which clubs have results
   const clubMap = new Map<number, typeof clubs[0]>()
@@ -1523,7 +1523,7 @@ export function exportLenexResults(filePath: string, db: Database.Database): Exp
   for (const [clubId, athletes] of athletesByClub) {
     const club = clubMap.get(clubId)
     if (!club) continue
-    lines.push(`        <CLUB${attr('clubid', clubId)}${attr('code', club.code)}${attr('name', club.name)}${attr('nation', club.nation)}>`)
+    lines.push(`        <CLUB${attr('clubid', clubId)}${attr('code', club.code)}${attr('name', club.name)}${attr('nation', club.nation)}${attr('region', club.region)}>`)
     lines.push('          <ATHLETES>')
 
     for (const ath of athletes) {
