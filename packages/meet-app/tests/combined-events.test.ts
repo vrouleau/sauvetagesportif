@@ -302,6 +302,44 @@ describe.each(BACKENDS)('combinedEvents [%s]', (kind) => {
       expect(byCode.get('IND')).toBeGreaterThan(0)
       expect(byCode.get('REL')).toBeGreaterThan(0)
     })
+
+    it('getPointStandings scores broader relay age groups (e.g. 0-14) and Open (-1..-1) relays', () => {
+      db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount) VALUES (1, 100, 'Obstacle Relay', 4)`)
+      db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount) VALUES (2, 100, 'Open Relay', 4)`)
+      db.exec(`INSERT INTO swimsession (swimsessionid, sessionnumber, name, course) VALUES (1, 1, 'Session 1', 1)`)
+
+      // Event 1: 14 ans et moins (0..14) mixed relay — does not match 0-10, 11-12, or 13-14 exactly
+      db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, sortcode, internalevent) VALUES (1, 1, 1, 1, 3, 1, 'F')`)
+      db.exec(`INSERT INTO agegroup (agegroupid, swimeventid, name, agemin, agemax, gender, sortcode) VALUES (10, 1, '14 ans et moins', 0, 14, 3, 1)`)
+
+      // Event 2: Open (-1..-1) mixed relay
+      db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, sortcode, internalevent) VALUES (2, 1, 2, 2, 3, 2, 'F')`)
+      db.exec(`INSERT INTO agegroup (agegroupid, swimeventid, name, agemin, agemax, gender, sortcode) VALUES (20, 2, 'Open', -1, -1, 3, 1)`)
+
+      db.exec(`INSERT INTO club (clubid, code, name) VALUES (1, 'YTH', 'Youth Club')`)
+      db.exec(`INSERT INTO club (clubid, code, name) VALUES (2, 'OPN', 'Open Club')`)
+
+      db.exec(`INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus) VALUES (100, 1, 1, 5)`)
+      db.exec(`INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus) VALUES (200, 2, 1, 5)`)
+
+      db.exec(`INSERT INTO relay (relayid, clubid, swimeventid, agegroupid, heatid, swimtime, resultstatus) VALUES (1, 1, 1, 10, 100, 55000, 0)`)
+      db.exec(`INSERT INTO relay (relayid, clubid, swimeventid, agegroupid, heatid, swimtime, resultstatus) VALUES (2, 2, 2, 20, 200, 50000, 0)`)
+
+      const { clubs, groups } = getPointStandings([1, 2], db)
+      const byCode = new Map(clubs.map(c => [c.clubCode, c.totalPoints]))
+      expect(byCode.get('YTH')).toBe(20)
+      expect(byCode.get('OPN')).toBe(20)
+
+      const u14 = groups.find(g => g.label === '14 ans et moins')
+      expect(u14).toBeDefined()
+      expect(u14!.clubs.find(c => c.clubCode === 'YTH')?.points).toBe(20)
+      expect(u14!.clubs.find(c => c.clubCode === 'OPN')?.points ?? 0).toBe(0)
+
+      const overall = groups.find(g => g.label === 'Cat. générale')
+      expect(overall).toBeDefined()
+      expect(overall!.clubs.find(c => c.clubCode === 'YTH')?.points).toBe(20)
+      expect(overall!.clubs.find(c => c.clubCode === 'OPN')?.points).toBe(20)
+    })
   })
 
   describe('Finale A/B qualification ordering (§4.4.2.1)', () => {

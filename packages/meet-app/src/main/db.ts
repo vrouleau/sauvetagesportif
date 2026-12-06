@@ -4774,7 +4774,16 @@ export function getPointStandings(selectedEventIds: number[], injectedDb?: Retur
   // Ensure combined event definitions are up-to-date before querying
   regenerateCombinedEvents(db)
   regeneratePointScores(db)
-  const psFilter = loadPointScoresConfig().splashPointScore?.filter
+  const psConfig = loadPointScoresConfig()
+  const psFilter = psConfig.splashPointScore?.filter
+  const placePoints = psConfig.splashPointScore?.placePoints ?? []
+  const ceConfig = loadCombinedEventsConfig()
+  const relayPointsScale = placePoints.length > 0
+    ? [...placePoints].sort((a, b) => a.position - b.position).map(pp => pp.relay ?? pp.individual)
+    : (ceConfig.categories[0]?.pointsForPlaces.split(',').map(Number) ?? [])
+  const categoryAgeRange = new Map<string, { ageMin: number; ageMax: number }>(
+    ceConfig.categories.map(c => [c.name, { ageMin: c.ageMin, ageMax: c.ageMax }])
+  )
 
   // Use the same combined events logic to compute points per club
   const row = db.prepare(`SELECT data FROM bsglobal WHERE name = 'COMBINEDEVENTS'`).get() as { data: string } | undefined
@@ -4854,64 +4863,55 @@ export function getPointStandings(selectedEventIds: number[], injectedDb?: Retur
   // Club standings also include relay results — confirmed against a real Splash "Classement
   // aux points" report (2026-08, CQS Plage 2026): unlike getCombinedResults' per-athlete
   // "Résultat combiné" (individual-only by design), club-level totals sum both individual
-  // and relay placements within the same age bracket. Matched separately from the individual
-  // loop above (via the raw category config, not the individual-only COMBINEDEVENTS XML) so
-  // that XML — and everything else driven off it — stays untouched and individual-only.
-  // Relay events are matched by age only, not gender — a relay's own age group can be
-  // gender=3 (mixed, e.g. a 2M+2F relay), which never satisfies a single-gender category's
-  // exact gender check, and Splash's real club standings don't split by gender at all (only
-  // by age bracket in the final report). Each distinct age range is scored under only ONE of
-  // its (otherwise identical) filles/garçons category entries — matching under both would
-  // double-count every relay result, since both share the same age range and roll into the
-  // same age-bracket group below.
+  // and relay placements within the same age bracket. Matched directly from
+  // queryRelayEventsWithAgeGroups (not restricted to combined-events-config's 5 narrow
+  // individual brackets) so broader relay age groups like 0-14, 11-14, or Open (-1..-1)
+  // are scored too, using splashPointScore.placePoints's relay scale.
   const relayEventsWithAgeGroups = queryRelayEventsWithAgeGroups(db)
-  const seenRelayAgeRanges = new Set<string>()
-  for (const category of loadCombinedEventsConfig().categories) {
-    if (category.isSpecialNoEvents) continue
-    const ageRangeKey = `${category.ageMin}:${category.ageMax}`
-    if (seenRelayAgeRanges.has(ageRangeKey)) continue
-    seenRelayAgeRanges.add(ageRangeKey)
+  for (const ev of relayEventsWithAgeGroups) {
+    if (!selectedEventIds.includes(ev.swimeventid)) continue
 
-    const matchingRelayEvents = relayEventsWithAgeGroups
-      .filter(ev => ev.agemin === category.ageMin && (
-        category.ageMax === -1
-          ? (ev.agemax === -1 || ev.agemax === 99 || ev.agemax === null)
-          : ev.agemax === category.ageMax
-      ))
-      .map(ev => ({ eventId: ev.swimeventid, agegroupId: ev.agegroupid }))
-      .filter(ev => selectedEventIds.includes(ev.eventId))
-    if (matchingRelayEvents.length === 0) continue
+    const normMin = ev.agemin == null || ev.agemin < 0 ? -1 : ev.agemin
+    const normMax = ev.agemax == null || ev.agemax < 0 || ev.agemax >= 99 ? -1 : ev.agemax
 
-    if (!categoryNames.includes(category.name)) categoryNames.push(category.name)
-    const pointsScale = category.pointsForPlaces.split(',').map(Number)
-
-    for (const { eventId: prelimEventId, agegroupId: prelimAgegroupId } of matchingRelayEvents) {
-      const { eventId, agegroupId } = resolveToFinal(db, prelimEventId, prelimAgegroupId)
-
-      const rawResults = db.prepare(
-        `SELECT r.swimtime, r.resultstatus,
-                COALESCE(c.name, c.code, '') AS clubname,
-                COALESCE(c.code, '') AS clubcode,
-                c.nation AS clubnation, c.region AS clubregion
-         FROM relay r
-         JOIN heat h ON r.heatid = h.heatid
-         LEFT JOIN club c ON r.clubid = c.clubid
-         WHERE r.swimeventid = ?
-           AND r.agegroupid = ?
-           AND r.swimtime IS NOT NULL
-           AND r.swimtime > 0
-           AND (r.resultstatus IS NULL OR r.resultstatus = 0)
-           AND h.racestatus = 5
-         ORDER BY CASE WHEN r.qualcode IS NULL THEN 1 ELSE 0 END, r.qualcode ASC, r.swimtime ASC`
-      ).all(eventId, agegroupId) as Array<{
-        swimtime: number; resultstatus: number | null
-        clubname: string; clubcode: string
-        clubnation: string | null; clubregion: string | null
-      }>
-      const results = rawResults.filter(r => matchesNationRegionFilter(r.clubnation, r.clubregion, psFilter))
-
-      awardPlacePoints(results, pointsScale, category.name, clubPoints)
+    const matchingCat = ceConfig.categories.find(c =>
+      !c.isSpecialNoEvents &&
+      c.ageMin === normMin &&
+      c.ageMax === normMax
+    )
+    const catName = matchingCat
+      ? matchingCat.name
+      : `Relais ${normMin === -1 ? 0 : normMin}-${normMax === -1 ? '+' : normMax}`
+    if (!categoryAgeRange.has(catName)) {
+      categoryAgeRange.set(catName, { ageMin: normMin, ageMax: normMax })
     }
+    if (!categoryNames.includes(catName)) categoryNames.push(catName)
+
+    const { eventId, agegroupId } = resolveToFinal(db, ev.swimeventid, ev.agegroupid)
+
+    const rawResults = db.prepare(
+      `SELECT r.swimtime, r.resultstatus,
+              COALESCE(c.name, c.code, '') AS clubname,
+              COALESCE(c.code, '') AS clubcode,
+              c.nation AS clubnation, c.region AS clubregion
+       FROM relay r
+       JOIN heat h ON r.heatid = h.heatid
+       LEFT JOIN club c ON r.clubid = c.clubid
+       WHERE r.swimeventid = ?
+         AND r.agegroupid = ?
+         AND r.swimtime IS NOT NULL
+         AND r.swimtime > 0
+         AND (r.resultstatus IS NULL OR r.resultstatus = 0)
+         AND h.racestatus = 5
+       ORDER BY CASE WHEN r.qualcode IS NULL THEN 1 ELSE 0 END, r.qualcode ASC, r.swimtime ASC`
+    ).all(eventId, agegroupId) as Array<{
+      swimtime: number; resultstatus: number | null
+      clubname: string; clubcode: string
+      clubnation: string | null; clubregion: string | null
+    }>
+    const results = rawResults.filter(r => matchesNationRegionFilter(r.clubnation, r.clubregion, psFilter))
+
+    awardPlacePoints(results, relayPointsScale, catName, clubPoints)
   }
 
   // Club standings also include short-distance individual events (e.g. "Lancer de
@@ -4982,10 +4982,7 @@ export function getPointStandings(selectedEventIds: number[], injectedDb?: Retur
   // "Classement aux points" report: one ranked club list per age bracket, plus an overall
   // "Cat. générale" section). Bracket boundaries come from the same ageGroups config used
   // to build Splash's native POINTSCORE XML, so both reports agree on the same brackets.
-  const ageGroupBuckets = loadPointScoresConfig().splashPointScore.ageGroups
-  const categoryAgeRange = new Map(
-    loadCombinedEventsConfig().categories.map(c => [c.name, { ageMin: c.ageMin, ageMax: c.ageMax }])
-  )
+  const ageGroupBuckets = psConfig.splashPointScore.ageGroups
 
   const groups: PointStandingsGroup[] = ageGroupBuckets.map(bucket => {
     const isOverall = bucket.from === -1 && bucket.to === -1
@@ -5002,8 +4999,9 @@ export function getPointStandings(selectedEventIds: number[], injectedDb?: Retur
     const bucketCategories = categoryNames.filter(name => {
       const range = categoryAgeRange.get(name)
       if (!range) return false
+      const catLow = range.ageMin === -1 ? -Infinity : range.ageMin
       const catHigh = range.ageMax === -1 ? Infinity : range.ageMax
-      return range.ageMin >= bucketLow && catHigh <= bucketHigh
+      return catLow >= bucketLow && catHigh <= bucketHigh
     })
 
     const groupClubs = clubs.map(c => ({
