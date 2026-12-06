@@ -409,4 +409,32 @@ describe.each(BACKENDS)('combinedEvents [%s]', (kind) => {
       }
     })
   })
+
+  it('includes gender=0 (ALL) individual events for 15-18 and 19+ in COMBINEDEVENTS, getCombinedResults, and getPointStandings', () => {
+    db.exec(`
+      INSERT INTO swimsession (swimsessionid, sessionnumber, name) VALUES (1, 1, 'S1');
+      INSERT INTO swimstyle (swimstyleid, name, distance, stroke, relaycount) VALUES (514, '100m Sauveteur', 100, 1, 1);
+      INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round) VALUES (1, 1, 514, 1, 0, 1);
+      INSERT INTO agegroup (agegroupid, swimeventid, agemin, agemax, gender, sortcode) VALUES
+        (1, 1, 15, 18, 0, 1),
+        (2, 1, 19, -1, 0, 2);
+      INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus) VALUES (1, 1, 1, 5);
+      INSERT INTO club (clubid, name, code, nation, region) VALUES (1, 'Club QC', 'CQC', 'CAN', 'QC');
+      INSERT INTO athlete (athleteid, firstname, lastname, birthdate, gender, clubid) VALUES
+        (1, 'A', 'Junior', '2009-01-01', 1, 1),
+        (2, 'B', 'Senior', '2000-01-01', 2, 1);
+      INSERT INTO swimresult (swimresultid, swimeventid, agegroupid, heatid, athleteid, lane, swimtime) VALUES
+        (1, 1, 1, 1, 1, 1, 60000),
+        (2, 1, 2, 1, 2, 2, 62000);
+    `)
+
+    const categories = getCombinedResults([1], db)
+    expect(categories.map(c => c.name)).toContain('Cumulatif 15-18 ans - mixte')
+    expect(categories.map(c => c.name)).toContain('Cumulatif 19 ans et plus - mixte')
+    expect(categories.find(c => c.name === 'Cumulatif 15-18 ans - mixte')!.athletes[0].totalPoints).toBe(20)
+
+    const { clubs } = getPointStandings([1], db)
+    expect(clubs).toHaveLength(1)
+    expect(clubs[0].totalPoints).toBe(40)
+  })
 })

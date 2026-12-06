@@ -202,6 +202,12 @@ export function buildSplashPointScoreXml(cfg: SplashPointScoreConfig): string {
     `name="${escapeXml(cfg.name)}"`,
   ]
   if (cfg.titleforprints) attrParts.push(`titleforprints="${escapeXml(cfg.titleforprints)}"`)
+  if (cfg.filter?.nations && cfg.filter.nations.length > 0) {
+    attrParts.push(`nations="${escapeXml(cfg.filter.nations.join(','))}"`)
+  }
+  if (cfg.filter?.regions && cfg.filter.regions.length > 0) {
+    attrParts.push(`regions="${escapeXml(cfg.filter.regions.join(','))}"`)
+  }
   for (const [key, value] of Object.entries(cfg.attributes)) {
     attrParts.push(`${key}="${escapeXml(value)}"`)
   }
