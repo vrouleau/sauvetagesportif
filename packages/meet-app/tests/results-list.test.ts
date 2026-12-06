@@ -171,3 +171,90 @@ describe('getResultsList exhibition results', () => {
     }
   })
 })
+
+function seedRelayEvent(db: ReturnType<typeof createTestDb>['db']) {
+  db.exec(`INSERT INTO swimstyle (swimstyleid, distance, name, relaycount) VALUES (10, 50, '4x50m Relais obstacles', 4)`)
+  db.exec(`INSERT INTO swimsession (swimsessionid, sessionnumber, name, course) VALUES (1, 1, 'Session 1', 1)`)
+  db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, sortcode, internalevent) VALUES (10, 1, 10, 10, 3, 1, 'F')`)
+  db.exec(`INSERT INTO agegroup (agegroupid, swimeventid, name, agemin, agemax, gender, sortcode) VALUES (100, 10, '15+', 15, -1, 3, 1)`)
+  db.exec(`INSERT INTO club (clubid, code, name, shortname) VALUES (1, 'CAM', 'Club Aquatique', 'CAM')`)
+  db.exec(`INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode) VALUES (1, 10, 1, 5, 1)`)
+
+  const members = [
+    { id: 101, first: 'Louis', last: 'Gagne', birth: '2011-01-01' },
+    { id: 102, first: 'Francois', last: 'Houle', birth: '1992-01-01' },
+    { id: 103, first: 'Audrey', last: 'Desroches', birth: '2001-01-01' },
+    { id: 104, first: 'Melodie', last: 'Beauchamp', birth: '2007-01-01' },
+  ]
+  for (const m of members) {
+    db.exec(`INSERT INTO athlete (athleteid, clubid, firstname, lastname, gender, birthdate) VALUES (${m.id}, 1, '${m.first}', '${m.last}', 1, '${m.birth}')`)
+  }
+  db.exec(`INSERT INTO relay (relayid, clubid, swimeventid, agegroupid, heatid, lane, swimtime) VALUES (1, 1, 10, 100, 1, 4, 39100)`)
+  members.forEach((m, idx) => {
+    db.exec(`INSERT INTO relayposition (relayid, relaynumber, athleteid) VALUES (1, ${idx + 1}, ${m.id})`)
+  })
+}
+
+describe('getResultsList relay leg times', () => {
+  it('computes 4 individual leg times from cumulative relaysplit rows', () => {
+    const { db, cleanup } = createTestDb()
+    try {
+      seedRelayEvent(db)
+      // Cumulative splits: 6.39, 14.73 (+8.34), 29.92 (+15.19), 39.10 (+9.18)
+      db.exec(`INSERT INTO relaysplit (relayid, distance, swimtime) VALUES (1, 50, 6390), (1, 100, 14730), (1, 150, 29920), (1, 200, 39100)`)
+
+      const ev = getResultsList([10], db)[0]
+      const team = ev.ageGroups[0].athletes[0]
+      expect(team.lastName).toBe('Gagne/Houle/Desroches/Beauchamp')
+      expect(team.relayLegs).toEqual([
+        { position: 1, lastName: 'Gagne', firstName: 'Louis', birthYear: 2011, legTime: 6390 },
+        { position: 2, lastName: 'Houle', firstName: 'Francois', birthYear: 1992, legTime: 8340 },
+        { position: 3, lastName: 'Desroches', firstName: 'Audrey', birthYear: 2001, legTime: 15190 },
+        { position: 4, lastName: 'Beauchamp', firstName: 'Melodie', birthYear: 2007, legTime: 9180 },
+      ])
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('derives the final leg time from relay.swimtime when the final split distance is omitted', () => {
+    const { db, cleanup } = createTestDb()
+    try {
+      seedRelayEvent(db)
+      db.exec(`INSERT INTO relaysplit (relayid, distance, swimtime) VALUES (1, 50, 6390), (1, 100, 14730), (1, 150, 29920)`)
+
+      const ev = getResultsList([10], db)[0]
+      const team = ev.ageGroups[0].athletes[0]
+      expect(team.relayLegs?.map(l => l.legTime)).toEqual([6390, 8340, 15190, 9180])
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('omits relayLegs when no relaysplit rows exist', () => {
+    const { db, cleanup } = createTestDb()
+    try {
+      seedRelayEvent(db)
+
+      const ev = getResultsList([10], db)[0]
+      const team = ev.ageGroups[0].athletes[0]
+      expect(team.relayLegs).toBeUndefined()
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('handles partial relaysplit rows without fabricating missing leg times', () => {
+    const { db, cleanup } = createTestDb()
+    try {
+      seedRelayEvent(db)
+      db.exec(`INSERT INTO relaysplit (relayid, distance, swimtime) VALUES (1, 50, 6390), (1, 150, 29920), (1, 200, 39100)`)
+
+      const ev = getResultsList([10], db)[0]
+      const team = ev.ageGroups[0].athletes[0]
+      expect(team.relayLegs?.map(l => l.legTime)).toEqual([6390, undefined, undefined, 9180])
+    } finally {
+      cleanup()
+    }
+  })
+})

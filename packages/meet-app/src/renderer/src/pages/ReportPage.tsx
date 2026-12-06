@@ -975,6 +975,14 @@ ${body}
 
 // ── Results List (Liste des Résultats) PDF generator ─────────────────────────
 
+interface ResultsListRelayLegRow {
+  position: number
+  lastName: string
+  firstName: string
+  birthYear: number
+  legTime?: number
+}
+
 interface ResultsListAthleteRow {
   athleteId: number
   lastName: string
@@ -987,6 +995,7 @@ interface ResultsListAthleteRow {
   dsqCode?: string
   dsqName?: string
   dsqNameEn?: string
+  relayLegs?: ResultsListRelayLegRow[]
 }
 
 interface ResultsListAgeGroupRow {
@@ -1067,13 +1076,30 @@ function generateResultsListPdfHtml(
       const reasonRow = reason
         ? `\n<tr><td></td><td></td><td colspan="3" class="dsq-reason">${esc(a.dsqCode ? `${a.dsqCode} - ${reason}` : reason)}</td></tr>`
         : ''
+      let legsRow = ''
+      if (!isBeach && a.relayLegs && a.relayLegs.length > 0) {
+        const legs = a.relayLegs
+        const half = Math.ceil(legs.length / 2)
+        const legCells = (leg: ResultsListRelayLegRow | undefined, isLeft: boolean): string => {
+          if (!leg) return `<td width="30%"></td><td width="6%"></td><td width="14%"${isLeft ? ' class="leg-gap"' : ''}></td>`
+          const legName = `${leg.lastName} ${leg.firstName}`.trim()
+          const legAn = leg.birthYear > 0 ? String(leg.birthYear % 100).padStart(2, '0') : ''
+          const legTime = leg.legTime != null ? msToDisplay(leg.legTime) : ''
+          return `<td width="30%">${esc(legName)}</td><td width="6%" align="right">${legAn}</td><td width="14%" align="right"${isLeft ? ' class="leg-gap"' : ''}>${esc(legTime)}</td>`
+        }
+        const rowsHtml: string[] = []
+        for (let i = 0; i < half; i++) {
+          rowsHtml.push(`<tr>${legCells(legs[i], true)}${legCells(legs[i + half], false)}</tr>`)
+        }
+        legsRow = `\n<tr><td></td><td></td><td colspan="3"><table width="100%" cellspacing="0" cellpadding="0" border="0" class="relay-legs">${rowsHtml.join('')}</table></td></tr>`
+      }
       return `<tr>
   <td width="5%" align="right">${label}</td>
   <td width="6%">${an}</td>
   <td width="39%"><b>${esc(name)}</b></td>
   <td width="30%">${esc(a.clubName)}</td>
   <td width="20%" align="right">${esc(value)}</td>
-</tr>${reasonRow}`
+</tr>${legsRow}${reasonRow}`
     }
 
     for (const ag of ageGroups) {
@@ -1128,6 +1154,9 @@ hr.ev-rule { border: none; border-top: 1px solid black; margin: 2px 0 4px 0; }
 .ag-hdr { font-weight: bold; margin: 6pt 0 2pt 0; }
 .unranked { margin-top: 8pt; }
 .dsq-reason { font-style: italic; font-size: 9pt; padding-bottom: 3pt; }
+.relay-legs { width: 100%; border-collapse: collapse; margin-bottom: 2pt; }
+.relay-legs td { font-size: 8.5pt; padding: 0 3px; }
+.relay-legs td.leg-gap { padding-right: 12pt; }
 @page { size: Letter portrait; }
 </style>
 </head>

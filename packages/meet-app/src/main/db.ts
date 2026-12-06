@@ -4441,6 +4441,14 @@ export function getEntriesByEvent(selectedEventIds: number[]): EntryByEventRow[]
 
 // ── Query: results list report ────────────────────────────────────────────────
 
+export interface ResultsListRelayLeg {
+  position: number
+  lastName: string
+  firstName: string
+  birthYear: number
+  legTime?: number // ms
+}
+
 export interface ResultsListAthlete {
   athleteId: number
   lastName: string
@@ -4455,6 +4463,8 @@ export interface ResultsListAthlete {
   dsqCode?: string
   dsqName?: string
   dsqNameEn?: string
+  /** Relay team members with individual leg times (populated only when at least one leg time is available). */
+  relayLegs?: ResultsListRelayLeg[]
 }
 
 export interface ResultsListAgeGroup {
@@ -4497,6 +4507,7 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
     athleteId: number; lastName: string; firstName: string; birthYear: number
     clubName: string; swimtime: number; status?: 'DSQ' | 'EXH'; qualCode?: string | null
     dsqCode?: string | null; dsqName?: string | null; dsqNameEn?: string | null
+    relayLegs?: ResultsListRelayLeg[]
   }): void {
     if (r.agegroupId == null) return
     const athlete: ResultsListAthlete = {
@@ -4504,6 +4515,7 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
         dsqCode: r.dsqCode ?? undefined, dsqName: r.dsqName ?? undefined, dsqNameEn: r.dsqNameEn ?? undefined,
       } : {}),
       ...(r.qualCode && /^[A-Z]$/.test(r.qualCode) && r.qualCode !== 'R' ? { qualCode: r.qualCode } : {}),
+      ...(r.relayLegs ? { relayLegs: r.relayLegs } : {}),
       athleteId: r.athleteId,
       lastName: r.lastName,
       firstName: r.firstName,
@@ -4578,9 +4590,12 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
              r.name AS teamName,
              COALESCE(c.shortname, c.code, c.name, '') AS clubName,
              r.swimtime, r.resultstatus AS resultstatus, r.qualcode AS qualcode,
-             d.code AS dsqCode, d.name AS dsqName, d.name_en AS dsqNameEn
+             d.code AS dsqCode, d.name AS dsqName, d.name_en AS dsqNameEn,
+             ss.distance AS legDistance, ss.relaycount AS relayCount
       FROM relay r
       JOIN heat h ON r.heatid = h.heatid
+      JOIN swimevent e ON e.swimeventid = r.swimeventid
+      LEFT JOIN swimstyle ss ON ss.swimstyleid = e.swimstyleid
       LEFT JOIN club c ON r.clubid = c.clubid
       LEFT JOIN agegroup ag ON ag.agegroupid = r.agegroupid
       LEFT JOIN dsqitem d ON d.dsqitemid = r.dsqitemid
@@ -4596,33 +4611,88 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
       relayId: number; eventId: number; agegroupId: number | null; ageMin: number | null; ageMax: number | null; sortcode: number | null
       teamName: string | null; clubName: string; swimtime: number; resultstatus: number | null; qualcode: string | null
       dsqCode: string | null; dsqName: string | null; dsqNameEn: string | null
+      legDistance: number | null; relayCount: number | null
     }>
 
     const relayIds = rows.map(r => r.relayId)
-    const membersByRelay = new Map<number, string[]>()
+    const membersByRelay = new Map<number, Array<{
+      position: number; lastName: string; firstName: string; birthYear: number
+    }>>()
+    const splitsByRelay = new Map<number, Map<number, number>>()
     if (relayIds.length > 0) {
       const { clause: mClause, params: mParams } = inClause(relayIds)
       const memberRows = db.prepare(`
-        SELECT rp.relayid, a.lastname
+        SELECT rp.relayid, rp.relaynumber, a.lastname, a.firstname, a.birthdate
         FROM relayposition rp
         LEFT JOIN athlete a ON rp.athleteid = a.athleteid
         WHERE rp.relayid IN (${mClause})
         ORDER BY rp.relayid, rp.relaynumber
-      `).all(...mParams) as Array<{ relayid: number; lastname: string | null }>
+      `).all(...mParams) as Array<{
+        relayid: number; relaynumber: number | null; lastname: string | null
+        firstname: string | null; birthdate: string | number | null
+      }>
       for (const m of memberRows) {
         if (!membersByRelay.has(m.relayid)) membersByRelay.set(m.relayid, [])
-        if (m.lastname) membersByRelay.get(m.relayid)!.push(m.lastname)
+        membersByRelay.get(m.relayid)!.push({
+          position: m.relaynumber ?? membersByRelay.get(m.relayid)!.length + 1,
+          lastName: m.lastname ?? '',
+          firstName: m.firstname ?? '',
+          birthYear: parseBirthYear(m.birthdate),
+        })
+      }
+
+      const splitRows = db.prepare(`
+        SELECT relayid, distance, swimtime
+        FROM relaysplit
+        WHERE relayid IN (${mClause}) AND swimtime IS NOT NULL AND swimtime > 0
+        ORDER BY relayid, distance
+      `).all(...mParams) as Array<{ relayid: number; distance: number; swimtime: number }>
+      for (const s of splitRows) {
+        if (!splitsByRelay.has(s.relayid)) splitsByRelay.set(s.relayid, new Map())
+        splitsByRelay.get(s.relayid)!.set(s.distance, s.swimtime)
       }
     }
 
     for (const r of rows) {
-      const teamName = r.teamName || membersByRelay.get(r.relayId)?.join('/') || ''
+      const members = membersByRelay.get(r.relayId) ?? []
+      const teamName = r.teamName || members.map(m => m.lastName).filter(Boolean).join('/') || ''
+      const splits = splitsByRelay.get(r.relayId)
+      const legDistance = r.legDistance ?? 0
+      const legsCount = r.relayCount && r.relayCount > 1 ? r.relayCount : 4
+
+      let relayLegs: ResultsListRelayLeg[] | undefined
+      if (splits && splits.size > 0 && legDistance > 0) {
+        const memberByPos = new Map(members.map(m => [m.position, m]))
+        const legs: ResultsListRelayLeg[] = []
+        for (let pos = 1; pos <= legsCount; pos++) {
+          const cumDist = pos * legDistance
+          const prevDist = (pos - 1) * legDistance
+          const cumTime = splits.get(cumDist) ?? (pos === legsCount && r.swimtime > 0 ? r.swimtime : undefined)
+          const prevTime = pos === 1 ? 0 : splits.get(prevDist)
+          const legTime = (cumTime != null && cumTime > 0 && prevTime != null && (pos === 1 || prevTime > 0) && cumTime > prevTime)
+            ? cumTime - prevTime
+            : undefined
+          const m = memberByPos.get(pos)
+          legs.push({
+            position: pos,
+            lastName: m?.lastName ?? '',
+            firstName: m?.firstName ?? '',
+            birthYear: m?.birthYear ?? 0,
+            ...(legTime != null ? { legTime } : {}),
+          })
+        }
+        if (legs.some(l => l.legTime != null)) {
+          relayLegs = legs
+        }
+      }
+
       addRow({
         qualCode: r.qualcode, dsqCode: r.dsqCode, dsqName: r.dsqName, dsqNameEn: r.dsqNameEn,
         eventId: r.eventId, agegroupId: r.agegroupId, ageMin: r.ageMin, ageMax: r.ageMax,
         athleteId: r.relayId, lastName: teamName, firstName: '',
         birthYear: 0, clubName: r.clubName ?? '', swimtime: r.swimtime,
         status: r.resultstatus === RS_DSQ ? 'DSQ' : r.resultstatus === RS_EXH ? 'EXH' : undefined,
+        relayLegs,
       })
     }
   }
