@@ -28,7 +28,7 @@
  */
 
 import { app } from 'electron'
-import { existsSync, copyFileSync, readFileSync } from 'node:fs'
+import { existsSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type Database from 'better-sqlite3'
 
@@ -135,13 +135,41 @@ export function loadCombinedEventsConfig(): CombinedEventsConfig {
   }
 
   const raw = readFileSync(configPath, 'utf-8')
+  let config: CombinedEventsConfig
   try {
-    return JSON.parse(raw) as CombinedEventsConfig
+    config = JSON.parse(raw) as CombinedEventsConfig
   } catch (e) {
     throw new Error(
       `Failed to parse combined events config at ${configPath}: ${(e as Error).message}`
     )
   }
+
+  // Self-heal pre-existing userData copies that predate `filter` or mixed-gender (gender=0)
+  // categories for 11+ age brackets, without clobbering user-customized point scales.
+  if (configPath === userConfigPath && existsSync(bundledConfigPath)) {
+    const bundled = JSON.parse(readFileSync(bundledConfigPath, 'utf-8')) as CombinedEventsConfig
+    let changed = false
+
+    if (!config.filter && bundled.filter) {
+      config = { ...config, filter: bundled.filter }
+      changed = true
+    }
+
+    const existingKeys = new Set(config.categories.map(c => `${c.ageMin}:${c.ageMax}:${c.gender}`))
+    const missingMixed = bundled.categories.filter(
+      c => c.gender === 0 && !existingKeys.has(`${c.ageMin}:${c.ageMax}:${c.gender}`)
+    )
+    if (missingMixed.length > 0) {
+      config = { ...config, categories: [...config.categories, ...missingMixed] }
+      changed = true
+    }
+
+    if (changed) {
+      writeFileSync(userConfigPath, JSON.stringify(config, null, 2), 'utf-8')
+    }
+  }
+
+  return config
 }
 
 // ── Event Query ───────────────────────────────────────────────────────────────

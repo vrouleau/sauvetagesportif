@@ -72,12 +72,16 @@
     { "ageMin": 1,  "ageMax": 10, "gender": 0, "pointscoreid": 1 },
     { "ageMin": 1,  "ageMax": 10, "gender": 1, "pointscoreid": 1 },
     { "ageMin": 1,  "ageMax": 10, "gender": 2, "pointscoreid": 1 },
+    { "ageMin": 11, "ageMax": 12, "gender": 0, "pointscoreid": 1 },
     { "ageMin": 11, "ageMax": 12, "gender": 1, "pointscoreid": 1 },
     { "ageMin": 11, "ageMax": 12, "gender": 2, "pointscoreid": 1 },
+    { "ageMin": 13, "ageMax": 14, "gender": 0, "pointscoreid": 1 },
     { "ageMin": 13, "ageMax": 14, "gender": 1, "pointscoreid": 1 },
     { "ageMin": 13, "ageMax": 14, "gender": 2, "pointscoreid": 1 },
+    { "ageMin": 15, "ageMax": 18, "gender": 0, "pointscoreid": 1 },
     { "ageMin": 15, "ageMax": 18, "gender": 1, "pointscoreid": 1 },
     { "ageMin": 15, "ageMax": 18, "gender": 2, "pointscoreid": 1 },
+    { "ageMin": 19, "ageMax": -1, "gender": 0, "pointscoreid": 1 },
     { "ageMin": 19, "ageMax": -1, "gender": 1, "pointscoreid": 1 },
     { "ageMin": 19, "ageMax": -1, "gender": 2, "pointscoreid": 1 }
   ]

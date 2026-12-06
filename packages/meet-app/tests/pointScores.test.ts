@@ -183,4 +183,11 @@ describe('pointScores', () => {
     expect(matchesNationRegionFilter('USA', 'NY', { nations: ['CAN'], regions: ['QC', 'NY'] })).toBe(false)
     expect(matchesNationRegionFilter(null, null, psFilter)).toBe(true)
   })
+
+  it('emits nations and regions attributes on <POINTSCORE> when configured', () => {
+    regeneratePointScores(db)
+    const row = db.prepare(`SELECT data FROM bsglobal WHERE name='POINTSCORE'`).get() as { data: string }
+    expect(row.data).toContain('nations="CAN,USA"')
+    expect(row.data).not.toContain('regions=""')
+  })
 })
