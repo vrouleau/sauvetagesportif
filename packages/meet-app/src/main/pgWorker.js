@@ -51,6 +51,12 @@ types.setTypeParser(1082, (val) => val) // date → raw string
 types.setTypeParser(20, (val) => parseInt(val, 10))
 
 let pool = null
+// Dedicated client pinned while inside a transaction (txDepth > 0) or while
+// session_replication_role = replica (fkDisabled === true) so BEGIN/SAVEPOINT/
+// COMMIT/ROLLBACK and session settings stay on the same PG backend connection.
+let pinnedClient = null
+let txDepth = 0
+let fkDisabled = false
 
 function getPool(config) {
   if (!pool && config) {
@@ -64,8 +70,26 @@ function getPool(config) {
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000,
     })
+    pool.on('error', (err) => {
+      console.error('[pgWorker] Idle PG client error:', err.message || err)
+    })
   }
   return pool
+}
+
+async function ensurePinnedClient(p) {
+  if (!pinnedClient) {
+    pinnedClient = await p.connect()
+  }
+  return pinnedClient
+}
+
+function maybeReleasePinnedClient(destroy = false) {
+  if (pinnedClient && txDepth === 0 && !fkDisabled) {
+    const client = pinnedClient
+    pinnedClient = null
+    client.release(destroy)
+  }
 }
 
 // Initialize pool from workerData
@@ -75,6 +99,13 @@ if (workerData && workerData.config) {
 
 parentPort.on('message', async (msg) => {
   if (msg.type === 'close') {
+    if (pinnedClient) {
+      const client = pinnedClient
+      pinnedClient = null
+      txDepth = 0
+      fkDisabled = false
+      try { client.release(true) } catch { /* ignore */ }
+    }
     if (pool) {
       await pool.end()
       pool = null
@@ -82,27 +113,92 @@ parentPort.on('message', async (msg) => {
     return
   }
 
-  if (msg.type === 'query') {
-    const { sql, params, signal, port } = msg
-    const int32 = new Int32Array(signal)
+  const { signal, port } = msg
+  if (!signal || !port) return
+  const int32 = new Int32Array(signal)
 
-    let response
-    try {
-      const p = getPool()
-      if (!p) throw new Error('PG pool not initialized')
-      const result = await p.query(sql, params || [])
+  let response
+  try {
+    const p = getPool()
+    if (!p) throw new Error('PG pool not initialized')
+
+    if (msg.type === 'tx-begin') {
+      const client = await ensurePinnedClient(p)
+      if (txDepth === 0) {
+        await client.query('BEGIN')
+      } else {
+        await client.query(`SAVEPOINT sp_${txDepth}`)
+      }
+      txDepth++
+      response = { rows: [], rowCount: 0 }
+    } else if (msg.type === 'tx-commit') {
+      if (txDepth > 0) {
+        txDepth--
+        if (txDepth === 0) {
+          try {
+            await pinnedClient.query('COMMIT')
+          } finally {
+            maybeReleasePinnedClient()
+          }
+        } else {
+          await pinnedClient.query(`RELEASE SAVEPOINT sp_${txDepth}`)
+        }
+      }
+      response = { rows: [], rowCount: 0 }
+    } else if (msg.type === 'tx-rollback') {
+      if (txDepth > 0) {
+        txDepth--
+        if (txDepth === 0) {
+          try {
+            await pinnedClient.query('ROLLBACK')
+          } finally {
+            maybeReleasePinnedClient()
+          }
+        } else {
+          await pinnedClient.query(`ROLLBACK TO SAVEPOINT sp_${txDepth}`)
+        }
+      }
+      response = { rows: [], rowCount: 0 }
+    } else if (msg.type === 'fk-disable') {
+      const client = await ensurePinnedClient(p)
+      fkDisabled = true
+      try {
+        await client.query('SET session_replication_role = replica')
+      } catch (e) {
+        fkDisabled = false
+        maybeReleasePinnedClient()
+        throw e
+      }
+      response = { rows: [], rowCount: 0 }
+    } else if (msg.type === 'fk-enable') {
+      if (pinnedClient) {
+        try {
+          await pinnedClient.query('SET session_replication_role = DEFAULT')
+        } finally {
+          fkDisabled = false
+          maybeReleasePinnedClient()
+        }
+      } else {
+        fkDisabled = false
+      }
+      response = { rows: [], rowCount: 0 }
+    } else if (msg.type === 'query') {
+      const runner = pinnedClient || p
+      const result = await runner.query(msg.sql, msg.params || [])
       response = { rows: result.rows, rowCount: result.rowCount }
-    } catch (e) {
-      response = { error: e.message || String(e) }
+    } else {
+      throw new Error(`Unknown pgWorker message type: ${msg.type}`)
     }
-
-    // Post result on the transferred port BEFORE signaling
-    // (so it's available when main thread reads after Atomics.wait returns)
-    port.postMessage(response)
-    port.close()
-
-    // Signal main thread that result is ready
-    Atomics.store(int32, 0, 1)
-    Atomics.notify(int32, 0)
+  } catch (e) {
+    response = { error: e.message || String(e) }
   }
+
+  // Post result on the transferred port BEFORE signaling
+  // (so it's available when main thread reads after Atomics.wait returns)
+  port.postMessage(response)
+  port.close()
+
+  // Signal main thread that result is ready
+  Atomics.store(int32, 0, 1)
+  Atomics.notify(int32, 0)
 })

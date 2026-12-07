@@ -22,6 +22,7 @@ import { courseToName } from './courses'
 import { SPLASH_DSQ_NO_OPTIONS, dsqAppliesTo } from './dsqCodes'
 import { app, BrowserWindow, shell, ipcMain, dialog, nativeImage, Menu, session } from 'electron'
 import { join } from 'path'
+import { randomUUID } from 'node:crypto'
 import { writeFileSync, unlinkSync } from 'fs'
 import { tmpdir } from 'os'
 
@@ -1771,9 +1772,12 @@ function buildFooterTemplate(h: PdfHeaderInfo): string {
 }
 
 async function htmlToPdfBuffer(html: string, h: PdfHeaderInfo): Promise<Buffer> {
-  const tmpPath = join(tmpdir(), `mm_rpt_${Date.now()}.html`)
+  const tmpPath = join(tmpdir(), `mm_rpt_${randomUUID()}.html`)
   writeFileSync(tmpPath, html, 'utf-8')
-  const hidden = new BrowserWindow({ show: false, webPreferences: { sandbox: false } })
+  const hidden = new BrowserWindow({
+    show: false,
+    webPreferences: { sandbox: true, javascript: false, contextIsolation: true },
+  })
   try {
     await hidden.loadFile(tmpPath)
     const useHeader = !!(h.line1 || h.line2)
@@ -1797,9 +1801,12 @@ async function htmlToPdfBuffer(html: string, h: PdfHeaderInfo): Promise<Buffer> 
 }
 
 async function printHtml(html: string, h: PdfHeaderInfo): Promise<void> {
-  const tmpPath = join(tmpdir(), `mm_rpt_${Date.now()}.html`)
+  const tmpPath = join(tmpdir(), `mm_rpt_${randomUUID()}.html`)
   writeFileSync(tmpPath, html, 'utf-8')
-  const hidden = new BrowserWindow({ show: false, webPreferences: { sandbox: false } })
+  const hidden = new BrowserWindow({
+    show: false,
+    webPreferences: { sandbox: true, javascript: false, contextIsolation: true },
+  })
   try {
     await hidden.loadFile(tmpPath)
     const useHeader = !!(h.line1 || h.line2)
@@ -2439,7 +2446,12 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    try {
+      const parsed = new URL(details.url)
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        shell.openExternal(details.url)
+      }
+    } catch { /* ignore malformed URLs */ }
     return { action: 'deny' }
   })
 

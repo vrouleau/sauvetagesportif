@@ -18,6 +18,8 @@
 
 import { describe, it, expect } from 'vitest'
 import { rewritePlaceholders } from '../src/main/pgBackend'
+import { inClause } from '../src/main/db'
+import { createPgTestDb, isPgTestAvailable } from './helpers'
 
 describe('rewritePlaceholders', () => {
   it('rewrites simple ? placeholders positionally', () => {
@@ -55,5 +57,60 @@ describe('rewritePlaceholders', () => {
     expect(rewritePlaceholders(`INSERT INTO t (a, b, c) VALUES (?, '??', ?)`)).toBe(
       `INSERT INTO t (a, b, c) VALUES ($1, '??', $2)`
     )
+  })
+})
+
+describe('inClause validation', () => {
+  it('returns NULL for empty or invalid arrays instead of invalid IN () SQL', () => {
+    expect(inClause([])).toEqual({ clause: 'NULL', params: [] })
+    expect(inClause(['1; DROP TABLE bsglobal' as unknown as number, NaN, Infinity])).toEqual({
+      clause: 'NULL',
+      params: [],
+    })
+  })
+
+  it('filters out non-integer values and keeps safe integers', () => {
+    const res = inClause([1, '2; DELETE FROM club' as unknown as number, 3.5, 4])
+    expect(res.params).toEqual([1, 4])
+    expect(res.clause).toBe('?,?')
+  })
+})
+
+const pgAvailable = await isPgTestAvailable()
+
+describe.skipIf(!pgAvailable)('PgBackend transactions (pinned PoolClient + SAVEPOINT)', () => {
+  it('rolls back outer transaction atomically across multiple statements', async () => {
+    const { db, cleanup } = await createPgTestDb()
+    try {
+      const failTx = db.transaction(() => {
+        db.prepare(`INSERT INTO bsglobal (name, data) VALUES (?, ?)`).run('TX_TEST_1', 'a')
+        db.prepare(`INSERT INTO bsglobal (name, data) VALUES (?, ?)`).run('TX_TEST_2', 'b')
+        throw new Error('force rollback')
+      })
+      expect(() => failTx()).toThrow('force rollback')
+      const rows = db.prepare(`SELECT name FROM bsglobal WHERE name IN ('TX_TEST_1', 'TX_TEST_2')`).all()
+      expect(rows).toEqual([])
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('supports nested transactions via SAVEPOINT', async () => {
+    const { db, cleanup } = await createPgTestDb()
+    try {
+      const outer = db.transaction(() => {
+        db.prepare(`INSERT INTO bsglobal (name, data) VALUES (?, ?)`).run('TX_OUTER', 'keep')
+        const innerFail = db.transaction(() => {
+          db.prepare(`INSERT INTO bsglobal (name, data) VALUES (?, ?)`).run('TX_INNER', 'discard')
+          throw new Error('inner rollback')
+        })
+        expect(() => innerFail()).toThrow('inner rollback')
+      })
+      outer()
+      expect(db.prepare(`SELECT data FROM bsglobal WHERE name = 'TX_OUTER'`).get()).toEqual({ data: 'keep' })
+      expect(db.prepare(`SELECT data FROM bsglobal WHERE name = 'TX_INNER'`).get()).toBeUndefined()
+    } finally {
+      await cleanup()
+    }
   })
 })

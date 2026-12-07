@@ -119,18 +119,18 @@ export class PgBackend implements DbBackend {
   }
 
   /**
-   * Match better-sqlite3's transaction API.
-   * Returns a wrapped function that executes fn inside BEGIN/COMMIT.
+   * Match better-sqlite3's transaction API (including nested transactions via SAVEPOINT).
+   * Pins a dedicated PoolClient in pgWorker.js for the duration of the transaction.
    */
   transaction<T>(fn: (...args: any[]) => T): (...args: any[]) => T {
     return (...args: any[]) => {
-      this.querySync('BEGIN')
+      this.sendSync({ type: 'tx-begin' }, 'BEGIN')
       try {
         const result = fn(...args)
-        this.querySync('COMMIT')
+        this.sendSync({ type: 'tx-commit' }, 'COMMIT')
         return result
       } catch (e) {
-        this.querySync('ROLLBACK')
+        try { this.sendSync({ type: 'tx-rollback' }, 'ROLLBACK') } catch { /* surface original error */ }
         throw e
       }
     }
@@ -145,11 +145,11 @@ export class PgBackend implements DbBackend {
   }
 
   disableForeignKeys(): void {
-    try { this.exec('SET session_replication_role = replica') } catch { /* ignore — needs superuser; best-effort */ }
+    try { this.sendSync({ type: 'fk-disable' }, 'SET session_replication_role = replica') } catch { /* ignore — needs superuser; best-effort */ }
   }
 
   enableForeignKeys(): void {
-    try { this.exec('SET session_replication_role = DEFAULT') } catch { /* ignore */ }
+    try { this.sendSync({ type: 'fk-enable' }, 'SET session_replication_role = DEFAULT') } catch { /* ignore */ }
   }
 
   /** Test the connection — async, used only during connect flow */
@@ -178,9 +178,16 @@ export class PgBackend implements DbBackend {
    * The Worker runs the async PG query and posts the result on a MessagePort.
    */
   querySync(sql: string, params?: any[]): { rows: any[]; rowCount: number } {
+    return this.sendSync({ type: 'query', sql, params: params || [] }, sql)
+  }
+
+  private sendSync(
+    payload: Record<string, unknown>,
+    label: string,
+  ): { rows: any[]; rowCount: number } {
     const id = ++queryIdCounter
 
-    // Create a dedicated channel for this query's response
+    // Create a dedicated channel for this call's response
     const { port1: workerPort, port2: mainPort } = new MessageChannel()
 
     // SharedArrayBuffer for signaling completion
@@ -188,32 +195,34 @@ export class PgBackend implements DbBackend {
     const int32 = new Int32Array(signal)
     Atomics.store(int32, 0, 0)
 
-    // Send query + response port to worker
-    this.worker.postMessage(
-      { type: 'query', id, sql, params: params || [], signal, port: workerPort },
-      [workerPort]
-    )
+    try {
+      // Send request + response port to worker
+      this.worker.postMessage(
+        { ...payload, id, signal, port: workerPort },
+        [workerPort]
+      )
 
-    // Block until worker signals done (30s timeout)
-    const waitResult = Atomics.wait(int32, 0, 0, 30000)
-    if (waitResult === 'timed-out') {
-      throw new Error(`PG query timed out (30s): ${sql.substring(0, 80)}`)
+      // Block until worker signals done (30s timeout)
+      const waitResult = Atomics.wait(int32, 0, 0, 30000)
+      if (waitResult === 'timed-out') {
+        throw new Error(`PG query timed out (30s): ${label.substring(0, 80)}`)
+      }
+
+      // Read result synchronously from the port
+      const msg = receiveMessageOnPort(mainPort)
+      if (!msg) {
+        throw new Error(`No response from PG worker for query: ${label.substring(0, 80)}`)
+      }
+
+      const data = msg.message
+      if (data.error) {
+        throw new Error(`PG: ${data.error}`)
+      }
+
+      return { rows: data.rows || [], rowCount: data.rowCount ?? 0 }
+    } finally {
+      mainPort.close()
     }
-
-    // Read result synchronously from the port
-    const msg = receiveMessageOnPort(mainPort)
-    mainPort.close()
-
-    if (!msg) {
-      throw new Error(`No response from PG worker for query: ${sql.substring(0, 80)}`)
-    }
-
-    const data = msg.message
-    if (data.error) {
-      throw new Error(`PG: ${data.error}`)
-    }
-
-    return { rows: data.rows || [], rowCount: data.rowCount ?? 0 }
   }
 }
 
