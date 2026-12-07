@@ -212,3 +212,28 @@ class TestEmailTemplates:
                        "total_cents": 100}])
         assert "on behalf of" not in html and "SauvetageTeam just emailed 1 invoice" in html
         assert "<strong>help@sauvetage.app</strong>" in html
+
+
+class TestInvoicePdfXmlEscaping:
+    def test_ampersand_and_angle_brackets_do_not_crash_reportlab(self):
+        from types import SimpleNamespace
+        from app.invoices import render_invoice_pdf
+
+        club = SimpleNamespace(name="Club A & B <QC>", email="coach&admin@example.com")
+        items = [
+            {
+                "event_number": "1",
+                "event_name": "Jean-Luc <Jr> & Co",
+                "description": "100m Obs & Mannequin <Open>",
+                "qty": 1,
+                "unit_cents": 2500,
+            }
+        ]
+        pdf = render_invoice_pdf(
+            club,
+            items,
+            "Coupe Québec & Maritimes <2026>",
+            "2026-001-0001",
+            lang="fr",
+        )
+        assert pdf.startswith(b"%PDF-")
