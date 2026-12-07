@@ -3,19 +3,27 @@
 # Exit immediately if a command exits with a non-zero status
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # Parse flags
 WIPE_DATA=false
+NO_PULL=false
 while [[ "$#" -gt 0 ]]; do
     case $1 in
         --wipe|-w) WIPE_DATA=true ;;
-        *) echo "Unknown option: $1"; echo "Usage: $0 [--wipe|-w]"; exit 1 ;;
+        --no-pull) NO_PULL=true ;;
+        *) echo "Unknown option: $1"; echo "Usage: $0 [--wipe|-w] [--no-pull]"; exit 1 ;;
     esac
     shift
 done
 
-echo "=== 1. Pulling latest images from GHCR ==="
-podman pull ghcr.io/vrouleau/sauvetagesportif/team-backend:latest
-podman pull ghcr.io/vrouleau/sauvetagesportif/team-frontend:latest
+if [ "$NO_PULL" = false ]; then
+    echo "=== 1. Pulling latest images from GHCR ==="
+    podman pull ghcr.io/vrouleau/sauvetagesportif/team-backend:latest
+    podman pull ghcr.io/vrouleau/sauvetagesportif/team-frontend:latest
+else
+    echo "=== 1. Skipping image pull (--no-pull) ==="
+fi
 
 echo "=== 2. Shutting down old containers and cleaning up ==="
 podman stop ubuntu_backend_1 ubuntu_frontend_1 2>/dev/null || true
@@ -33,9 +41,19 @@ if [ "$WIPE_DATA" = true ]; then
 fi
 
 echo "=== 3. Loading environment variables ==="
-if [ -f .env ]; then
-    export $(grep -v '^#' .env | xargs)
-    echo "Loaded environment variables from .env file."
+ENV_FILE=""
+if [ -f "$SCRIPT_DIR/.env" ]; then
+    ENV_FILE="$SCRIPT_DIR/.env"
+elif [ -f .env ]; then
+    ENV_FILE=".env"
+fi
+
+if [ -n "$ENV_FILE" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    source <(sed 's/\r$//' "$ENV_FILE")
+    set +a
+    echo "Loaded environment variables from $ENV_FILE."
 else
     echo "WARNING: No .env file found!"
 fi
@@ -63,8 +81,14 @@ echo "=== 6. Waiting for Backend to initialize network space ==="
 sleep 4
 
 echo "=== 7. Starting Frontend Container inside Pod ==="
+NGINX_MOUNT=()
+if [ -f "$SCRIPT_DIR/nginx-default.conf" ]; then
+    NGINX_MOUNT=(-v "$SCRIPT_DIR/nginx-default.conf:/etc/nginx/conf.d/default.conf:ro,Z")
+fi
+
 podman run -d --pod sauvetage-pod \
   --name ubuntu_frontend_1 \
+  "${NGINX_MOUNT[@]}" \
   -e TURNSTILE_SITE_KEY="${TURNSTILE_SITE_KEY:-}" \
   -e SUPPORT_EMAIL="${SUPPORT_EMAIL:-}" \
   --restart unless-stopped \
