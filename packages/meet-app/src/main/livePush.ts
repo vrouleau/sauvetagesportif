@@ -33,6 +33,7 @@ import { app } from 'electron'
 import { join } from 'path'
 import { readFileSync, writeFileSync, existsSync } from 'fs'
 import type { DbBackend } from './dbBackend'
+import { getSecret } from './secretStore'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -108,7 +109,7 @@ export class LivePushModule {
     }
 
     this.url = getVal('LIVE_URL')
-    this.secret = getVal('LIVE_PUSH_SECRET')
+    this.secret = getSecret('LIVE_PUSH_SECRET') || getVal('LIVE_PUSH_SECRET')
     const enabledFlag = getVal('LIVE_ENABLED')
 
     // Auto-enable if both URL and secret are present

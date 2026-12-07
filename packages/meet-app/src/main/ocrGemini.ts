@@ -25,9 +25,6 @@
  * The key is stored in the app's local config (userData).
  */
 
-import { app } from 'electron'
-import { join } from 'path'
-import { existsSync, readFileSync, writeFileSync } from 'fs'
 import type { OcrEngine } from './ocrEngine'
 import {
   CHRONO_PROMPT, BLANK_SHEET_PROMPT, parseChronoTimes, parseBlankSheetResponse,
@@ -187,73 +184,38 @@ export class GeminiOcrEngine implements OcrEngine {
 }
 
 // ── API Key management ────────────────────────────────────────────────────────
-// Keys are stored in the BSGLOBAL table of the local meet database.
+// Keys are stored encrypted in userData/secrets.json via secretStore.ts
+// (Electron safeStorage) — never in the shareable meet database (`bsglobal`).
 // Two keys: free tier (GEMINI_KEY_FREE) and paid tier (GEMINI_KEY_PAID).
 // Which model/key is tried first, and when to move on, lives in ocrFallback.ts.
 
-import { getLocalDb } from './db'
-
-let cachedFreeKey = ''
-let cachedPaidKey = ''
-
-const CONFIG_FILE = 'gemini-config.json'
+import { getSecret, setSecrets } from './secretStore'
 
 /** Any configured key (used to check that OCR can run at all). */
 export function loadGeminiApiKey(): string {
-  refreshKeysFromDb()
-  return cachedFreeKey || cachedPaidKey
+  return getSecret('GEMINI_KEY_FREE') || getSecret('GEMINI_KEY_PAID')
 }
 
 /** The key tier that answered the last request (for the UI indicator). */
 export function getCurrentGeminiTier(): 'free' | 'paid' | 'none' {
-  refreshKeysFromDb()
-  if (!cachedFreeKey && !cachedPaidKey) return 'none'
-  if (lastUsedTier === 'paid' && cachedPaidKey) return 'paid'
-  return cachedFreeKey ? 'free' : 'paid'
+  const freeKey = getSecret('GEMINI_KEY_FREE')
+  const paidKey = getSecret('GEMINI_KEY_PAID')
+  if (!freeKey && !paidKey) return 'none'
+  if (lastUsedTier === 'paid' && paidKey) return 'paid'
+  return freeKey ? 'free' : 'paid'
 }
 
 export function loadGeminiKeys(): { freeKey: string; paidKey: string } {
-  refreshKeysFromDb()
-  return { freeKey: cachedFreeKey, paidKey: cachedPaidKey }
+  return {
+    freeKey: getSecret('GEMINI_KEY_FREE'),
+    paidKey: getSecret('GEMINI_KEY_PAID'),
+  }
 }
 
 export function saveGeminiKeys(freeKey: string, paidKey: string): void {
   attemptChain.reset() // new keys: forget rate-limit cooldowns
-  try {
-    const db = getLocalDb()
-    if (freeKey !== undefined) {
-      db.prepare(`INSERT INTO bsglobal (name, data) VALUES ('GEMINI_KEY_FREE', ?) ON CONFLICT(name) DO UPDATE SET data = excluded.data`).run(freeKey)
-    }
-    if (paidKey !== undefined) {
-      db.prepare(`INSERT INTO bsglobal (name, data) VALUES ('GEMINI_KEY_PAID', ?) ON CONFLICT(name) DO UPDATE SET data = excluded.data`).run(paidKey)
-    }
-    cachedFreeKey = freeKey
-    cachedPaidKey = paidKey
-  } catch {
-    // DB not ready yet — fall back to file
-    const configPath = join(app.getPath('userData'), CONFIG_FILE)
-    writeFileSync(configPath, JSON.stringify({ freeKey, paidKey }, null, 2), 'utf-8')
-    cachedFreeKey = freeKey
-    cachedPaidKey = paidKey
-  }
-}
-
-function refreshKeysFromDb(): void {
-  try {
-    const db = getLocalDb()
-    const freeRow = db.prepare(`SELECT data FROM bsglobal WHERE name = 'GEMINI_KEY_FREE'`).get() as { data: string } | undefined
-    const paidRow = db.prepare(`SELECT data FROM bsglobal WHERE name = 'GEMINI_KEY_PAID'`).get() as { data: string } | undefined
-    cachedFreeKey = freeRow?.data || ''
-    cachedPaidKey = paidRow?.data || ''
-  } catch {
-    // DB not available — try file fallback
-    try {
-      const configPath = join(app.getPath('userData'), CONFIG_FILE)
-      if (existsSync(configPath)) {
-        const config = JSON.parse(readFileSync(configPath, 'utf-8'))
-        cachedFreeKey = config.freeKey || config.apiKey || ''
-        cachedPaidKey = config.paidKey || ''
-      }
-    } catch { /* no keys available */ }
-  }
+  setSecrets({
+    GEMINI_KEY_FREE: freeKey ?? '',
+    GEMINI_KEY_PAID: paidKey ?? '',
+  })
 }

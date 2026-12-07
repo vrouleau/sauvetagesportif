@@ -354,7 +354,7 @@ def _write_relay(relays_xml: ET.Element, relay: Relay, positions: list, custom_n
         _write_relay_positions(entry_xml, positions)
 
 
-def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
+def generate_lxf(db: Session, meetsid: int | None = None, *, include_paid_gemini: bool = False) -> bytes:
     """Generate a Lenex 3.0 .lxf zip from all registrations."""
     meetsid = meetsid if meetsid is not None else get_active_meetsid(db)
     meet_struct = _meet_struct_from_db(db, meetsid)
@@ -695,7 +695,8 @@ def generate_lxf(db: Session, meetsid: int | None = None) -> bytes:
         keys = {}
         if gemini_free and gemini_free.data:
             keys["gemini_free"] = gemini_free.data
-        if gemini_paid and gemini_paid.data:
+        # Never embed the billing-enabled paid Gemini key in non-admin organizer exports.
+        if include_paid_gemini and gemini_paid and gemini_paid.data:
             keys["gemini_paid"] = gemini_paid.data
         # Only while live mode is on: a disabled secret is useless to meet-app
         # (every push gets 409) and re-enabling mints a new one anyway
