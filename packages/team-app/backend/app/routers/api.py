@@ -3586,7 +3586,8 @@ def export_meet_lxf(request: Request, db: Session = Depends(get_db)):
 @router.get("/export/registrations-lxf", dependencies=[Depends(require_organizer_or_admin)])
 def export_registrations_lxf(request: Request, db: Session = Depends(get_db)):
     """Download registrations as a Lenex .lxf (entries file for import into meet-app)."""
-    data = generate_lxf(db, meetsid=resolve_meetsid(request, db))
+    role, _ = _resolve_role(request.headers.get("X-Club-Pin", ""), db)
+    data = generate_lxf(db, meetsid=resolve_meetsid(request, db), include_paid_gemini=(role == "admin"))
     return Response(
         content=data,
         media_type="application/zip",

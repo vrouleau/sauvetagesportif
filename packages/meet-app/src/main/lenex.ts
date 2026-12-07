@@ -22,7 +22,8 @@ import { ROUND, roundFromLenex, roundToLenex } from './rounds'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { inflateRawSync, deflateRawSync } from 'node:zlib'
 import Database from 'better-sqlite3'
-import { saveGeminiKeys } from './ocrGemini'
+import { loadGeminiKeys, saveGeminiKeys } from './ocrGemini'
+import { setSecret } from './secretStore'
 import { generateBeachNumbers } from './beachNumber'
 import { parseOleDate, nextId, formatDaytime, parseMeetValues, readMeetValuesRaw, serializeMeetValues, fillHeatAgeGroups, setBeachCourse, UPCATEGORY_BIRTHDATES_KEY } from './db'
 import { getSeasonYear, loadAgeGroupRules } from './ageGroupRules'
@@ -339,7 +340,10 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
       const freeKey = keys['gemini_free'] ?? ''
       const paidKey = keys['gemini_paid'] ?? ''
       if (freeKey || paidKey) {
-        saveGeminiKeys(freeKey, paidKey)
+        // Preserve an existing local paid/free key when the imported .keys omits it
+        // (e.g. non-admin organizer .lxf exports omit gemini_paid).
+        const existing = loadGeminiKeys()
+        saveGeminiKeys(freeKey || existing.freeKey, paidKey || existing.paidKey)
         summary.geminiKeysImported = true
       }
       // Live push config. team-app only includes it while live mode is on
@@ -348,11 +352,12 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
       const liveSecret = keys['live_push_secret'] ?? ''
       const liveUrl = keys['live_url'] ?? ''
       if (liveSecret) {
-        db.prepare(`INSERT INTO bsglobal (name, data) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET data=excluded.data`).run('LIVE_PUSH_SECRET', liveSecret)
+        setSecret('LIVE_PUSH_SECRET', liveSecret)
         if (liveUrl) {
           db.prepare(`INSERT INTO bsglobal (name, data) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET data=excluded.data`).run('LIVE_URL', liveUrl)
         }
       } else {
+        setSecret('LIVE_PUSH_SECRET', '')
         db.prepare(`DELETE FROM bsglobal WHERE name IN ('LIVE_PUSH_SECRET', 'LIVE_URL', 'LIVE_ENABLED')`).run()
       }
     } catch {

@@ -30,6 +30,7 @@ import { tmpdir } from 'os'
 app.setName(app.isPackaged ? 'SauvetageMeet' : 'SauvetageMeet-Dev')
 
 import { QuantumBridge, type ActiveHeat, type ScheduleEvent } from './quantum'
+import { initSecretStore } from './secretStore'
 import { assignLateBeachNumber } from './beachNumber'
 import { resolveMatchingAge, getSeasonYear } from './ageGroupRules'
 import {
@@ -2602,6 +2603,9 @@ app.whenReady().then(async () => {
 
   // Try to restore saved PG connection (falls back to SQLite silently)
   await restoreSavedConnection()
+
+  // Load encrypted secrets from userData and scrub any legacy plaintext keys from bsglobal
+  await initSecretStore(getLocalDb())
 
   // Start background Gemini OCR processing
   startGeminiBackground()

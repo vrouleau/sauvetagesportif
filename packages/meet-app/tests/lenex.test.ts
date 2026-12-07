@@ -24,6 +24,7 @@ import { tmpdir } from 'os'
 import { randomBytes } from 'crypto'
 import type Database from 'better-sqlite3'
 import { importLenex, exportLenexResults, exportMeetLenex, readZipEntries, writeZipSingleEntry, writeZipEntries } from '../src/main/lenex'
+import { clearSecretsForTest, getSecret } from '../src/main/secretStore'
 
 // Use the test fixture from team-app if available
 const FIXTURE_PATH = join(__dirname, '../../team-app/tests/fixtures/meet_template.lxf')
@@ -1615,8 +1616,8 @@ function writeZipEntries(filePath: string, files: Array<[string, string]>): void
 describe('LENEX importer — live push config (.keys)', () => {
   let db: Database.Database
   let cleanup: () => void
-  beforeEach(() => { const t = createTestDb(); db = t.db; cleanup = t.cleanup })
-  afterEach(() => cleanup())
+  beforeEach(() => { clearSecretsForTest(); const t = createTestDb(); db = t.db; cleanup = t.cleanup })
+  afterEach(() => { cleanup(); clearSecretsForTest() })
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <LENEX version="3.0"><MEETS><MEET name="Live Meet" city="X" nation="CAN" course="LCM"><SESSIONS>
@@ -1633,9 +1634,10 @@ describe('LENEX importer — live push config (.keys)', () => {
     try { importLenex(p, db) } finally { try { unlinkSync(p) } catch {} }
   }
 
-  it('stores live URL/secret when the team-app export carries them (live on)', () => {
+  it('stores live URL in bsglobal and secret in encrypted secretStore when live is on', () => {
     importWithKeys({ live_push_secret: 'abc123', live_url: 'http://team.example' })
-    expect(live()).toMatchObject({ LIVE_PUSH_SECRET: 'abc123', LIVE_URL: 'http://team.example' })
+    expect(live()).toEqual({ LIVE_URL: 'http://team.example' })
+    expect(getSecret('LIVE_PUSH_SECRET')).toBe('abc123')
   })
 
   it('clears stale live config when a team-app export has no secret (live off)', () => {
@@ -1643,11 +1645,13 @@ describe('LENEX importer — live push config (.keys)', () => {
     db.prepare(`INSERT INTO bsglobal (name, data) VALUES ('LIVE_ENABLED', 'T')`).run()
     importWithKeys({})
     expect(live()).toEqual({})
+    expect(getSecret('LIVE_PUSH_SECRET')).toBe('')
   })
 
   it('leaves live config alone for a non-team-app LXF (no .keys at all)', () => {
     importWithKeys({ live_push_secret: 'abc123', live_url: 'http://team.example' })
     importWithKeys(null)
-    expect(live()).toMatchObject({ LIVE_PUSH_SECRET: 'abc123', LIVE_URL: 'http://team.example' })
+    expect(live()).toEqual({ LIVE_URL: 'http://team.example' })
+    expect(getSecret('LIVE_PUSH_SECRET')).toBe('abc123')
   })
 })

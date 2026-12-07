@@ -48,6 +48,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { inflateRawSync, deflateRawSync } from 'node:zlib'
 import { randomUUID } from 'node:crypto'
 import type { DbBackend } from './dbBackend'
+import { SECRET_BSGLOBAL_KEYS } from './secretStore'
 
 // ── Table definitions (column name, type, size) ───────────────────────────────
 
@@ -981,6 +982,8 @@ export function saveSMB(filePath: string, db: DbBackend): { tables: number; rows
     // are stored the way Splash stores them — exported as they are.
 
     if (tableName === 'bsglobal') {
+      // Never export local API keys or live-push secrets into shareable .smb backups.
+      rows = rows.filter(r => !SECRET_BSGLOBAL_KEYS.has(String(r['name'] ?? '')))
       // Splash stamps every genuine Meet Manager database with BSAPPLICATION="Meet Manager - MEET"
       // in BSGLOBAL — confirmed present in every real Splash-native .mdb sampled, and absent from
       // every .mdb that had one of our own .smb backups restored into it (we never wrote this key).
@@ -1092,7 +1095,11 @@ export function restoreSMB(filePath: string, db: DbBackend): { tables: number; r
         continue
       }
 
-      const { cols: fileCols, rows } = decodeGbin(gbinData)
+      const { cols: fileCols, rows: rawRows } = decodeGbin(gbinData)
+      // Never import legacy secret keys from a shared .smb backup into bsglobal.
+      const rows = tableDef.name === 'BSGLOBAL'
+        ? rawRows.filter(r => !SECRET_BSGLOBAL_KEYS.has(String(r['name'] ?? '')))
+        : rawRows
       if (rows.length === 0) {
         tableDetail.push(`${tableDef.name}: 0 rows`)
         continue
