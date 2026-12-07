@@ -308,6 +308,7 @@ function AppInner() {
     localStorage.removeItem('club_name')
     localStorage.removeItem('meets')
     localStorage.removeItem('meet_id')
+    window.dispatchEvent(new Event('auth-changed'))
     setAuth(null)
   }
 

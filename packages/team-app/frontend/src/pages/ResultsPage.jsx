@@ -75,80 +75,121 @@ function LiveView({ status, isBeach }) {
     setSubscribedClub(localStorage.getItem('dsq_notify_club') || '')
   }, [])
 
-  // Fetch events list (and load results for deep-linked event)
-  useEffect(() => {
-    fetch('/api/live/events').then(r => r.json()).then(data => {
-      setEvents(data)
-      if (selectedEvent) fetchResults(selectedEvent)
-    }).catch(console.error)
-  }, [])
-
-  // WebSocket connection
-  useEffect(() => {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const ws = new WebSocket(`${protocol}//${window.location.host}/api/live/ws`)
-    wsRef.current = ws
-
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data)
-        if (msg.type === 'result' || msg.type === 'status' || msg.type === 'events_updated' || msg.type === 'startlist') {
-          // Refresh events list
-          fetch('/api/live/events').then(r => r.json()).then(setEvents).catch(() => {})
-          // Refresh selected event results if affected
-          if (selectedEvent && msg.event_id === selectedEvent) {
-            fetchResults(selectedEvent)
-          }
-          if (selectedEvent && msg.events && msg.events.includes(selectedEvent)) {
-            fetchResults(selectedEvent)
-          }
-          // In-page DSQ alerts (from broadcast payload)
-          if (msg.type === 'result' && msg.dsq && subscribedClub) {
-            processResults(msg.dsq)
-          }
-        }
-        if (msg.type === 'meet_finalized') {
-          // Reload page to switch to historical view
-          window.location.reload()
-        }
-        if (msg.type === 'announcement') {
-          const ann = {
-            id: Date.now(),
-            type: msg.announcement_type,
-            event_number: msg.event_number,
-            event_name: msg.event_name,
-            gender: msg.gender,
-          }
-          setAnnouncements(prev => [ann, ...prev.slice(0, 4)])
-          // Auto-dismiss after 30 seconds
-          setTimeout(() => {
-            setAnnouncements(prev => prev.filter(a => a.id !== ann.id))
-          }, 30000)
-        }
-      } catch { /* ignore parse errors */ }
-    }
-
-    ws.onclose = () => {
-      // Reconnect after 3s
-      setTimeout(() => {
-        if (wsRef.current === ws) {
-          wsRef.current = null
-        }
-      }, 3000)
-    }
-
-    return () => {
-      ws.close()
-      wsRef.current = null
-    }
-  }, [selectedEvent, subscribedClub, processResults])
-
   const fetchResults = useCallback((eventId) => {
     setLoadingResults(true)
     fetch(`/api/live/results/${eventId}`)
-      .then(r => r.json())
+      .then(r => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        return r.json()
+      })
       .then(data => { setResults(data); setLoadingResults(false) })
       .catch(() => setLoadingResults(false))
+  }, [])
+
+  // Keep latest values in refs so the WebSocket stays open across event clicks
+  const selectedEventRef = useRef(selectedEvent)
+  selectedEventRef.current = selectedEvent
+  const subscribedClubRef = useRef(subscribedClub)
+  subscribedClubRef.current = subscribedClub
+  const processResultsRef = useRef(processResults)
+  processResultsRef.current = processResults
+  const fetchResultsRef = useRef(fetchResults)
+  fetchResultsRef.current = fetchResults
+
+  // Fetch events list (and load results for deep-linked event)
+  useEffect(() => {
+    fetch('/api/live/events')
+      .then(r => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        return r.json()
+      })
+      .then(data => {
+        setEvents(data)
+        if (selectedEventRef.current) fetchResultsRef.current(selectedEventRef.current)
+      })
+      .catch(console.error)
+  }, [])
+
+  // WebSocket connection with exponential-backoff reconnection
+  useEffect(() => {
+    let cancelled = false
+    let reconnectTimer = null
+    let backoffMs = 3000
+    const announcementTimers = new Set()
+
+    function connect() {
+      if (cancelled) return
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+      const ws = new WebSocket(`${protocol}//${window.location.host}/api/live/ws`)
+      wsRef.current = ws
+
+      ws.onopen = () => {
+        backoffMs = 3000
+      }
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data)
+          if (msg.type === 'result' || msg.type === 'status' || msg.type === 'events_updated' || msg.type === 'startlist') {
+            // Refresh events list
+            fetch('/api/live/events')
+              .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+              .then(setEvents)
+              .catch(() => {})
+            // Refresh selected event results if affected
+            const curEvent = selectedEventRef.current
+            if (curEvent && (msg.event_id === curEvent || (msg.events && msg.events.includes(curEvent)))) {
+              fetchResultsRef.current(curEvent)
+            }
+            // In-page DSQ alerts (from broadcast payload)
+            if (msg.type === 'result' && msg.dsq && subscribedClubRef.current) {
+              processResultsRef.current(msg.dsq)
+            }
+          }
+          if (msg.type === 'meet_finalized') {
+            // Reload page to switch to historical view
+            window.location.reload()
+          }
+          if (msg.type === 'announcement') {
+            const ann = {
+              id: Date.now(),
+              type: msg.announcement_type,
+              event_number: msg.event_number,
+              event_name: msg.event_name,
+              gender: msg.gender,
+            }
+            setAnnouncements(prev => [ann, ...prev.slice(0, 4)])
+            // Auto-dismiss after 30 seconds
+            const t = setTimeout(() => {
+              announcementTimers.delete(t)
+              setAnnouncements(prev => prev.filter(a => a.id !== ann.id))
+            }, 30000)
+            announcementTimers.add(t)
+          }
+        } catch { /* ignore parse errors */ }
+      }
+
+      ws.onclose = () => {
+        if (wsRef.current === ws) wsRef.current = null
+        if (cancelled) return
+        const delay = backoffMs
+        backoffMs = Math.min(backoffMs * 2, 30000)
+        reconnectTimer = setTimeout(connect, delay)
+      }
+    }
+
+    connect()
+
+    return () => {
+      cancelled = true
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      announcementTimers.forEach(t => clearTimeout(t))
+      announcementTimers.clear()
+      if (wsRef.current) {
+        wsRef.current.close()
+        wsRef.current = null
+      }
+    }
   }, [])
 
   function handleSelectEvent(eventId) {

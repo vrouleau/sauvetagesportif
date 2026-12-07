@@ -246,12 +246,26 @@ function RelayTeamRow({
     return ids
   }, [team.members])
 
-  // Handle team name input change
-  const handleNameChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value
-    // If empty, clear custom name (set to null so default name is shown)
-    onNameChange(team.id, val.length === 0 ? null : val)
-  }, [team.id, onNameChange])
+  // Local draft for team name — save on blur/Enter instead of firing a PUT per keystroke
+  const [nameDraft, setNameDraft] = useState(team.teamName ?? '')
+  useEffect(() => {
+    setNameDraft(team.teamName ?? '')
+  }, [team.teamName])
+
+  const commitName = useCallback(() => {
+    const normalized = nameDraft.length === 0 ? null : nameDraft
+    if (normalized === (team.teamName ?? null)) return
+    onNameChange(team.id, normalized)
+  }, [nameDraft, team.id, team.teamName, onNameChange])
+
+  const handleNameKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.currentTarget.blur()
+    } else if (e.key === 'Escape') {
+      setNameDraft(team.teamName ?? '')
+      e.currentTarget.blur()
+    }
+  }, [team.teamName])
 
   // Handle member dropdown change
   const handleMemberSelect = useCallback((position: number, value: string) => {
@@ -276,8 +290,10 @@ function RelayTeamRow({
         </span>
         <input
           type="text"
-          value={team.teamName ?? ''}
-          onChange={handleNameChange}
+          value={nameDraft}
+          onChange={e => setNameDraft(e.target.value)}
+          onBlur={commitName}
+          onKeyDown={handleNameKeyDown}
           placeholder={defaultGeneratedName}
           maxLength={50}
           disabled={isDisabled}
@@ -574,57 +590,59 @@ export default function RelayEntryPage({ role, clubId, refreshKey, onPrint }: Re
   const handleNameChange = useCallback(async (teamId: number, name: string | null) => {
     try {
       await api.setRelayTeamName(teamId, name)
-      // Optimistically update local state
-      if (pageData) {
-        const updated = { ...pageData, teamsByEvent: { ...pageData.teamsByEvent } }
-        for (const key of Object.keys(updated.teamsByEvent)) {
-          updated.teamsByEvent[key] = updated.teamsByEvent[key].map(team =>
+      // Update local state functionally so concurrent edits never overwrite each other
+      setPageData(prev => {
+        if (!prev) return prev
+        const teamsByEvent = { ...prev.teamsByEvent }
+        for (const key of Object.keys(teamsByEvent)) {
+          teamsByEvent[key] = teamsByEvent[key].map(team =>
             team.id === teamId ? { ...team, teamName: name } : team
           )
         }
-        setPageData(updated)
-      }
+        return { ...prev, teamsByEvent }
+      })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update team name')
     }
-  }, [api, pageData])
+  }, [api])
 
   // ─── HC (hors concours / exhibition) toggle handler ─────────────────────────
   const handleSetHC = useCallback(async (teamId: number, isHC: boolean) => {
     try {
       await api.setRelayTeamHC?.(teamId, isHC)
-      // Optimistically update local state
-      if (pageData) {
-        const updated = { ...pageData, teamsByEvent: { ...pageData.teamsByEvent } }
-        for (const key of Object.keys(updated.teamsByEvent)) {
-          updated.teamsByEvent[key] = updated.teamsByEvent[key].map(team =>
+      setPageData(prev => {
+        if (!prev) return prev
+        const teamsByEvent = { ...prev.teamsByEvent }
+        for (const key of Object.keys(teamsByEvent)) {
+          teamsByEvent[key] = teamsByEvent[key].map(team =>
             team.id === teamId ? { ...team, hc: isHC } : team
           )
         }
-        setPageData(updated)
-      }
+        return { ...prev, teamsByEvent }
+      })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update HC status')
     }
-  }, [api, pageData])
+  }, [api])
 
   // ─── Entry time handler (pool relays) ───────────────────────────────────────
   const handleEntryTimeChange = useCallback(async (teamId: number, entryTimeMs: number | null) => {
     try {
       await api.setRelayTeamEntryTime?.(teamId, entryTimeMs)
-      if (pageData) {
-        const updated = { ...pageData, teamsByEvent: { ...pageData.teamsByEvent } }
-        for (const key of Object.keys(updated.teamsByEvent)) {
-          updated.teamsByEvent[key] = updated.teamsByEvent[key].map(team =>
+      setPageData(prev => {
+        if (!prev) return prev
+        const teamsByEvent = { ...prev.teamsByEvent }
+        for (const key of Object.keys(teamsByEvent)) {
+          teamsByEvent[key] = teamsByEvent[key].map(team =>
             team.id === teamId ? { ...team, entryTimeMs } : team
           )
         }
-        setPageData(updated)
-      }
+        return { ...prev, teamsByEvent }
+      })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update entry time')
     }
-  }, [api, pageData])
+  }, [api])
 
   // Entry times apply to pool relays only — beach relays are ranked, SERC is judged.
   const isBeachMeet = pageData?.meetType === 'BEACH'

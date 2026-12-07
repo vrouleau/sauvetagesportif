@@ -80,12 +80,16 @@ interface DeleteConfirmState {
  * Returns true if the closure date has passed (after 23:59:59 on that day).
  * Returns false if no closure date is set.
  */
-function isClosureDatePassed(closureDate: string | null | undefined): boolean {
+export function isClosureDatePassed(closureDate: string | null | undefined, now: Date = new Date()): boolean {
   if (!closureDate) return false
-  const closure = new Date(closureDate)
-  // Set to end of day (23:59:59.999)
-  closure.setHours(23, 59, 59, 999)
-  return new Date() > closure
+  // Parse YYYY-MM-DD in local time — `new Date('YYYY-MM-DD')` is UTC midnight per ES spec,
+  // which in western timezones (e.g. UTC-4/UTC-5) shifts to the previous local day.
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(closureDate.trim())
+  const closure = m
+    ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59, 999)
+    : new Date(closureDate)
+  if (!m) closure.setHours(23, 59, 59, 999)
+  return now > closure
 }
 
 // ─── Data Loading (role-based) ────────────────────────────────────────────────
@@ -207,8 +211,12 @@ function useIndividualEntryPage(api: RegistrationAPI, role: string, clubId?: str
     loadData()
   }, [loadData, refreshKey])
 
+  // Monotonic counter to discard stale getRegistration() responses on rapid athlete switches
+  const selectionReqRef = useRef(0)
+
   // Handle athlete selection
   const handleSelectAthlete = useCallback(async (athleteId: number) => {
+    const reqId = ++selectionReqRef.current
     setState(prev => ({ ...prev, selectedAthleteId: athleteId, registrationData: null }))
     // Determine the club this athlete belongs to
     for (const [cId, athletes] of state.athletesByClub) {
@@ -219,8 +227,10 @@ function useIndividualEntryPage(api: RegistrationAPI, role: string, clubId?: str
     }
     try {
       const data = await api.getRegistration(athleteId)
+      if (selectionReqRef.current !== reqId) return
       setState(prev => ({ ...prev, registrationData: data }))
     } catch (err) {
+      if (selectionReqRef.current !== reqId) return
       setState(prev => ({
         ...prev,
         error: err instanceof Error ? err.message : 'Failed to load registration',

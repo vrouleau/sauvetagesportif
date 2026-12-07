@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 from datetime import date
+from html import escape as _xml_escape
 from io import BytesIO
 
 from sqlalchemy.orm import Session
@@ -435,7 +436,7 @@ def render_invoice_pdf(club: TeamClub, items: list[dict], meet_name: str, invoic
     flow = []
 
     # Header
-    head = Table([[Paragraph(meet_name or tt["meet_fallback"], h_meet), Paragraph(tt["invoice"], h_inv)]],
+    head = Table([[Paragraph(_xml_escape(meet_name or tt["meet_fallback"]), h_meet), Paragraph(_xml_escape(tt["invoice"]), h_inv)]],
                  colWidths=[4.0*inch, 3.0*inch])
     head.setStyle(TableStyle([("VALIGN", (0,0), (-1,-1), "MIDDLE"), ("BOTTOMPADDING", (0,0), (-1,-1), 8)]))
     flow.append(head)
@@ -444,29 +445,29 @@ def render_invoice_pdf(club: TeamClub, items: list[dict], meet_name: str, invoic
     flow.append(Spacer(1, 14))
 
     # Bill-to
-    bill_to = [Paragraph(tt["billed_to"], label), Paragraph(f"<b>{club.name}</b>", body_b)]
+    bill_to = [Paragraph(_xml_escape(tt["billed_to"]), label), Paragraph(f"<b>{_xml_escape(club.name or '')}</b>", body_b)]
     if club.email:
-        bill_to.append(Paragraph(club.email, body))
-    meta = [Paragraph(tt["no"], label), Paragraph(invoice_no, body), Spacer(1,4),
-            Paragraph(tt["date"], label), Paragraph(issue_date.strftime("%Y-%m-%d"), body)]
+        bill_to.append(Paragraph(_xml_escape(club.email), body))
+    meta = [Paragraph(_xml_escape(tt["no"]), label), Paragraph(_xml_escape(invoice_no), body), Spacer(1,4),
+            Paragraph(_xml_escape(tt["date"]), label), Paragraph(issue_date.strftime("%Y-%m-%d"), body)]
     meta_block = Table([[bill_to, meta]], colWidths=[4.5*inch, 2.5*inch])
     meta_block.setStyle(TableStyle([("VALIGN", (0,0), (-1,-1), "TOP"), ("LEFTPADDING", (0,0), (-1,-1), 0)]))
     flow.append(meta_block)
     flow.append(Spacer(1, 18))
 
     # Line items table
-    header_row = [Paragraph("<b>#</b>", cell), Paragraph(f"<b>{tt['athlete']}</b>", cell),
-                  Paragraph(f"<b>{tt['detail']}</b>", cell), Paragraph(f"<b>{tt['qty']}</b>", cell_r),
-                  Paragraph(f"<b>{tt['unit']}</b>", cell_r), Paragraph(f"<b>{tt['amount']}</b>", cell_r)]
+    header_row = [Paragraph("<b>#</b>", cell), Paragraph(f"<b>{_xml_escape(tt['athlete'])}</b>", cell),
+                  Paragraph(f"<b>{_xml_escape(tt['detail'])}</b>", cell), Paragraph(f"<b>{_xml_escape(tt['qty'])}</b>", cell_r),
+                  Paragraph(f"<b>{_xml_escape(tt['unit'])}</b>", cell_r), Paragraph(f"<b>{_xml_escape(tt['amount'])}</b>", cell_r)]
     data = [header_row]
     subtotal = 0
     for it in items:
         line_total = it["unit_cents"] * it["qty"]
         subtotal += line_total
         data.append([
-            Paragraph(str(it.get("event_number") or ""), cell),
-            Paragraph(it.get("event_name", ""), cell),
-            Paragraph(it.get("description", ""), cell),
+            Paragraph(_xml_escape(str(it.get("event_number") or "")), cell),
+            Paragraph(_xml_escape(str(it.get("event_name", "") or "")), cell),
+            Paragraph(_xml_escape(str(it.get("description", "") or "")), cell),
             Paragraph(str(it["qty"]), cell_r),
             Paragraph(_money(it["unit_cents"]), cell_r),
             Paragraph(_money(line_total), cell_r),
