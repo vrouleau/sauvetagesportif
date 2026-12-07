@@ -97,33 +97,25 @@ describe('Gemini keys roundtrip via SMB', () => {
     try { unlinkSync(smbPath) } catch {}
   })
 
-  it('preserves Gemini API keys through SMB save/restore', () => {
+  it('strips Gemini API keys from SMB save/restore backups', () => {
     seedMeet(db)
 
-    // Store Gemini keys in BSGLOBAL
+    // Even if legacy Gemini keys exist in BSGLOBAL, SMB backups must not export them
     db.prepare(`INSERT INTO bsglobal (name, data) VALUES ('GEMINI_KEY_FREE', 'AIzaSyFreeKeyTest1234')`).run()
     db.prepare(`INSERT INTO bsglobal (name, data) VALUES ('GEMINI_KEY_PAID', 'AIzaSyPaidKeyTest5678')`).run()
-
-    // Verify keys are there
-    const freeBefore = db.prepare(`SELECT data FROM bsglobal WHERE name = 'GEMINI_KEY_FREE'`).get() as { data: string }
-    expect(freeBefore.data).toBe('AIzaSyFreeKeyTest1234')
 
     // Save SMB
     saveSMB(smbPath, backend)
 
-    // Wipe the database
+    // Wipe and restore SMB
     db.exec('DELETE FROM bsglobal')
-    const freeAfterWipe = db.prepare(`SELECT data FROM bsglobal WHERE name = 'GEMINI_KEY_FREE'`).get()
-    expect(freeAfterWipe).toBeUndefined()
-
-    // Restore SMB
     restoreSMB(smbPath, backend)
 
-    // Verify keys survived the roundtrip
-    const freeAfter = db.prepare(`SELECT data FROM bsglobal WHERE name = 'GEMINI_KEY_FREE'`).get() as { data: string }
-    const paidAfter = db.prepare(`SELECT data FROM bsglobal WHERE name = 'GEMINI_KEY_PAID'`).get() as { data: string }
-    expect(freeAfter.data).toBe('AIzaSyFreeKeyTest1234')
-    expect(paidAfter.data).toBe('AIzaSyPaidKeyTest5678')
+    // Verify secret keys were NOT leaked into the .smb backup
+    const freeAfter = db.prepare(`SELECT data FROM bsglobal WHERE name = 'GEMINI_KEY_FREE'`).get()
+    const paidAfter = db.prepare(`SELECT data FROM bsglobal WHERE name = 'GEMINI_KEY_PAID'`).get()
+    expect(freeAfter).toBeUndefined()
+    expect(paidAfter).toBeUndefined()
   })
 
   it('handles missing keys gracefully', () => {
