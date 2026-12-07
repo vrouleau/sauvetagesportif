@@ -159,7 +159,9 @@ def _add_relay_team(db, meetsid: int) -> None:
 
 
 def _relay_best_times(db, meetsid: int) -> list:
-    data = api.get_relay_teams(_Req(_COACH_PIN, meetsid), club_id=None, db=db)
+    club = db.get(TeamClub, 1)
+    pin = club.pin if club else _COACH_PIN
+    data = api.get_relay_teams(_Req(pin, meetsid), club_id=None, db=db)
     found: list = []
 
     def walk(node):

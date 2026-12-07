@@ -19,6 +19,7 @@
 """API endpoints — Splash-compatible schema."""
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 import secrets
@@ -419,7 +420,9 @@ def _reset_rate_limits():
 
 def _resolve_role(pin: str, db: Session) -> tuple[str, int | None]:
     """Return (role, club_id) for a given PIN."""
-    if pin == _get_admin_pin(db):
+    if not pin:
+        return "none", None
+    if hmac.compare_digest(pin, _get_admin_pin(db)):
         return "admin", None
     club = db.query(TeamClub).filter(TeamClub.pin == pin).first()
     if not club:
@@ -430,9 +433,18 @@ def _resolve_role(pin: str, db: Session) -> tuple[str, int | None]:
     return "coach", club.clubsid
 
 
+def require_authenticated(request: Request, db: Session = Depends(get_db)) -> tuple[str, int | None]:
+    """Require any valid PIN (admin, organizer, or coach); reject missing/invalid with 401."""
+    pin = request.headers.get("X-Club-Pin", "")
+    role, caller_club = _resolve_role(pin, db)
+    if role == "none":
+        raise HTTPException(401, "Authentication required")
+    return role, caller_club
+
+
 def require_admin(request: Request, db: Session = Depends(get_db)):
     pin = request.headers.get("X-Club-Pin", "")
-    if pin != _get_admin_pin(db):
+    if not pin or not hmac.compare_digest(pin, _get_admin_pin(db)):
         raise HTTPException(403, "Admin access required")
 
 
@@ -472,26 +484,19 @@ def _invoice_email_parties(request: Request, db: Session, meetsid: int | None) -
 
 
 def _check_closure(db: Session, pin: str = ""):
-    if pin == _get_admin_pin(db):
+    if pin and hmac.compare_digest(pin, _get_admin_pin(db)):
         return
-    club = db.query(TeamClub).filter(TeamClub.pin == pin).first()
-    if club:
-        org_cfg = _get_organizer_club_id(db)
-        if org_cfg and org_cfg == str(club.clubsid):
-            return
+    if pin:
+        club = db.query(TeamClub).filter(TeamClub.pin == pin).first()
+        if club:
+            org_cfg = _get_organizer_club_id(db)
+            if org_cfg and org_cfg == str(club.clubsid):
+                return
     cfg = _get_closure_date(db)
     if cfg:
         from datetime import date
         if date.today() > date.fromisoformat(cfg):
             raise HTTPException(403, "Inscriptions fermées / Entries closed")
-
-
-def _caller_club_id(db: Session, pin: str) -> int | None:
-    """Return the club_id of the caller, or None if admin."""
-    if pin == _get_admin_pin(db):
-        return None
-    club = db.query(TeamClub).filter(TeamClub.pin == pin).first()
-    return club.clubsid if club else None
 
 
 # ---------------------------------------------------------------------------
@@ -1565,10 +1570,10 @@ def list_athletes(request: Request, club_id: int = None, db: Session = Depends(g
 
 @router.post("/athletes")
 def create_athlete(data: AthleteCreate, request: Request, db: Session = Depends(get_db)):
+    role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
     _check_closure(db, pin)
-    caller_club = _caller_club_id(db, pin)
-    if caller_club is not None and data.club_id != caller_club:
+    if role == "coach" and data.club_id != caller_club:
         raise HTTPException(403, "Cannot create athletes in another club")
     from datetime import date as d
     if not data.force:
@@ -1599,13 +1604,13 @@ def create_athlete(data: AthleteCreate, request: Request, db: Session = Depends(
 
 @router.delete("/athletes/{athlete_id}")
 def delete_athlete(athlete_id: int, request: Request, db: Session = Depends(get_db)):
+    role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
     _check_closure(db, pin)
     member = db.get(Member, athlete_id)
     if not member:
         raise HTTPException(404)
-    caller_club = _caller_club_id(db, pin)
-    if caller_club is not None and member.clubsid != caller_club:
+    if role == "coach" and member.clubsid != caller_club:
         raise HTTPException(403, "Cannot delete athletes from another club")
     db.query(SwimResult).filter(SwimResult.athleteid == athlete_id).delete()
     # relayspos.membersid has no ON DELETE rule (results/membersmeets/
@@ -1673,13 +1678,13 @@ def move_athlete_club(athlete_id: int, request: Request, body: dict = Body(defau
 
 @router.put("/athletes/{athlete_id}")
 def update_athlete(athlete_id: int, data: AthleteUpdate, request: Request, db: Session = Depends(get_db)):
+    role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
     _check_closure(db, pin)
     member = db.get(Member, athlete_id)
     if not member:
         raise HTTPException(404)
-    role, caller_club = _resolve_role(pin, db)
-    if caller_club is not None and member.clubsid != caller_club:
+    if role == "coach" and member.clubsid != caller_club:
         raise HTTPException(403, "Cannot modify athletes from another club")
     if data.first_name is not None:
         member.firstname = data.first_name
@@ -2356,9 +2361,12 @@ def delete_age_group(agegroup_id: int, request: Request, db: Session = Depends(g
 
 @router.get("/athletes/{athlete_id}/registration")
 def get_registration(athlete_id: int, request: Request, db: Session = Depends(get_db)):
+    role, caller_club = require_authenticated(request, db)
     member = db.query(Member).options(joinedload(Member.club)).get(athlete_id)
     if not member:
         raise HTTPException(404, "Athlete not found")
+    if role == "coach" and member.clubsid != caller_club:
+        raise HTTPException(403, "Cannot view registrations from another club")
 
     meetsid = resolve_meetsid(request, db)
 
@@ -2538,13 +2546,16 @@ def _update_exception(db: Session, athlete_id: int, meetsid: int):
 
 
 @router.get("/athletes/{athlete_id}/history")
-def get_athlete_history(athlete_id: int, db: Session = Depends(get_db)):
+def get_athlete_history(athlete_id: int, request: Request, db: Session = Depends(get_db)):
     """Return an athlete's results across all historical meets."""
     from ..models_team import Meet, Result, Member as TMember
 
+    role, caller_club = require_authenticated(request, db)
     member = db.get(TMember, athlete_id)
     if not member:
         raise HTTPException(404, "Athlete not found")
+    if role == "coach" and member.clubsid != caller_club:
+        raise HTTPException(403, "Cannot view history from another club")
 
     # Get all results for this athlete, grouped by meet
     results = (
@@ -2646,6 +2657,7 @@ def _member_matching_age(db: Session, member: Member) -> int | None:
 
 @router.post("/registrations")
 def create_registration(data: RegistrationCreate, request: Request, db: Session = Depends(get_db)):
+    role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
     _check_closure(db, pin)
     athlete_id = data.athlete_id
@@ -2654,11 +2666,10 @@ def create_registration(data: RegistrationCreate, request: Request, db: Session 
     entry_time_ms = data.entry_time_ms
 
     meetsid = resolve_meetsid(request, db)
-    caller_club = _caller_club_id(db, pin)
     member = db.get(Member, athlete_id)
     if not member:
         raise HTTPException(404, "Athlete not found")
-    if caller_club is not None and member.clubsid != caller_club:
+    if role == "coach" and member.clubsid != caller_club:
         raise HTTPException(403, "Cannot register athletes from another club")
 
     event = db.get(SwimEvent, (meetsid, event_id))
@@ -2754,13 +2765,13 @@ def create_registration(data: RegistrationCreate, request: Request, db: Session 
 
 @router.delete("/registrations/{reg_id}")
 def delete_registration(reg_id: int, request: Request, db: Session = Depends(get_db)):
+    role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
     _check_closure(db, pin)
     reg = db.get(SwimResult, reg_id)
     if not reg:
         raise HTTPException(404)
-    caller_club = _caller_club_id(db, pin)
-    if caller_club is not None:
+    if role == "coach":
         member = db.get(Member, reg.athleteid)
         if not member or member.clubsid != caller_club:
             raise HTTPException(403, "Cannot modify registrations from another club")
@@ -4294,8 +4305,7 @@ def get_relay_teams(request: Request, club_id: int | None = None, db: Session = 
     from ..models_team import Relay, RelayPos
     from datetime import date as d
 
-    pin = request.headers.get("X-Club-Pin", "")
-    role, caller_club = _resolve_role(pin, db)
+    role, caller_club = require_authenticated(request, db)
 
     # Determine which club to show data for
     if role == "coach":
@@ -4730,10 +4740,9 @@ def create_relay_team(data: RelayTeamCreate, request: Request, db: Session = Dep
     """Create a new relay team. Returns teamId and teamNumber letter."""
     from ..models_team import Relay, RelayPos
 
+    role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
     _check_closure(db, pin)
-
-    role, caller_club = _resolve_role(pin, db)
 
     # Determine target club
     if role == "coach":
@@ -4823,10 +4832,9 @@ def delete_relay_team(team_id: int, request: Request, db: Session = Depends(get_
     """Delete a relay team and all its positions."""
     from ..models_team import Relay, RelayPos
 
+    role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
     _check_closure(db, pin)
-
-    role, caller_club = _resolve_role(pin, db)
 
     relay = db.get(Relay, team_id)
     if not relay:
@@ -4853,10 +4861,9 @@ def set_relay_team_member(
     """Assign or remove an athlete from a relay team position."""
     from ..models_team import Relay, RelayPos
 
+    role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
     _check_closure(db, pin)
-
-    role, caller_club = _resolve_role(pin, db)
 
     relay = db.get(Relay, team_id)
     if not relay:
@@ -5052,10 +5059,9 @@ def set_relay_team_name(
     """Set or clear a custom team name (stored on relay.name column)."""
     from ..models_team import Relay
 
+    role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
     _check_closure(db, pin)
-
-    role, caller_club = _resolve_role(pin, db)
 
     relay = db.get(Relay, team_id)
     if not relay:
@@ -5076,9 +5082,9 @@ def _owned_relay(team_id: int, request: Request, db: Session):
     """The relay row a coach/organizer/admin may edit (closure + ownership checks)."""
     from ..models_team import Relay
 
+    role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
     _check_closure(db, pin)
-    role, caller_club = _resolve_role(pin, db)
     relay = db.get(Relay, team_id)
     if not relay:
         raise HTTPException(404, "Relay team not found")

@@ -51,7 +51,7 @@ def serc_config(admin_headers):
             {"type": "Unconscious Non-Breathing", "approach": 1.5, "rescue": 1, "control": 1, "landing": 1, "care": 1.5},
         ],
     }
-    r = requests.post(f"{BASE_URL}/api/serc/config", json=config, timeout=10)
+    r = requests.post(f"{BASE_URL}/api/serc/config", json=config, headers=admin_headers, timeout=10)
     assert r.status_code == 200
     return r.json()
 
@@ -61,9 +61,9 @@ def serc_config(admin_headers):
 # ---------------------------------------------------------------------------
 
 class TestSercConfig:
-    def test_save_and_load(self, serc_config):
+    def test_save_and_load(self, serc_config, admin_headers):
         """Config is saved and loaded correctly."""
-        r = requests.get(f"{BASE_URL}/api/serc/config", timeout=10)
+        r = requests.get(f"{BASE_URL}/api/serc/config", headers=admin_headers, timeout=10)
         assert r.status_code == 200
         data = r.json()
         assert data["num_victims"] == 3
@@ -71,9 +71,9 @@ class TestSercConfig:
         assert data["overall_factors"]["communication"] == 1.25
         assert data["overall_factors"]["search"] == 1.5
 
-    def test_victim_factors_preserved(self, serc_config):
+    def test_victim_factors_preserved(self, serc_config, admin_headers):
         """Victim factors with Landing/Care are stored correctly."""
-        r = requests.get(f"{BASE_URL}/api/serc/config", timeout=10)
+        r = requests.get(f"{BASE_URL}/api/serc/config", headers=admin_headers, timeout=10)
         data = r.json()
         vfs = data["victim_factors"]
         assert len(vfs) == 3
@@ -95,20 +95,20 @@ class TestSercConfig:
 
 class TestSercScoring:
     @pytest.fixture(autouse=True)
-    def _setup(self, serc_config):
+    def _setup(self, serc_config, admin_headers):
         """Ensure config exists before scoring tests."""
-        pass
+        self.headers = admin_headers
 
     def test_score_save_and_retrieve(self):
         """Individual scores are saved and can be retrieved."""
         # Save a score for a fake team id (team_id=9999 won't exist as relay but scores are free-form)
         r = requests.put(f"{BASE_URL}/api/serc/score", json={
             "draw": 1, "relay_team_id": 9999, "section": "overall", "field": "assessment", "value": 8.5
-        }, timeout=10)
+        }, headers=self.headers, timeout=10)
         assert r.status_code == 200
 
         # Retrieve
-        r = requests.get(f"{BASE_URL}/api/serc/scores/1", timeout=10)
+        r = requests.get(f"{BASE_URL}/api/serc/scores/1", headers=self.headers, timeout=10)
         assert r.status_code == 200
         data = r.json()
         assert data["9999"]["overall"]["assessment"] == 8.5
@@ -126,7 +126,7 @@ class TestSercScoring:
         for section, field, value in scores:
             r = requests.put(f"{BASE_URL}/api/serc/score", json={
                 "draw": 1, "relay_team_id": 9999, "section": section, "field": field, "value": value
-            }, timeout=10)
+            }, headers=self.headers, timeout=10)
             assert r.status_code == 200
 
         # Get results
@@ -137,7 +137,7 @@ class TestSercScoring:
         # Find team 9999 in overall (it may or may not be there depending on relay existence)
         # The results endpoint only includes actual relay teams, so let's verify via scores directly
         # Instead verify the score retrieval is consistent
-        r = requests.get(f"{BASE_URL}/api/serc/scores/1", timeout=10)
+        r = requests.get(f"{BASE_URL}/api/serc/scores/1", headers=self.headers, timeout=10)
         data = r.json()["9999"]
         assert data["overall"]["assessment"] == 8
         assert data["overall"]["communication"] == 6
@@ -150,15 +150,15 @@ class TestSercScoring:
         # Set a score
         requests.put(f"{BASE_URL}/api/serc/score", json={
             "draw": 1, "relay_team_id": 9999, "section": "bystander", "field": "approach", "value": 7
-        }, timeout=10)
+        }, headers=self.headers, timeout=10)
         # Delete it
         r = requests.put(f"{BASE_URL}/api/serc/score", json={
             "draw": 1, "relay_team_id": 9999, "section": "bystander", "field": "approach", "value": None
-        }, timeout=10)
+        }, headers=self.headers, timeout=10)
         assert r.status_code == 200
 
         # Verify gone
-        r = requests.get(f"{BASE_URL}/api/serc/scores/1", timeout=10)
+        r = requests.get(f"{BASE_URL}/api/serc/scores/1", headers=self.headers, timeout=10)
         data = r.json().get("9999", {})
         assert "bystander" not in data or "approach" not in data.get("bystander", {})
 
@@ -169,32 +169,32 @@ class TestSercScoring:
 
 class TestRoughHandling:
     @pytest.fixture(autouse=True)
-    def _setup(self, serc_config):
-        pass
+    def _setup(self, serc_config, admin_headers):
+        self.headers = admin_headers
 
     def test_rough_zero_accepted(self):
         r = requests.put(f"{BASE_URL}/api/serc/score", json={
             "draw": 1, "relay_team_id": 9999, "section": "overall", "field": "rough", "value": 0
-        }, timeout=10)
+        }, headers=self.headers, timeout=10)
         assert r.status_code == 200
 
     def test_rough_minus10_accepted(self):
         r = requests.put(f"{BASE_URL}/api/serc/score", json={
             "draw": 1, "relay_team_id": 9999, "section": "overall", "field": "rough", "value": -10
-        }, timeout=10)
+        }, headers=self.headers, timeout=10)
         assert r.status_code == 200
 
     def test_rough_invalid_value_rejected(self):
         """Rough handling rejects values other than 0 or -10."""
         r = requests.put(f"{BASE_URL}/api/serc/score", json={
             "draw": 1, "relay_team_id": 9999, "section": "overall", "field": "rough", "value": -5
-        }, timeout=10)
+        }, headers=self.headers, timeout=10)
         assert r.status_code == 422
 
     def test_rough_positive_rejected(self):
         r = requests.put(f"{BASE_URL}/api/serc/score", json={
             "draw": 1, "relay_team_id": 9999, "section": "overall", "field": "rough", "value": 5
-        }, timeout=10)
+        }, headers=self.headers, timeout=10)
         assert r.status_code == 422
 
     @pytest.mark.parametrize("value", [0, 0.5, 10, 8.5])
@@ -202,7 +202,7 @@ class TestRoughHandling:
         """Non-rough fields accept 0-10 in 0.5 increments."""
         r = requests.put(f"{BASE_URL}/api/serc/score", json={
             "draw": 1, "relay_team_id": 9999, "section": "overall", "field": "assessment", "value": value
-        }, timeout=10)
+        }, headers=self.headers, timeout=10)
         assert r.status_code == 200
 
     @pytest.mark.parametrize("value", [-1, 10.5, 11, 4.3])
@@ -210,7 +210,7 @@ class TestRoughHandling:
         """Non-rough fields reject values outside 0-10 or off the 0.5 grid."""
         r = requests.put(f"{BASE_URL}/api/serc/score", json={
             "draw": 1, "relay_team_id": 9999, "section": "overall", "field": "assessment", "value": value
-        }, timeout=10)
+        }, headers=self.headers, timeout=10)
         assert r.status_code == 422
 
 
@@ -227,14 +227,14 @@ class TestSercRelayExemption:
 
     def test_serc_teams_listed(self):
         """SERC teams endpoint returns relay teams (may be empty if no 530 event in template)."""
-        r = requests.get(f"{BASE_URL}/api/serc/teams", timeout=10)
+        r = requests.get(f"{BASE_URL}/api/serc/teams", headers=self.headers, timeout=10)
         assert r.status_code == 200
         # Just verify the endpoint works and returns a list
         assert isinstance(r.json(), list)
 
     def test_draw_order_randomize(self):
         """Draw order randomization works."""
-        r = requests.post(f"{BASE_URL}/api/serc/draw-order/1/randomize", timeout=10)
+        r = requests.post(f"{BASE_URL}/api/serc/draw-order/1/randomize", headers=self.headers, timeout=10)
         assert r.status_code == 200
         data = r.json()
         assert data["ok"] is True
@@ -242,7 +242,7 @@ class TestSercRelayExemption:
 
     def test_print_sheets_available(self):
         """Print sheets endpoint returns HTML."""
-        r = requests.get(f"{BASE_URL}/api/serc/print/sheets?lang=en", timeout=10)
+        r = requests.get(f"{BASE_URL}/api/serc/print/sheets?lang=en", headers=self.headers, timeout=10)
         assert r.status_code == 200
         assert "JUDGE SCORING SHEET" in r.text or "No SERC configuration" not in r.text
 
@@ -263,7 +263,7 @@ class TestSercDisqualification:
         # Clear any leftover disqualification for team 9999 before each test
         requests.put(f"{BASE_URL}/api/serc/disqualification", json={
             "draw": 1, "relay_team_id": 9999, "code": None
-        }, timeout=10)
+        }, headers=self.headers, timeout=10)
 
     def test_dsq_codes_fixed_list(self):
         """The 4 SERC DSQ codes from Annexe 3 are exposed, fr and en."""
@@ -280,16 +280,16 @@ class TestSercDisqualification:
     def test_unknown_code_rejected(self):
         r = requests.put(f"{BASE_URL}/api/serc/disqualification", json={
             "draw": 1, "relay_team_id": 9999, "code": "99"
-        }, timeout=10)
+        }, headers=self.headers, timeout=10)
         assert r.status_code == 422
 
     def test_set_and_list_disqualification(self):
         r = requests.put(f"{BASE_URL}/api/serc/disqualification", json={
             "draw": 1, "relay_team_id": 9999, "code": "2", "note": "phone found in isolation"
-        }, timeout=10)
+        }, headers=self.headers, timeout=10)
         assert r.status_code == 200
 
-        r = requests.get(f"{BASE_URL}/api/serc/disqualifications", timeout=10)
+        r = requests.get(f"{BASE_URL}/api/serc/disqualifications", headers=self.headers, timeout=10)
         assert r.status_code == 200
         entries = [d for d in r.json() if d["relay_team_id"] == 9999]
         assert len(entries) == 1
@@ -299,13 +299,13 @@ class TestSercDisqualification:
     def test_clear_disqualification(self):
         requests.put(f"{BASE_URL}/api/serc/disqualification", json={
             "draw": 1, "relay_team_id": 9999, "code": "1"
-        }, timeout=10)
+        }, headers=self.headers, timeout=10)
         r = requests.put(f"{BASE_URL}/api/serc/disqualification", json={
             "draw": 1, "relay_team_id": 9999, "code": None
-        }, timeout=10)
+        }, headers=self.headers, timeout=10)
         assert r.status_code == 200
 
-        r = requests.get(f"{BASE_URL}/api/serc/disqualifications", timeout=10)
+        r = requests.get(f"{BASE_URL}/api/serc/disqualifications", headers=self.headers, timeout=10)
         entries = [d for d in r.json() if d["relay_team_id"] == 9999]
         assert entries == []
 
@@ -315,7 +315,7 @@ class TestSercDisqualification:
         time" rule. Uses a real relay team if the template has SERC (530)
         events with existing teams; skips otherwise since results only
         include actual relay entries."""
-        teams = requests.get(f"{BASE_URL}/api/serc/teams", timeout=10).json()
+        teams = requests.get(f"{BASE_URL}/api/serc/teams", headers=self.headers, timeout=10).json()
         if not teams:
             pytest.skip("No SERC relay teams in this meet template to exercise results ranking")
         team_id = teams[0]["relay_team_id"]
@@ -324,11 +324,11 @@ class TestSercDisqualification:
         for section, field, value in [("overall", "assessment", 10), ("overall", "control", 10)]:
             requests.put(f"{BASE_URL}/api/serc/score", json={
                 "draw": 1, "relay_team_id": team_id, "section": section, "field": field, "value": value
-            }, timeout=10)
+            }, headers=self.headers, timeout=10)
 
         requests.put(f"{BASE_URL}/api/serc/disqualification", json={
             "draw": 1, "relay_team_id": team_id, "code": "4"
-        }, timeout=10)
+        }, headers=self.headers, timeout=10)
         try:
             r = requests.get(f"{BASE_URL}/api/serc/results", timeout=10)
             assert r.status_code == 200
@@ -347,4 +347,4 @@ class TestSercDisqualification:
         finally:
             requests.put(f"{BASE_URL}/api/serc/disqualification", json={
                 "draw": 1, "relay_team_id": team_id, "code": None
-            }, timeout=10)
+            }, headers=self.headers, timeout=10)
