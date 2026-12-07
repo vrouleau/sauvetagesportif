@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.7.5] - 2026-12-07
+
+### ✨ Features
+
+- print relay leg times in results list report (#201) (`1080eed`)
+
+### 🐛 Bug Fixes
+
+- closure date timezone, athlete selection race, relay blur-save, WS reconnect, and PDF escaping (#212) (`cd6c5ff`)
+- score all relay age groups + GCP IPv6 deployment docs/skill (#203) (`5040d87`)
+- score all relay age groups in point standings using splashPointScore (#202) (`5c19cfa`)
+- support gender=0 combined events and emit POINTSCORE nations/regions filter (#200) (`b54079b`)
+
+### 🔧 Chores
+
+- encrypt meet-app secrets, strip from .smb, omit paid key from organizer .lxf (#210) (`87b95bb`)
+- Bump the npm-minor-patch group with 4 updates (#208) (`91add32`)
+- Bump cryptography in /packages/team-app/backend (#207) (`1fcc12b`)
+- Bump the pip-minor-patch group (#206) (`44ca8e5`)
+- Update hypothesis requirement (#205) (`fa5fa69`)
+- Bump the frontend-minor-patch group (#204) (`bda6d5a`)
+
+### Other
+
+- meet-app: pin PG PoolClient for transactions, harden inClause and Electron windows (#211) (`7ea9ded`)
+- team-app: enforce authentication on athlete, registration, relay, and SERC endpoints (#209) (`d2e037e`)
+
 ## [0.7.4] - 2026-12-05
 
 ### ✨ Features
