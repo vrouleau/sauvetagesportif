@@ -4,7 +4,7 @@ uvicorn==0.54.0
 sqlalchemy==2.1.9
 pydantic==2.14.4
 python-multipart==0.0.34
-cryptography==50.0.2
+cryptography==51.0.1
 httpx==0.29.0
 reportlab==5.1.2
 defusedxml==0.7.1
