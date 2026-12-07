@@ -46,11 +46,16 @@ import { msToDisplay, displayToMs } from '@shared/logic/timeFormat'
  * Returns { clause, params } where clause is the SQL fragment and params are the bind values.
  */
 export function inClause(ids: number[]): { clause: string; params: number[] } {
-  if (isPgConnected()) {
-    // Inline IDs for PG to avoid "could not determine data type" errors
-    return { clause: ids.join(','), params: [] }
+  const safeIds = ids.map(Number).filter(Number.isSafeInteger)
+  if (safeIds.length === 0) {
+    // Valid SQL IN-list matching no rows (avoids invalid `IN ()` syntax on empty input)
+    return { clause: 'NULL', params: [] }
   }
-  return { clause: ids.map(() => '?').join(','), params: ids }
+  if (isPgConnected()) {
+    // Inline validated safe integers for PG to avoid "could not determine data type" errors
+    return { clause: safeIds.join(','), params: [] }
+  }
+  return { clause: safeIds.map(() => '?').join(','), params: safeIds }
 }
 
 
@@ -2303,6 +2308,9 @@ export async function generateHeats(eventId?: number, sessionId?: number, inject
     const laneMin = evRow?.lanemin ?? defaultLaneMin
     const laneMax = evRow?.lanemax ?? defaultLaneMax
     const laneCount = laneMax - laneMin + 1
+    if (laneCount < 1) {
+      throw new Error(`Invalid lane configuration for event ${evId}: laneMin=${laneMin}, laneMax=${laneMax}`)
+    }
     const eventCourse = evRow?.course ?? meetCourse
 
     const isRelayEvent = ((db.prepare(
