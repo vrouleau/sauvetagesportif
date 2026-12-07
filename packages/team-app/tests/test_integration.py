@@ -679,54 +679,54 @@ class TestValidation:
 
     # --- closure date on athlete CRUD ---
 
-    def test_closure_blocks_athlete_create(self, clubs, admin_headers):
+    def test_closure_blocks_athlete_create(self, admin_headers):
         """Coach cannot create athlete after closure."""
-        # Set closure to yesterday
         from datetime import date, timedelta
+        fresh_clubs = requests.get(f"{BASE_URL}/api/clubs", headers=admin_headers, timeout=5).json()
         yesterday = (date.today() - timedelta(days=1)).isoformat()
         r = requests.put(f"{BASE_URL}/api/closure-date",
                          json={"closure_date": yesterday},
                          headers=admin_headers, timeout=5)
         r.raise_for_status()
+        try:
+            coach_headers = {"X-Club-Pin": fresh_clubs[0]["pin"]}
+            r = requests.post(f"{BASE_URL}/api/athletes",
+                              json={"first_name": "Blocked", "last_name": "Coach",
+                                    "club_id": fresh_clubs[0]["id"], "gender": "M"},
+                              headers=coach_headers, timeout=5)
+            assert r.status_code == 403
 
-        coach_headers = {"X-Club-Pin": clubs[0]["pin"]}
-        r = requests.post(f"{BASE_URL}/api/athletes",
-                          json={"first_name": "Blocked", "last_name": "Coach",
-                                "club_id": clubs[0]["id"], "gender": "M"},
-                          headers=coach_headers, timeout=5)
-        assert r.status_code == 403
+            # Admin can still create
+            r = requests.post(f"{BASE_URL}/api/athletes",
+                              json={"first_name": "Admin", "last_name": "OK",
+                                    "club_id": fresh_clubs[0]["id"], "gender": "M"},
+                              headers=admin_headers, timeout=5)
+            assert r.status_code == 200
+            requests.delete(f"{BASE_URL}/api/athletes/{r.json()['id']}",
+                            headers=admin_headers, timeout=5)
+        finally:
+            requests.put(f"{BASE_URL}/api/closure-date",
+                         json={"closure_date": ""},
+                         headers=admin_headers, timeout=5)
 
-        # Admin can still create
-        r = requests.post(f"{BASE_URL}/api/athletes",
-                          json={"first_name": "Admin", "last_name": "OK",
-                                "club_id": clubs[0]["id"], "gender": "M"},
-                          headers=admin_headers, timeout=5)
-        assert r.status_code == 200
-        # Cleanup
-        requests.delete(f"{BASE_URL}/api/athletes/{r.json()['id']}",
-                        headers=admin_headers, timeout=5)
-        requests.put(f"{BASE_URL}/api/closure-date",
-                     json={"closure_date": ""},
-                     headers=admin_headers, timeout=5)
-
-    def test_closure_blocks_athlete_delete(self, athletes, clubs, admin_headers):
+    def test_closure_blocks_athlete_delete(self, athletes, admin_headers):
         """Coach cannot delete athlete after closure."""
         from datetime import date, timedelta
+        fresh_clubs = requests.get(f"{BASE_URL}/api/clubs", headers=admin_headers, timeout=5).json()
         yesterday = (date.today() - timedelta(days=1)).isoformat()
         requests.put(f"{BASE_URL}/api/closure-date",
                      json={"closure_date": yesterday},
                      headers=admin_headers, timeout=5)
-
-        coach_headers = {"X-Club-Pin": clubs[0]["pin"]}
-        club_athletes = [a for a in athletes if a["club_id"] == clubs[0]["id"]]
-        r = requests.delete(f"{BASE_URL}/api/athletes/{club_athletes[0]['id']}",
-                            headers=coach_headers, timeout=5)
-        assert r.status_code == 403
-
-        # Clear closure
-        requests.put(f"{BASE_URL}/api/closure-date",
-                     json={"closure_date": ""},
-                     headers=admin_headers, timeout=5)
+        try:
+            coach_headers = {"X-Club-Pin": fresh_clubs[0]["pin"]}
+            club_athletes = [a for a in athletes if a["club_id"] == fresh_clubs[0]["id"]]
+            r = requests.delete(f"{BASE_URL}/api/athletes/{club_athletes[0]['id']}",
+                                headers=coach_headers, timeout=5)
+            assert r.status_code == 403
+        finally:
+            requests.put(f"{BASE_URL}/api/closure-date",
+                         json={"closure_date": ""},
+                         headers=admin_headers, timeout=5)
 
 
 # ---------------------------------------------------------------------------

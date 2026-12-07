@@ -56,8 +56,8 @@ def db_session():
 
 
 class _FakeRequest:
-    def __init__(self):
-        self.headers = {}
+    def __init__(self, pin: str = "111111"):
+        self.headers = {"X-Club-Pin": pin} if pin else {}
 
 
 def test_delete_athlete_on_relay_team_empties_slot(db_session):

@@ -183,18 +183,21 @@ export default function Serc() {
   const [page, setPage] = useState('setup')
   const [config, setConfig] = useState(null)
   const [teams, setTeams] = useState([])
+  const [judgeToken, setJudgeToken] = useState('')
   const [loading, setLoading] = useState(true)
   const pendingSaveRef = useRef(null)
   const registerPendingSave = useCallback(fn => { pendingSaveRef.current = fn }, [])
 
   const loadAll = useCallback(async () => {
     try {
-      const [cfgR, teamsR] = await Promise.all([
+      const [cfgR, teamsR, tokR] = await Promise.all([
         api.get('/serc/config'),
         api.get('/serc/teams'),
+        api.get('/serc/judge-token'),
       ])
       setConfig(cfgR.data)
       setTeams(teamsR.data || [])
+      setJudgeToken(tokR.data?.token || '')
     } catch { /* first load may have no config */ }
     finally { setLoading(false) }
   }, [])
@@ -231,7 +234,7 @@ export default function Serc() {
           <a
             key={option.value}
             className="block px-3 py-1.5 pl-5 text-xs leading-4 text-gray-300 hover:bg-gray-700"
-            href={`/api/serc/print/sheets?lang=${option.value}`}
+            href={`/api/serc/print/sheets?lang=${option.value}${judgeToken ? `&token=${encodeURIComponent(judgeToken)}` : ''}`}
             target="_blank"
             rel="noreferrer"
           >
@@ -252,7 +255,7 @@ export default function Serc() {
       {/* Main content */}
       <div className={`flex-1 min-w-0 min-h-0 p-4 ${page === 'scoring' ? 'overflow-hidden' : 'overflow-auto'}`}>
         {page === 'setup' && <SetupPage config={config} onSave={loadAll} lang={lang} registerSave={registerPendingSave} />}
-        {page === 'scoring' && <ScoringPage teams={teams} config={config} lang={lang} />}
+        {page === 'scoring' && <ScoringPage teams={teams} config={config} judgeToken={judgeToken} lang={lang} />}
         {page === 'results' && <ResultsPage lang={lang} />}
       </div>
     </div>
@@ -526,7 +529,7 @@ function SetupPage({ config, onSave, lang, registerSave }) {
 
 // ─── Scoring Page (Single Grid) ───────────────────────────────────────────────
 
-function ScoringPage({ teams, config, lang }) {
+function ScoringPage({ teams, config, judgeToken, lang }) {
   const [scores, setScores] = useState({})
   const [order, setOrder] = useState([])
   const [drawExists, setDrawExists] = useState(false)
@@ -714,7 +717,7 @@ function ScoringPage({ teams, config, lang }) {
           <a
             key={option.value}
             className="px-3 py-1 bg-gray-600 text-white text-xs rounded hover:bg-gray-700"
-            href={`/api/serc/print/sheets?lang=${option.value}`}
+            href={`/api/serc/print/sheets?lang=${option.value}${judgeToken ? `&token=${encodeURIComponent(judgeToken)}` : ''}`}
             target="_blank"
             rel="noreferrer"
           >
@@ -737,7 +740,7 @@ function ScoringPage({ teams, config, lang }) {
       </div>
 
       {/* QR Code Modal */}
-      {showQR && <QRModal config={config} onClose={() => setShowQR(false)} lang={lang} />}
+      {showQR && <QRModal config={config} judgeToken={judgeToken} onClose={() => setShowQR(false)} lang={lang} />}
 
       {/* Scoring Grid */}
       <div className="flex-1 min-h-0 w-full min-w-0 max-w-full overflow-auto overscroll-contain border border-gray-300 rounded bg-white" ref={gridRef}>
@@ -910,8 +913,9 @@ function ResultsPage({ lang }) {
 
 // ─── QR Code Modal ────────────────────────────────────────────────────────────
 
-function QRModal({ config, onClose, lang }) {
+function QRModal({ config, judgeToken, onClose, lang }) {
   const baseUrl = window.location.origin
+  const tokenQuery = judgeToken ? `?token=${encodeURIComponent(judgeToken)}` : ''
 
   const sections = [
     { path: '/serc/judge/overall', label: lang === 'fr' ? 'Global (Juge en chef)' : 'Overall (Chief Judge)' },
@@ -940,7 +944,7 @@ function QRModal({ config, onClose, lang }) {
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
           {sections.map(s => (
             <div key={s.path} className="border border-gray-200 rounded p-3 text-center">
-              <QRCodeSVG value={`${baseUrl}${s.path}`} size={120} className="mx-auto mb-2" />
+              <QRCodeSVG value={`${baseUrl}${s.path}${tokenQuery}`} size={120} className="mx-auto mb-2" />
               <div className="text-[10px] font-bold text-gray-700">{s.label}</div>
               <div className="text-[8px] text-gray-400 break-all mt-1">{baseUrl}{s.path}</div>
             </div>

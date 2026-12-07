@@ -22,24 +22,57 @@ Teams are pulled from relay entries for the SERC event (swimstyle 530).
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
+import secrets
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models_serc import SercConfig, SercDrawOrder, SercScore, SercDisqualification
 from ..models_team import Relay, RelayPos, Member, TeamClub
-from ..models import SwimStyle
+from ..models import BsGlobal, SwimStyle
+from .api import _resolve_role, require_organizer_or_admin
 
 router = APIRouter(prefix="/api/serc")
 
 # SERC swimstyle ID (configured in template_pool.lxf)
 SERC_STYLE_ID = 530
+_SERC_JUDGE_TOKEN_KEY = "serc_judge_token"
+
+
+def _get_or_create_judge_token(db: Session) -> str:
+    """Return the persistent per-installation SERC judge QR token, creating one if absent."""
+    row = db.get(BsGlobal, _SERC_JUDGE_TOKEN_KEY)
+    if row and row.data:
+        return row.data
+    token = secrets.token_urlsafe(24)
+    if row:
+        row.data = token
+    else:
+        db.add(BsGlobal(name=_SERC_JUDGE_TOKEN_KEY, data=token))
+    db.commit()
+    return token
+
+
+def require_serc_judge_or_organizer(request: Request, db: Session = Depends(get_db)):
+    """Allow organizers/admins (via X-Club-Pin) or pool-deck judges (via QR token)."""
+    pin = request.headers.get("X-Club-Pin", "")
+    if pin:
+        role, _ = _resolve_role(pin, db)
+        if role in ("admin", "organizer"):
+            return
+    token = request.headers.get("X-Serc-Token") or request.query_params.get("token") or ""
+    if token:
+        row = db.get(BsGlobal, _SERC_JUDGE_TOKEN_KEY)
+        if row and row.data and hmac.compare_digest(token, row.data):
+            return
+    raise HTTPException(401, "SERC authentication required")
 
 _DSQ_CODES_ENV = "DSQ_CODES_PATH"
 _DSQ_CODES_FILENAME = "dsq-codes.json"
@@ -73,9 +106,15 @@ def _load_serc_dsq_codes() -> list[dict]:
     return data.get("serc", [])
 
 
-# ── Config ────────────────────────────────────────────────────────────────────
+# ── Config & Judge Token ──────────────────────────────────────────────────────
 
-@router.get("/config")
+@router.get("/judge-token", dependencies=[Depends(require_organizer_or_admin)])
+def get_judge_token(db: Session = Depends(get_db)):
+    """Return the judge QR token (organizer/admin only)."""
+    return {"token": _get_or_create_judge_token(db)}
+
+
+@router.get("/config", dependencies=[Depends(require_serc_judge_or_organizer)])
 def get_config(db: Session = Depends(get_db)):
     """Get the current SERC configuration."""
     config = db.query(SercConfig).order_by(SercConfig.id.desc()).first()
@@ -84,7 +123,7 @@ def get_config(db: Session = Depends(get_db)):
     return _config_to_dict(config)
 
 
-@router.post("/config")
+@router.post("/config", dependencies=[Depends(require_organizer_or_admin)])
 def upsert_config(data: dict = Body(default={}), db: Session = Depends(get_db)):
     """Create or update SERC configuration."""
     config = db.query(SercConfig).order_by(SercConfig.id.desc()).first()
@@ -112,7 +151,7 @@ def upsert_config(data: dict = Body(default={}), db: Session = Depends(get_db)):
 
 # ── Teams (from relay entries) ────────────────────────────────────────────────
 
-@router.get("/teams")
+@router.get("/teams", dependencies=[Depends(require_serc_judge_or_organizer)])
 def list_teams(db: Session = Depends(get_db)):
     """List SERC relay teams (from relays table with SERC swimstyle)."""
     # Find relay teams for the SERC swimstyle
@@ -155,7 +194,7 @@ def list_teams(db: Session = Depends(get_db)):
 
 # ── Draw Order ────────────────────────────────────────────────────────────────
 
-@router.get("/draw-order/{draw_number}")
+@router.get("/draw-order/{draw_number}", dependencies=[Depends(require_serc_judge_or_organizer)])
 def get_draw_order(draw_number: int, db: Session = Depends(get_db)):
     """Get team order for a specific draw."""
     config = _get_config(db)
@@ -170,7 +209,7 @@ def get_draw_order(draw_number: int, db: Session = Depends(get_db)):
     return [{"position": o.position, "relay_team_id": o.relay_team_id} for o in orders]
 
 
-@router.put("/draw-order/{draw_number}")
+@router.put("/draw-order/{draw_number}", dependencies=[Depends(require_organizer_or_admin)])
 def set_draw_order(draw_number: int, data: dict = Body(default={}), db: Session = Depends(get_db)):
     """Set draw order. Accepts {team_ids: [relay_team_id1, ...]}."""
     config = _get_or_create_config(db)
@@ -199,7 +238,7 @@ def _clear_draw_results(db: Session, config_id: int, draw_number: int) -> tuple[
     return scores_removed, disqualifications_removed
 
 
-@router.post("/draw-order/{draw_number}/randomize")
+@router.post("/draw-order/{draw_number}/randomize", dependencies=[Depends(require_organizer_or_admin)])
 def randomize_draw_order(draw_number: int, db: Session = Depends(get_db)):
     """Randomize the draw order and clear results for that draw."""
     import random
@@ -229,7 +268,7 @@ def randomize_draw_order(draw_number: int, db: Session = Depends(get_db)):
 
 # ── Scores ────────────────────────────────────────────────────────────────────
 
-@router.put("/score")
+@router.put("/score", dependencies=[Depends(require_serc_judge_or_organizer)])
 def set_score(data: dict = Body(default={}), db: Session = Depends(get_db)):
     """Set a single score. Accepts {draw, relay_team_id, section, field, value}."""
     config = _get_or_create_config(db)
@@ -280,7 +319,7 @@ def set_score(data: dict = Body(default={}), db: Session = Depends(get_db)):
     return {"ok": True}
 
 
-@router.get("/scores/{draw_number}")
+@router.get("/scores/{draw_number}", dependencies=[Depends(require_serc_judge_or_organizer)])
 def get_scores_for_draw(draw_number: int, db: Session = Depends(get_db)):
     """Get all scores for a draw, grouped by relay_team_id."""
     config = _get_config(db)
@@ -312,7 +351,7 @@ def get_dsq_codes(lang: str = Query("fr")):
     return [{"code": c["code"], "name": c.get(name_key, c.get("name_fr", ""))} for c in codes]
 
 
-@router.get("/disqualifications")
+@router.get("/disqualifications", dependencies=[Depends(require_serc_judge_or_organizer)])
 def get_disqualifications(db: Session = Depends(get_db)):
     """List all recorded disqualifications for the current config."""
     config = _get_config(db)
@@ -325,7 +364,7 @@ def get_disqualifications(db: Session = Depends(get_db)):
     ]
 
 
-@router.put("/disqualification")
+@router.put("/disqualification", dependencies=[Depends(require_organizer_or_admin)])
 def set_disqualification(data: dict = Body(default={}), db: Session = Depends(get_db)):
     """Disqualify (or clear the disqualification of) a team for a specific draw.
 

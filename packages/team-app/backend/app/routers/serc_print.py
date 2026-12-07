@@ -40,7 +40,7 @@ from ..database import get_db
 from ..i18n import Section
 from ..models_serc import SercConfig, SercDrawOrder
 from ..models_team import Relay, RelayPos, Member, TeamClub
-from .serc import get_results
+from .serc import get_results, require_serc_judge_or_organizer
 
 router = APIRouter(prefix="/api/serc/print")
 
@@ -509,7 +509,7 @@ def _render_bystander_sheet(
 
 # ── API Endpoint ──────────────────────────────────────────────────────────────
 
-@router.get("/sheets", response_class=HTMLResponse)
+@router.get("/sheets", response_class=HTMLResponse, dependencies=[Depends(require_serc_judge_or_organizer)])
 def print_sheets(
     lang: str = Query(default="fr", description="Language: 'fr', 'en', or 'bilingual'"),
     db: Session = Depends(get_db),

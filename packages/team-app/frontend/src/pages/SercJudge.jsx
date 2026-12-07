@@ -22,20 +22,33 @@
  * No login required — the URL itself identifies the section.
  */
 import { useState, useEffect } from 'react'
-import { useParams } from 'react-router'
+import { useParams, useSearchParams } from 'react-router'
 
 const API_BASE = '/api'
 
-async function apiGet(path) {
-  const r = await fetch(`${API_BASE}${path}`)
+async function apiGet(path, token) {
+  const headers = token ? { 'X-Serc-Token': token } : {}
+  const r = await fetch(`${API_BASE}${path}`, { headers })
+  if (!r.ok) {
+    const err = new Error(`HTTP ${r.status}`)
+    err.status = r.status
+    throw err
+  }
   return r.json()
 }
-async function apiPut(path, body) {
+async function apiPut(path, body, token) {
+  const headers = { 'Content-Type': 'application/json' }
+  if (token) headers['X-Serc-Token'] = token
   const r = await fetch(`${API_BASE}${path}`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
   })
+  if (!r.ok) {
+    const err = new Error(`HTTP ${r.status}`)
+    err.status = r.status
+    throw err
+  }
   return r.json()
 }
 
@@ -44,6 +57,8 @@ const SCORE_VALUES = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7,
 
 export default function SercJudge() {
   const params = useParams()
+  const [searchParams] = useSearchParams()
+  const judgeToken = searchParams.get('token') || ''
   // Route can be /serc/judge/overall, /serc/judge/bystander, /serc/judge/victim/:num
   const sectionParam = params.section // 'overall', 'bystander', or 'victim'
   const victimNum = params.num ? parseInt(params.num) : null
@@ -55,15 +70,17 @@ export default function SercJudge() {
   const [currentTeamIdx, setCurrentTeamIdx] = useState(0)
   const [scores, setScores] = useState({})
   const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState(false)
+  const [authError, setAuthError] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [lang, setLang] = useState(() => localStorage.getItem('serc_judge_lang') || 'fr')
 
   useEffect(() => {
     Promise.all([
-      apiGet('/serc/config'),
-      apiGet('/serc/teams'),
-      apiGet('/serc/draw-order/1'),
-      apiGet('/serc/scores/1'),
+      apiGet('/serc/config', judgeToken),
+      apiGet('/serc/teams', judgeToken),
+      apiGet('/serc/draw-order/1', judgeToken),
+      apiGet('/serc/scores/1', judgeToken),
     ]).then(([cfg, tms, ord, scr]) => {
       setConfig(cfg)
       setTeams(tms || [])
@@ -71,10 +88,14 @@ export default function SercJudge() {
       setOrder(orderIds.length ? orderIds : (tms || []).map(t => t.relay_team_id))
       setScores(scr || {})
       setLoaded(true)
-    }).catch(() => setLoaded(true))
-  }, [])
+    }).catch(err => {
+      if (err?.status === 401 || err?.status === 403) setAuthError(true)
+      setLoaded(true)
+    })
+  }, [judgeToken])
 
   if (!loaded) return <Loading />
+  if (authError) return <div className="p-6 text-center text-red-600 text-lg">{lang === 'fr' ? 'Lien juge invalide ou expiré. Scannez à nouveau le code QR.' : 'Invalid or expired judge link. Please re-scan the QR code.'}</div>
   if (!config) return <div className="p-6 text-center text-red-600 text-lg">{lang === 'fr' ? 'Aucune configuration SERC trouvée.' : 'No SERC configuration found.'}</div>
 
   const orderedTeams = order.map(id => teams.find(t => t.relay_team_id === id)).filter(Boolean)
@@ -97,22 +118,28 @@ export default function SercJudge() {
 
   async function setScore(field, value) {
     setSaving(true)
-    await apiPut('/serc/score', {
-      draw: 1,
-      relay_team_id: currentTeam.relay_team_id,
-      section,
-      field,
-      value,
-    })
-    setScores(prev => {
-      const tid = String(currentTeam.relay_team_id)
-      const copy = { ...prev }
-      if (!copy[tid]) copy[tid] = {}
-      if (!copy[tid][section]) copy[tid][section] = {}
-      copy[tid][section][field] = value
-      return copy
-    })
-    setSaving(false)
+    setSaveError(false)
+    try {
+      await apiPut('/serc/score', {
+        draw: 1,
+        relay_team_id: currentTeam.relay_team_id,
+        section,
+        field,
+        value,
+      }, judgeToken)
+      setScores(prev => {
+        const tid = String(currentTeam.relay_team_id)
+        const copy = { ...prev }
+        if (!copy[tid]) copy[tid] = {}
+        if (!copy[tid][section]) copy[tid][section] = {}
+        copy[tid][section][field] = value
+        return copy
+      })
+    } catch {
+      setSaveError(true)
+    } finally {
+      setSaving(false)
+    }
   }
 
   function nextTeam() {
@@ -132,6 +159,7 @@ export default function SercJudge() {
         </div>
         <div className="flex items-center gap-2">
           {saving && <div className="text-yellow-300 text-xs animate-pulse">{lang === 'fr' ? 'Enregistrement...' : 'Saving...'}</div>}
+          {saveError && <div className="text-red-300 text-xs font-bold" role="alert">{lang === 'fr' ? 'Erreur de sauvegarde — réessayez' : 'Save failed — please retry'}</div>}
           <button onClick={toggleLang}
             className="px-2 py-1 rounded text-xs font-bold border border-blue-400 text-blue-200 hover:bg-blue-700">
             {lang === 'fr' ? 'EN' : 'FR'}
