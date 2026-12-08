@@ -67,6 +67,7 @@ import {
   deleteAthlete,
   nextId,
   duplicateEvent,
+  validateImportedEventNumbers,
   parseOleDate,
   readShiftedBirthdates, realBirthdateOf,
   type SessionUpdate,
@@ -1548,6 +1549,7 @@ ipcMain.handle('file:import-lenex', async (event, filePath: string, lang?: strin
     clearMeetBsglobal(db)  // keeps Splash's own keys — a shared Splash DB is refused without them
 
     const summary = importLenex(filePath, db)
+    summary.errors.push(...validateImportedEventNumbers(db))
 
     // Seed DSQ codes if the dsqitem table is empty after import
     const dsqCount = db.prepare(`SELECT COUNT(*) AS c FROM dsqitem`).get() as { c: number }
@@ -1654,8 +1656,9 @@ ipcMain.handle('file:restore-smb', async (event) => {
     // Regenerate combined events & point scores after restore
     regenerateCombinedEvents(getLocalDb())
     regeneratePointScores(getLocalDb())
+    const warnings = validateImportedEventNumbers(getLocalDb())
     const scansCleared = await flushScansForReplacedMeet(win)
-    return { ok: true, ...summary, scansCleared }
+    return { ok: true, ...summary, warnings, scansCleared }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }

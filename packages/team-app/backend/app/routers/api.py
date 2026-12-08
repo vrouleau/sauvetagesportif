@@ -716,10 +716,57 @@ async def upload_meet(request: Request, file: UploadFile = File(...), force: boo
                 "styles": new_styles,
             })
 
+    target_meetsid = resolve_meetsid(request, db)
     count = _replace_current_meet_structure(db, meet, content, file.filename,
-                                            target_meetsid=resolve_meetsid(request, db))
+                                            target_meetsid=target_meetsid)
+    effective_meetsid = target_meetsid if target_meetsid is not None else get_active_meetsid(db)
+    warnings = _validate_imported_event_numbers(db, effective_meetsid) if effective_meetsid is not None else []
     db.commit()
-    return {"events_loaded": count, "filename": file.filename}
+    return {"events_loaded": count, "filename": file.filename, "warnings": warnings}
+
+
+def _validate_imported_event_numbers(db: Session, meetsid: int) -> list[str]:
+    """Non-blocking post-import check to surface Splash numbering/pairing anomalies."""
+    rows = db.query(SwimEvent).filter(
+        SwimEvent.meetsid == meetsid,
+        SwimEvent.internalevent != "T",
+    ).all()
+    by_id = {e.swimeventid: e for e in rows}
+    warnings: list[str] = []
+
+    for ev in rows:
+        prev_id = ev.preveventid
+        if prev_id is None or prev_id <= 0:
+            continue
+        prelim = by_id.get(prev_id)
+        if prelim is None:
+            warnings.append(
+                f"Event #{ev.eventnumber or ev.swimeventid} (id={ev.swimeventid}) links to missing prelim id={prev_id}"
+            )
+        elif ev.eventnumber != prelim.eventnumber:
+            warnings.append(
+                f"Prelim/Final number mismatch: prelim id={prelim.swimeventid} is #{prelim.eventnumber}, "
+                f"final id={ev.swimeventid} is #{ev.eventnumber}"
+            )
+
+    by_number: dict[int, list[SwimEvent]] = {}
+    for ev in rows:
+        if ev.eventnumber is None:
+            continue
+        by_number.setdefault(ev.eventnumber, []).append(ev)
+    for num, group in by_number.items():
+        if len(group) < 2:
+            continue
+        ids = {e.swimeventid for e in group}
+        all_paired = all(
+            (e.preveventid is not None and e.preveventid in ids)
+            or any(other.preveventid == e.swimeventid for other in group)
+            for e in group
+        )
+        if not all_paired:
+            warnings.append(f"Duplicate event number #{num} shared by {len(group)} unrelated events")
+
+    return warnings
 
 
 def _apply_meetvalues(db: Session, meetsid: int | None, typed: dict[str, str], skip=frozenset()) -> None:

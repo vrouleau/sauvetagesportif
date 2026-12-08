@@ -66,7 +66,7 @@ function fileApi() {
         exportMeetLenex: () => Promise<{ ok: boolean; canceled?: boolean; summary?: MeetExportSummary; error?: string }>
         exportLenexResults: () => Promise<{ ok: boolean; canceled?: boolean; summary?: ExportSummary; error?: string }>
         saveSMB: () => Promise<{ ok: boolean; canceled?: boolean; tables?: number; rows?: number; error?: string }>
-        restoreSMB: () => Promise<{ ok: boolean; canceled?: boolean; tables?: number; rows?: number; error?: string }>
+        restoreSMB: () => Promise<{ ok: boolean; canceled?: boolean; tables?: number; rows?: number; warnings?: string[]; error?: string }>
         newMeet: (meetType?: string, lang?: string) => Promise<{ ok: boolean; summary?: ImportSummary; meetType?: string; error?: string }>
         onMeetTypeChanged: (cb: (meetType: string) => void) => () => void
       }
@@ -187,6 +187,7 @@ interface SmbState {
   tables?: number
   rows?: number
   detail?: string
+  warnings?: string[]
   error?: string
 }
 
@@ -230,6 +231,16 @@ function SmbStatusDialog({
                 <div className="mt-2 text-gray-600 text-xs whitespace-pre-wrap bg-gray-50 border border-gray-200 p-2 max-h-32 overflow-y-auto font-mono">
                   {state.detail}
                 </div>
+              )}
+              {state.warnings && state.warnings.length > 0 && (
+                <details className="mt-2" open>
+                  <summary className="text-orange-600 cursor-pointer">
+                    {state.warnings.length} avertissement(s)
+                  </summary>
+                  <div className="mt-1 max-h-32 overflow-y-auto bg-gray-50 border border-gray-200 p-2 font-mono text-xs space-y-0.5">
+                    {state.warnings.map((w, i) => <div key={i} className="text-orange-700">{w}</div>)}
+                  </div>
+                </details>
               )}
             </>
           )}
@@ -420,6 +431,7 @@ function AppInner() {
         status: 'done', action: 'restore',
         tables: result.tables, rows: result.rows,
         detail: (result as { detail?: string }).detail,
+        warnings: result.warnings,
       })
       handleRefresh()
     } else {

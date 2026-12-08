@@ -1917,6 +1917,58 @@ export async function deleteEvent(eventId: number, injectedDb?: ReturnType<typeo
   regeneratePointScores(db)
 }
 
+/**
+ * Non-blocking post-import check (used by LENEX import and SMB restore) to surface
+ * Splash numbering / pairing anomalies without rejecting real Splash files.
+ */
+export function validateImportedEventNumbers(injectedDb?: ReturnType<typeof getLocalDb>): string[] {
+  const db = injectedDb ?? getLocalDb()
+  const rows = db.prepare(
+    `SELECT swimeventid, eventnumber, preveventid, internalevent FROM swimevent ORDER BY sortcode, swimeventid`
+  ).all() as Array<{ swimeventid: number; eventnumber: number | null; preveventid: number | null; internalevent: string | null }>
+
+  const nonAdmin = rows.filter(r => r.internalevent !== 'T')
+  const byId = new Map(nonAdmin.map(r => [r.swimeventid, r]))
+  const warnings: string[] = []
+
+  // 1. Dangling or mismatched preveventid links
+  for (const ev of nonAdmin) {
+    const prevId = linkedPrelim(ev.preveventid)
+    if (prevId === null) continue
+    const prelim = byId.get(prevId)
+    if (!prelim) {
+      warnings.push(`Event #${ev.eventnumber ?? ev.swimeventid} (id=${ev.swimeventid}) links to missing prelim id=${prevId}`)
+    } else if (ev.eventnumber !== prelim.eventnumber) {
+      warnings.push(
+        `Prelim/Final number mismatch: prelim id=${prelim.swimeventid} is #${prelim.eventnumber}, final id=${ev.swimeventid} is #${ev.eventnumber}`
+      )
+    }
+  }
+
+  // 2. Duplicate eventnumber across unrelated non-admin events
+  const byNumber = new Map<number, typeof nonAdmin>()
+  for (const ev of nonAdmin) {
+    if (ev.eventnumber == null) continue
+    const list = byNumber.get(ev.eventnumber) ?? []
+    list.push(ev)
+    byNumber.set(ev.eventnumber, list)
+  }
+  for (const [num, group] of byNumber) {
+    if (group.length < 2) continue
+    const ids = new Set(group.map(e => e.swimeventid))
+    const allPaired = group.every(e => {
+      const prevId = linkedPrelim(e.preveventid)
+      const hasLinkedFinal = group.some(other => linkedPrelim(other.preveventid) === e.swimeventid)
+      return (prevId !== null && ids.has(prevId)) || hasLinkedFinal
+    })
+    if (!allPaired) {
+      warnings.push(`Duplicate event number #${num} shared by ${group.length} unrelated events`)
+    }
+  }
+
+  return warnings
+}
+
 export async function duplicateEvent(sourceEventId: number, targetSessionId: number): Promise<number> {
   const db = getLocalDb()
 
