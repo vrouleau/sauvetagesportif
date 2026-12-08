@@ -200,7 +200,8 @@ export default function Organizer() {
     setMsg(lang === 'fr' ? 'Téléversement...' : 'Uploading...')
     try {
       const r = await api.post('/upload/meet', fd)
-      setMsg(`${r.data.events_loaded} ${t.events}`)
+      const warnSuffix = r.data.warnings?.length ? ` — ⚠ ${r.data.warnings.join('; ')}` : ''
+      setMsg(`${r.data.events_loaded} ${t.events}${warnSuffix}`)
       loadMeetInfo(); loadClubs()
       window.dispatchEvent(new Event('meet-changed'))
     } catch (err) {
@@ -210,7 +211,8 @@ export default function Organizer() {
         fd2.append('file', file)
         try {
           const r2 = await api.post('/upload/meet?force=true', fd2)
-          setMsg(`${r2.data.events_loaded} ${t.events}`)
+          const warnSuffix2 = r2.data.warnings?.length ? ` — ⚠ ${r2.data.warnings.join('; ')}` : ''
+          setMsg(`${r2.data.events_loaded} ${t.events}${warnSuffix2}`)
           loadMeetInfo(); loadClubs()
           window.dispatchEvent(new Event('meet-changed'))
         } catch (err2) { setMsg(err2.detail || err2.message || 'Error') }

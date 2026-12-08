@@ -18,7 +18,7 @@
 
 import { describe, it, expect } from 'vitest'
 import type { Session, CompetitionEvent, AgeGroup } from '../data/api'
-import { buildEventGroups, findEventGroup, sameShape, findSiblingAgeGroup } from './eventGroups'
+import { buildEventGroups, findEventGroup, sameShape, findSiblingAgeGroup, planEventNumberChange } from './eventGroups'
 
 function ag(id: number, minAge: number, maxAge: number | null, gender = 'F'): AgeGroup {
   return {
@@ -126,5 +126,70 @@ describe('findSiblingAgeGroup', () => {
     const target = ag(20, 15, 18, 'F')
     const event = ev(2, 'Finale', { ageGroups: [ag(98, 19, null, 'F')] })
     expect(findSiblingAgeGroup(event, target)).toBeUndefined()
+  })
+})
+
+describe('planEventNumberChange', () => {
+  it('allows changing to an unused number for a standalone event', () => {
+    const sessions: Session[] = [
+      { id: 1, number: 1, events: [ev(1, 'Finale directe', { number: 1 }), ev(2, 'Finale directe', { number: 2 })] } as unknown as Session,
+    ]
+    const plan = planEventNumberChange(sessions, 1, 5)
+    expect(plan).toEqual({ ok: true, eventIdsToUpdate: [1] })
+  })
+
+  it('blocks changing to an existing number used by another event (even in another session)', () => {
+    const sessions: Session[] = [
+      { id: 1, number: 1, events: [ev(1, 'Finale directe', { number: 1 })] } as unknown as Session,
+      { id: 2, number: 2, events: [ev(2, 'Finale directe', { number: 2 })] } as unknown as Session,
+    ]
+    const plan = planEventNumberChange(sessions, 1, 2)
+    expect(plan.ok).toBe(false)
+    if (!plan.ok) {
+      expect(plan.conflictingEvent.id).toBe(2)
+    }
+  })
+
+  it('updates both prelim and final when changing the prelim number', () => {
+    const prelim = ev(1, 'Eliminatoire', { number: 1 })
+    const final = ev(2, 'Finale', { number: 1, prevEventId: 1 })
+    const other = ev(3, 'Finale directe', { number: 2 })
+    const sessions: Session[] = [{ id: 1, number: 1, events: [prelim, final, other] } as unknown as Session]
+    const plan = planEventNumberChange(sessions, 1, 4)
+    expect(plan).toEqual({ ok: true, eventIdsToUpdate: [1, 2] })
+  })
+
+  it('updates both final and prelim when changing the final number', () => {
+    const prelim = ev(1, 'Eliminatoire', { number: 1 })
+    const final = ev(2, 'Finale', { number: 1, prevEventId: 1 })
+    const other = ev(3, 'Finale directe', { number: 2 })
+    const sessions: Session[] = [{ id: 1, number: 1, events: [prelim, final, other] } as unknown as Session]
+    const plan = planEventNumberChange(sessions, 2, 4)
+    expect(plan).toEqual({ ok: true, eventIdsToUpdate: [2, 1] })
+  })
+
+  it('blocks changing a prelim or final to a number used by another event', () => {
+    const prelim = ev(1, 'Eliminatoire', { number: 1 })
+    const final = ev(2, 'Finale', { number: 1, prevEventId: 1 })
+    const other = ev(3, 'Finale directe', { number: 2 })
+    const sessions: Session[] = [{ id: 1, number: 1, events: [prelim, final, other] } as unknown as Session]
+    expect(planEventNumberChange(sessions, 1, 2).ok).toBe(false)
+    expect(planEventNumberChange(sessions, 2, 2).ok).toBe(false)
+  })
+
+  it('allows a prelim and its paired final to converge on the same number without blocking each other', () => {
+    const prelim = ev(1, 'Eliminatoire', { number: 1 })
+    const final = ev(2, 'Finale', { number: 5, prevEventId: 1 })
+    const sessions: Session[] = [{ id: 1, number: 1, events: [prelim, final] } as unknown as Session]
+    const plan = planEventNumberChange(sessions, 2, 1)
+    expect(plan).toEqual({ ok: true, eventIdsToUpdate: [2, 1] })
+  })
+
+  it('ignores admin (pause/award) events when checking for conflicts', () => {
+    const pause = ev(9, 'Finale directe', { number: 3, isAdmin: true })
+    const real = ev(1, 'Finale directe', { number: 1 })
+    const sessions: Session[] = [{ id: 1, number: 1, events: [real, pause] } as unknown as Session]
+    const plan = planEventNumberChange(sessions, 1, 3)
+    expect(plan).toEqual({ ok: true, eventIdsToUpdate: [1] })
   })
 })

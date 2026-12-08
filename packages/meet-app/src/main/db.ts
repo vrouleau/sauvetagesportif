@@ -1908,11 +1908,65 @@ export async function createEvent(
   return id
 }
 
-export async function deleteEvent(eventId: number): Promise<void> {
-  const db = getLocalDb()
+export async function deleteEvent(eventId: number, injectedDb?: ReturnType<typeof getLocalDb>): Promise<void> {
+  const db = injectedDb ?? getLocalDb()
+  // Cascade: deleting a prelim also deletes any paired final(s) so none are left orphaned
+  db.prepare(`DELETE FROM swimevent WHERE preveventid=?`).run(eventId)
   db.prepare(`DELETE FROM swimevent WHERE swimeventid=?`).run(eventId)
   regenerateCombinedEvents(db)
   regeneratePointScores(db)
+}
+
+/**
+ * Non-blocking post-import check (used by LENEX import and SMB restore) to surface
+ * Splash numbering / pairing anomalies without rejecting real Splash files.
+ */
+export function validateImportedEventNumbers(injectedDb?: ReturnType<typeof getLocalDb>): string[] {
+  const db = injectedDb ?? getLocalDb()
+  const rows = db.prepare(
+    `SELECT swimeventid, eventnumber, preveventid, internalevent FROM swimevent ORDER BY sortcode, swimeventid`
+  ).all() as Array<{ swimeventid: number; eventnumber: number | null; preveventid: number | null; internalevent: string | null }>
+
+  const nonAdmin = rows.filter(r => r.internalevent !== 'T')
+  const byId = new Map(nonAdmin.map(r => [r.swimeventid, r]))
+  const warnings: string[] = []
+
+  // 1. Dangling or mismatched preveventid links
+  for (const ev of nonAdmin) {
+    const prevId = linkedPrelim(ev.preveventid)
+    if (prevId === null) continue
+    const prelim = byId.get(prevId)
+    if (!prelim) {
+      warnings.push(`Event #${ev.eventnumber ?? ev.swimeventid} (id=${ev.swimeventid}) links to missing prelim id=${prevId}`)
+    } else if (ev.eventnumber !== prelim.eventnumber) {
+      warnings.push(
+        `Prelim/Final number mismatch: prelim id=${prelim.swimeventid} is #${prelim.eventnumber}, final id=${ev.swimeventid} is #${ev.eventnumber}`
+      )
+    }
+  }
+
+  // 2. Duplicate eventnumber across unrelated non-admin events
+  const byNumber = new Map<number, typeof nonAdmin>()
+  for (const ev of nonAdmin) {
+    if (ev.eventnumber == null) continue
+    const list = byNumber.get(ev.eventnumber) ?? []
+    list.push(ev)
+    byNumber.set(ev.eventnumber, list)
+  }
+  for (const [num, group] of byNumber) {
+    if (group.length < 2) continue
+    const ids = new Set(group.map(e => e.swimeventid))
+    const allPaired = group.every(e => {
+      const prevId = linkedPrelim(e.preveventid)
+      const hasLinkedFinal = group.some(other => linkedPrelim(other.preveventid) === e.swimeventid)
+      return (prevId !== null && ids.has(prevId)) || hasLinkedFinal
+    })
+    if (!allPaired) {
+      warnings.push(`Duplicate event number #${num} shared by ${group.length} unrelated events`)
+    }
+  }
+
+  return warnings
 }
 
 export async function duplicateEvent(sourceEventId: number, targetSessionId: number): Promise<number> {
@@ -3088,7 +3142,31 @@ export async function updateEvent(eventId: number, data: EventUpdate, injectedDb
   const sets: string[] = []
   const vals: unknown[] = []
 
-  if (data.eventnumber !== undefined) { sets.push('eventnumber=?'); vals.push(data.eventnumber) }
+  let otherPairedIds: number[] = []
+  if (data.eventnumber !== undefined) {
+    const target = db.prepare(
+      `SELECT swimeventid, preveventid, internalevent FROM swimevent WHERE swimeventid=?`
+    ).get(eventId) as { swimeventid: number; preveventid: number | null; internalevent: string | null } | undefined
+    if (target && target.internalevent !== 'T') {
+      const pairedIds = new Set<number>([eventId])
+      const prelimId = linkedPrelim(target.preveventid)
+      if (prelimId !== null) pairedIds.add(prelimId)
+      const finals = db.prepare(
+        `SELECT swimeventid FROM swimevent WHERE preveventid=?`
+      ).all(eventId) as Array<{ swimeventid: number }>
+      for (const f of finals) pairedIds.add(f.swimeventid)
+
+      const placeholders = Array.from(pairedIds).map(() => '?').join(', ')
+      const conflict = db.prepare(
+        `SELECT swimeventid FROM swimevent WHERE internalevent!='T' AND eventnumber=? AND swimeventid NOT IN (${placeholders}) LIMIT 1`
+      ).get(data.eventnumber, ...pairedIds) as { swimeventid: number } | undefined
+      if (conflict) {
+        throw new Error(`Event number ${data.eventnumber} already exists`)
+      }
+      otherPairedIds = Array.from(pairedIds).filter(id => id !== eventId)
+    }
+    sets.push('eventnumber=?'); vals.push(data.eventnumber)
+  }
   if (data.gender !== undefined) { sets.push('gender=?'); vals.push(data.gender) }
   const round = data.round !== undefined ? roundFromRequest(data.round) : undefined
   if (round !== undefined) { sets.push('round=?'); vals.push(round) }
@@ -3114,6 +3192,12 @@ export async function updateEvent(eventId: number, data: EventUpdate, injectedDb
   if (sets.length === 0) return
   vals.push(eventId)
   db.prepare(`UPDATE swimevent SET ${sets.join(', ')} WHERE swimeventid=?`).run(...vals)
+
+  if (data.eventnumber !== undefined && otherPairedIds.length > 0) {
+    for (const pairedId of otherPairedIds) {
+      db.prepare(`UPDATE swimevent SET eventnumber=? WHERE swimeventid=?`).run(data.eventnumber, pairedId)
+    }
+  }
 
   // An age group's gender is no longer independently editable in the UI — it always
   // mirrors its parent event's, so changing the event's gender must trickle down to

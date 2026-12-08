@@ -28,7 +28,7 @@
  */
 
 import { app } from 'electron'
-import { existsSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type Database from 'better-sqlite3'
 
@@ -120,6 +120,7 @@ export function loadCombinedEventsConfig(): CombinedEventsConfig {
 
   // Copy bundled default to user data on first run (or if user deleted it)
   if (!existsSync(userConfigPath) && existsSync(bundledConfigPath)) {
+    mkdirSync(userDataPath, { recursive: true })
     copyFileSync(bundledConfigPath, userConfigPath)
   }
 

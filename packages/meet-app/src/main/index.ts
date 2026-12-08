@@ -67,6 +67,7 @@ import {
   deleteAthlete,
   nextId,
   duplicateEvent,
+  validateImportedEventNumbers,
   parseOleDate,
   readShiftedBirthdates, realBirthdateOf,
   type SessionUpdate,
@@ -1548,6 +1549,7 @@ ipcMain.handle('file:import-lenex', async (event, filePath: string, lang?: strin
     clearMeetBsglobal(db)  // keeps Splash's own keys — a shared Splash DB is refused without them
 
     const summary = importLenex(filePath, db)
+    summary.errors.push(...validateImportedEventNumbers(db))
 
     // Seed DSQ codes if the dsqitem table is empty after import
     const dsqCount = db.prepare(`SELECT COUNT(*) AS c FROM dsqitem`).get() as { c: number }
@@ -1654,8 +1656,9 @@ ipcMain.handle('file:restore-smb', async (event) => {
     // Regenerate combined events & point scores after restore
     regenerateCombinedEvents(getLocalDb())
     regeneratePointScores(getLocalDb())
+    const warnings = validateImportedEventNumbers(getLocalDb())
     const scansCleared = await flushScansForReplacedMeet(win)
-    return { ok: true, ...summary, scansCleared }
+    return { ok: true, ...summary, warnings, scansCleared }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
@@ -1709,9 +1712,13 @@ ipcMain.handle('file:new-meet', async (event, meetType?: string, lang?: string) 
     ).run(type.toUpperCase())
 
     // Default new meets to combining age groups within a heat (small-meet-friendly;
-    // still overridable per meet in Réglages du meet → Répartition des séries)
-    // and to at least 3 swimmers per heat (what Splash enforces)
-    setMeetValues({ COMBINEAGEGROUPS: { type: 'B', value: 'T' }, MINPERHEAT: { type: 'I', value: '3' } })
+    // still overridable per meet in Réglages du meet → Répartition des séries),
+    // at least 3 swimmers per heat (what Splash enforces), and REGIONAL level.
+    setMeetValues({
+      COMBINEAGEGROUPS: { type: 'B', value: 'T' },
+      MINPERHEAT: { type: 'I', value: '3' },
+      MEETLEVEL: { type: 'S', value: 'REGIONAL' },
+    })
 
     // Seed DSQ codes from config/dsq-codes.json
     seedDsqCodes(db, type, lang || 'fr')

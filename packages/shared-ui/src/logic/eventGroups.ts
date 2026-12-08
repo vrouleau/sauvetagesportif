@@ -77,3 +77,42 @@ export function sameShape(a: EventGroup, b: EventGroup): boolean {
 export function findSiblingAgeGroup(event: CompetitionEvent, group: AgeGroup): AgeGroup | undefined {
   return event.ageGroups.find((g) => g.minAge === group.minAge && g.maxAge === group.maxAge && g.gender === group.gender)
 }
+
+export type EventNumberChangePlan =
+  | { ok: true; eventIdsToUpdate: number[] }
+  | { ok: false; conflictingEvent: CompetitionEvent }
+
+/**
+ * Validates changing `eventId`'s number to `newNumber` and lists every event ID
+ * that must be updated together (the event itself plus any paired prelim/final).
+ * Duplicate numbers are blocked across all non-admin events except within the
+ * same prelim/final pair.
+ */
+export function planEventNumberChange(
+  sessions: Session[],
+  eventId: number,
+  newNumber: number,
+): EventNumberChangePlan {
+  const allEvents = sessions.flatMap((s) => s.events).filter((e) => !e.isAdmin)
+  const target = allEvents.find((e) => e.id === eventId)
+  if (!target) {
+    return { ok: true, eventIdsToUpdate: [eventId] }
+  }
+
+  const pairedIds = new Set<number>([target.id])
+  if (target.prevEventId != null && target.prevEventId > 0) {
+    pairedIds.add(target.prevEventId)
+  }
+  for (const e of allEvents) {
+    if (e.prevEventId === target.id) {
+      pairedIds.add(e.id)
+    }
+  }
+
+  const conflict = allEvents.find((e) => !pairedIds.has(e.id) && e.number === newNumber)
+  if (conflict) {
+    return { ok: false, conflictingEvent: conflict }
+  }
+
+  return { ok: true, eventIdsToUpdate: Array.from(pairedIds) }
+}

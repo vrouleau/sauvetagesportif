@@ -716,10 +716,57 @@ async def upload_meet(request: Request, file: UploadFile = File(...), force: boo
                 "styles": new_styles,
             })
 
+    target_meetsid = resolve_meetsid(request, db)
     count = _replace_current_meet_structure(db, meet, content, file.filename,
-                                            target_meetsid=resolve_meetsid(request, db))
+                                            target_meetsid=target_meetsid)
+    effective_meetsid = target_meetsid if target_meetsid is not None else get_active_meetsid(db)
+    warnings = _validate_imported_event_numbers(db, effective_meetsid) if effective_meetsid is not None else []
     db.commit()
-    return {"events_loaded": count, "filename": file.filename}
+    return {"events_loaded": count, "filename": file.filename, "warnings": warnings}
+
+
+def _validate_imported_event_numbers(db: Session, meetsid: int) -> list[str]:
+    """Non-blocking post-import check to surface Splash numbering/pairing anomalies."""
+    rows = db.query(SwimEvent).filter(
+        SwimEvent.meetsid == meetsid,
+        SwimEvent.internalevent != "T",
+    ).all()
+    by_id = {e.swimeventid: e for e in rows}
+    warnings: list[str] = []
+
+    for ev in rows:
+        prev_id = ev.preveventid
+        if prev_id is None or prev_id <= 0:
+            continue
+        prelim = by_id.get(prev_id)
+        if prelim is None:
+            warnings.append(
+                f"Event #{ev.eventnumber or ev.swimeventid} (id={ev.swimeventid}) links to missing prelim id={prev_id}"
+            )
+        elif ev.eventnumber != prelim.eventnumber:
+            warnings.append(
+                f"Prelim/Final number mismatch: prelim id={prelim.swimeventid} is #{prelim.eventnumber}, "
+                f"final id={ev.swimeventid} is #{ev.eventnumber}"
+            )
+
+    by_number: dict[int, list[SwimEvent]] = {}
+    for ev in rows:
+        if ev.eventnumber is None:
+            continue
+        by_number.setdefault(ev.eventnumber, []).append(ev)
+    for num, group in by_number.items():
+        if len(group) < 2:
+            continue
+        ids = {e.swimeventid for e in group}
+        all_paired = all(
+            (e.preveventid is not None and e.preveventid in ids)
+            or any(other.preveventid == e.swimeventid for other in group)
+            for e in group
+        )
+        if not all_paired:
+            warnings.append(f"Duplicate event number #{num} shared by {len(group)} unrelated events")
+
+    return warnings
 
 
 def _apply_meetvalues(db: Session, meetsid: int | None, typed: dict[str, str], skip=frozenset()) -> None:
@@ -771,6 +818,7 @@ def _init_meet_from_template(db: Session, meetsid: int, meet, filename: str) -> 
     mv = read_meetvalues(db, meetsid, keep_type=True)
     mv.pop("AGEDATE", None)
     mv["AGEDATE"] = f"D;{year}1231000000000"
+    mv.setdefault("MEETLEVEL", "S;REGIONAL")
     write_meetvalues(db, meetsid, mv)
     # The template's own meet editor fields (state, nation, timing, touchpads,
     # start method, reserves…) are the new meet's defaults — not its deadline,
@@ -2140,6 +2188,30 @@ def update_event(event_id: int, request: Request, data: dict = Body(default={}),
     if not event:
         raise HTTPException(404, "Event not found")
 
+    other_paired_ids: set[int] = set()
+    if "eventnumber" in data and data["eventnumber"] is not None and event.internalevent != "T":
+        new_num = data["eventnumber"]
+        paired_ids = {event.swimeventid}
+        if event.preveventid is not None and event.preveventid > 0:
+            paired_ids.add(event.preveventid)
+        for f in db.query(SwimEvent).filter(
+            SwimEvent.meetsid == event.meetsid,
+            SwimEvent.preveventid == event.swimeventid,
+        ).all():
+            paired_ids.add(f.swimeventid)
+        conflict = db.query(SwimEvent).filter(
+            SwimEvent.meetsid == event.meetsid,
+            SwimEvent.internalevent != "T",
+            SwimEvent.eventnumber == new_num,
+            ~SwimEvent.swimeventid.in_(paired_ids),
+        ).first()
+        if conflict:
+            raise HTTPException(409, {
+                "code": "duplicate_event_number",
+                "message": f"Event number {new_num} already exists",
+            })
+        other_paired_ids = paired_ids - {event.swimeventid}
+
     field_map = {
         "gender": "gender",
         "eventnumber": "eventnumber",
@@ -2180,17 +2252,29 @@ def update_event(event_id: int, request: Request, data: dict = Body(default={}),
             AgeGroup.meetsid == event.meetsid, AgeGroup.swimeventid == event_id
         ).update({"gender": event.gender})
 
+    if other_paired_ids:
+        db.query(SwimEvent).filter(
+            SwimEvent.meetsid == event.meetsid,
+            SwimEvent.swimeventid.in_(other_paired_ids),
+        ).update({"eventnumber": data["eventnumber"]}, synchronize_session=False)
+
     db.commit()
     return {"ok": True}
 
 
 @router.delete("/events/{event_id}", dependencies=[Depends(require_organizer_or_admin)])
 def delete_event(event_id: int, request: Request, db: Session = Depends(get_db)):
-    """Delete an event and its age groups."""
+    """Delete an event and its age groups (cascading to any paired final if deleting a prelim)."""
     meetsid = resolve_meetsid(request, db)
     event = db.get(SwimEvent, (meetsid, event_id))
     if not event:
         raise HTTPException(404, "Event not found")
+    linked_finals = db.query(SwimEvent).filter(
+        SwimEvent.meetsid == meetsid, SwimEvent.preveventid == event_id
+    ).all()
+    for final in linked_finals:
+        db.query(AgeGroup).filter(AgeGroup.meetsid == meetsid, AgeGroup.swimeventid == final.swimeventid).delete()
+        db.delete(final)
     db.query(AgeGroup).filter(AgeGroup.meetsid == meetsid, AgeGroup.swimeventid == event_id).delete()
     db.delete(event)
     db.commit()

@@ -19,7 +19,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import Database from 'better-sqlite3'
 import { createTestDb, seedMeet } from './helpers'
-import { getSessions, updateEvent } from '../src/main/db'
+import { getSessions, updateEvent, deleteEvent, validateImportedEventNumbers } from '../src/main/db'
 
 /**
  * Regression tests for the "write path works, read path drops the field" bug
@@ -127,5 +127,58 @@ describe('Event field round-trip (getSessions <-> updateEvent)', () => {
       expect(f.useformedals).toBe('T')
       expect(f.useforscoring).toBe('T')
     }
+  })
+
+  it('blocks changing eventnumber to an existing non-admin event number', async () => {
+    await expect(updateEvent(1, { eventnumber: 2 }, db)).rejects.toThrow(/already exists/i)
+    const sessions = await getSessions(db)
+    expect(findEvent(sessions, 1).number).toBe(1)
+  })
+
+  it('cascades eventnumber changes between a paired prelim and final in both directions', async () => {
+    await updateEvent(1, { round: 'PRE' }, db)
+    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent, preveventid) VALUES (4, 1, 1, 1, 1, 9, 3, 'F', 1)`)
+
+    // Changing prelim updates final too
+    await updateEvent(1, { eventnumber: 10 }, db)
+    let sessions = await getSessions(db)
+    expect(findEvent(sessions, 1).number).toBe(10)
+    expect(findEvent(sessions, 4).number).toBe(10)
+
+    // Changing final updates prelim too
+    await updateEvent(4, { eventnumber: 11 }, db)
+    sessions = await getSessions(db)
+    expect(findEvent(sessions, 1).number).toBe(11)
+    expect(findEvent(sessions, 4).number).toBe(11)
+
+    // Still blocks colliding with another event
+    await expect(updateEvent(4, { eventnumber: 2 }, db)).rejects.toThrow(/already exists/i)
+  })
+
+  it('cascades deleteEvent from a prelim to its paired final', async () => {
+    await updateEvent(1, { round: 'PRE' }, db)
+    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent, preveventid) VALUES (4, 1, 1, 1, 1, 9, 3, 'F', 1)`)
+
+    await deleteEvent(1, db)
+    const remaining = db.prepare(`SELECT swimeventid FROM swimevent WHERE swimeventid IN (1, 4)`).all()
+    expect(remaining).toHaveLength(0)
+  })
+
+  it('validateImportedEventNumbers warns on duplicates, mismatches, and dangling preveventid', async () => {
+    // Valid meet has no warnings
+    expect(validateImportedEventNumbers(db)).toEqual([])
+
+    // Paired prelim + final sharing #1 is valid (no warning)
+    await updateEvent(1, { round: 'PRE' }, db)
+    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent, preveventid) VALUES (4, 1, 1, 1, 1, 9, 3, 'F', 1)`)
+    expect(validateImportedEventNumbers(db)).toEqual([])
+
+    // Mismatched final number + duplicate unrelated #2 + dangling preveventid=999
+    db.exec(`UPDATE swimevent SET eventnumber=2 WHERE swimeventid=4`)
+    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent, preveventid) VALUES (5, 1, 1, 3, 1, 9, 4, 'F', 999)`)
+    const warnings = validateImportedEventNumbers(db)
+    expect(warnings.some(w => w.includes('Prelim/Final number mismatch'))).toBe(true)
+    expect(warnings.some(w => w.includes('Duplicate event number #2'))).toBe(true)
+    expect(warnings.some(w => w.includes('missing prelim id=999'))).toBe(true)
   })
 })

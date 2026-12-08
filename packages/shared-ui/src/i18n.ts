@@ -47,7 +47,7 @@ const fr = {
     eventsCount: (n: number) => `${n} épreuve${n !== 1 ? 's' : ''}`,
     menu: {
       addSession: 'Ajouter une session',
-      addDirectFinal: 'Ajouter une épreuve finale directe / éliminatoire',
+      addDirectFinal: 'Ajouter une épreuve finale directe',
       addFinal: 'Ajouter une finale',
       addAward: 'Ajouter une remise de prix',
       addBreak: 'Ajouter une pause',
@@ -98,6 +98,8 @@ const fr = {
     eventPanel: {
       general: 'Général',
       number: 'Numéro',
+      duplicateNumberError: (num: number) => `Le numéro d'épreuve ${num} existe déjà.`,
+      deletePrelimConfirm: 'Supprimer cette éliminatoire et sa finale associée ?',
       name: 'Nom',
       designation: 'Désignation',
       gender: 'Sexe',
@@ -432,7 +434,7 @@ const en = {
     eventsCount: (n: number) => `${n} event${n !== 1 ? 's' : ''}`,
     menu: {
       addSession: 'Add session',
-      addDirectFinal: 'Add direct final / prelim event',
+      addDirectFinal: 'Add direct final event',
       addFinal: 'Add final',
       addAward: 'Add award ceremony',
       addBreak: 'Add break',
@@ -480,6 +482,8 @@ const en = {
     eventPanel: {
       general: 'General',
       number: 'Number',
+      duplicateNumberError: (num: number) => `Event number ${num} already exists.`,
+      deletePrelimConfirm: 'Delete this prelim and its paired final?',
       name: 'Name',
       designation: 'Designation',
       gender: 'Gender',
