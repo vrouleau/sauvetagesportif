@@ -1709,9 +1709,13 @@ ipcMain.handle('file:new-meet', async (event, meetType?: string, lang?: string) 
     ).run(type.toUpperCase())
 
     // Default new meets to combining age groups within a heat (small-meet-friendly;
-    // still overridable per meet in Réglages du meet → Répartition des séries)
-    // and to at least 3 swimmers per heat (what Splash enforces)
-    setMeetValues({ COMBINEAGEGROUPS: { type: 'B', value: 'T' }, MINPERHEAT: { type: 'I', value: '3' } })
+    // still overridable per meet in Réglages du meet → Répartition des séries),
+    // at least 3 swimmers per heat (what Splash enforces), and REGIONAL level.
+    setMeetValues({
+      COMBINEAGEGROUPS: { type: 'B', value: 'T' },
+      MINPERHEAT: { type: 'I', value: '3' },
+      MEETLEVEL: { type: 'S', value: 'REGIONAL' },
+    })
 
     // Seed DSQ codes from config/dsq-codes.json
     seedDsqCodes(db, type, lang || 'fr')

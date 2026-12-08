@@ -771,6 +771,7 @@ def _init_meet_from_template(db: Session, meetsid: int, meet, filename: str) -> 
     mv = read_meetvalues(db, meetsid, keep_type=True)
     mv.pop("AGEDATE", None)
     mv["AGEDATE"] = f"D;{year}1231000000000"
+    mv.setdefault("MEETLEVEL", "S;REGIONAL")
     write_meetvalues(db, meetsid, mv)
     # The template's own meet editor fields (state, nation, timing, touchpads,
     # start method, reserves…) are the new meet's defaults — not its deadline,
@@ -2140,6 +2141,30 @@ def update_event(event_id: int, request: Request, data: dict = Body(default={}),
     if not event:
         raise HTTPException(404, "Event not found")
 
+    other_paired_ids: set[int] = set()
+    if "eventnumber" in data and data["eventnumber"] is not None and event.internalevent != "T":
+        new_num = data["eventnumber"]
+        paired_ids = {event.swimeventid}
+        if event.preveventid is not None and event.preveventid > 0:
+            paired_ids.add(event.preveventid)
+        for f in db.query(SwimEvent).filter(
+            SwimEvent.meetsid == event.meetsid,
+            SwimEvent.preveventid == event.swimeventid,
+        ).all():
+            paired_ids.add(f.swimeventid)
+        conflict = db.query(SwimEvent).filter(
+            SwimEvent.meetsid == event.meetsid,
+            SwimEvent.internalevent != "T",
+            SwimEvent.eventnumber == new_num,
+            ~SwimEvent.swimeventid.in_(paired_ids),
+        ).first()
+        if conflict:
+            raise HTTPException(409, {
+                "code": "duplicate_event_number",
+                "message": f"Event number {new_num} already exists",
+            })
+        other_paired_ids = paired_ids - {event.swimeventid}
+
     field_map = {
         "gender": "gender",
         "eventnumber": "eventnumber",
@@ -2180,17 +2205,29 @@ def update_event(event_id: int, request: Request, data: dict = Body(default={}),
             AgeGroup.meetsid == event.meetsid, AgeGroup.swimeventid == event_id
         ).update({"gender": event.gender})
 
+    if other_paired_ids:
+        db.query(SwimEvent).filter(
+            SwimEvent.meetsid == event.meetsid,
+            SwimEvent.swimeventid.in_(other_paired_ids),
+        ).update({"eventnumber": data["eventnumber"]}, synchronize_session=False)
+
     db.commit()
     return {"ok": True}
 
 
 @router.delete("/events/{event_id}", dependencies=[Depends(require_organizer_or_admin)])
 def delete_event(event_id: int, request: Request, db: Session = Depends(get_db)):
-    """Delete an event and its age groups."""
+    """Delete an event and its age groups (cascading to any paired final if deleting a prelim)."""
     meetsid = resolve_meetsid(request, db)
     event = db.get(SwimEvent, (meetsid, event_id))
     if not event:
         raise HTTPException(404, "Event not found")
+    linked_finals = db.query(SwimEvent).filter(
+        SwimEvent.meetsid == meetsid, SwimEvent.preveventid == event_id
+    ).all()
+    for final in linked_finals:
+        db.query(AgeGroup).filter(AgeGroup.meetsid == meetsid, AgeGroup.swimeventid == final.swimeventid).delete()
+        db.delete(final)
     db.query(AgeGroup).filter(AgeGroup.meetsid == meetsid, AgeGroup.swimeventid == event_id).delete()
     db.delete(event)
     db.commit()

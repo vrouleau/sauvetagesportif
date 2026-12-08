@@ -40,7 +40,7 @@ import HelpTip from '../components/HelpTip'
 import { useApi } from '../context/ApiContext'
 import { useLang } from '../context/LangContext'
 import { eventDisplayName } from '../logic/eventName'
-import { buildEventGroups, findEventGroup, sameShape, findSiblingAgeGroup } from '../logic/eventGroups'
+import { buildEventGroups, findEventGroup, sameShape, findSiblingAgeGroup, planEventNumberChange } from '../logic/eventGroups'
 import { toDateInput, toSplashDate, normalizeDuration, toTimeInput } from '../logic/dateFormat'
 
 type SelectedItem =
@@ -751,7 +751,11 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
       return
     }
 
-    if (!window.confirm(t.events.toolbar.delete + '?')) return
+    const hasPairedFinal =
+      selected.type === 'event' &&
+      localSessions.some((s) => s.events.some((e) => e.prevEventId === selected.event.id))
+    const confirmMsg = hasPairedFinal ? t.events.eventPanel.deletePrelimConfirm : t.events.toolbar.delete + '?'
+    if (!window.confirm(confirmMsg)) return
     try {
       if (selected.type === 'session') {
         await api.deleteSession(selected.session.id)
@@ -769,7 +773,7 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
           prev.map((s) => ({
             ...s,
             events: s.events
-              .filter((e) => e.id !== event.id)
+              .filter((e) => e.id !== event.id && e.prevEventId !== event.id)
               .map((e) => (e.id === event.prevEventId ? { ...e, phase: 'Finale directe' } : e)),
           }))
         )
@@ -895,9 +899,23 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
     }
   }
 
-  async function handleUpdateEvent(eventId: number, sessionId: number, data: Record<string, unknown>) {
+  async function handleUpdateEvent(eventId: number, sessionId: number, data: Record<string, unknown>): Promise<boolean> {
+    let pairedEventIds: number[] = []
+    if ('eventnumber' in data) {
+      const newNum = data.eventnumber as number
+      const plan = planEventNumberChange(localSessions, eventId, newNum)
+      if (!plan.ok) {
+        window.alert(t.events.eventPanel.duplicateNumberError(newNum))
+        return false
+      }
+      pairedEventIds = plan.eventIdsToUpdate.filter((id) => id !== eventId)
+    }
+
     try {
       await api.updateEvent(eventId, data)
+      for (const pairedId of pairedEventIds) {
+        await api.updateEvent(pairedId, { eventnumber: data.eventnumber })
+      }
       // Map DB field names to local CompetitionEvent property names
       const localUpdate: Record<string, unknown> = {}
       for (const [key, val] of Object.entries(data)) {
@@ -928,7 +946,7 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
             break
           }
         }
-        return
+        return true
       }
 
       // Update local state — an age group's gender always mirrors its parent event's
@@ -941,26 +959,36 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
         }
         return updated
       }
+      const pairedSet = new Set(pairedEventIds)
       setLocalSessions((prev) =>
-        prev.map((s) => s.id === sessionId ? {
-          ...s,
-          events: s.events.map((e) => e.id === eventId ? applyUpdate(e) : e),
-        } : s)
+        prev.map((s) => {
+          if (s.id !== sessionId && !s.events.some((e) => pairedSet.has(e.id))) return s
+          return {
+            ...s,
+            events: s.events.map((e) => {
+              if (e.id === eventId) return applyUpdate(e)
+              if (pairedSet.has(e.id)) return { ...e, number: localUpdate.number as number }
+              return e
+            }),
+          }
+        })
       )
       // Update selected if it's the same event
       if (selected.type === 'event' && selected.event.id === eventId) {
         setSelected({ type: 'event', event: applyUpdate(selected.event), session: selected.session })
       }
-      // If the selected age group belongs to this event, refresh its gender too
-      if (selected.type === 'agegroup' && selected.event.id === eventId && 'gender' in localUpdate) {
+      // If the selected age group belongs to this event, refresh its parent event / gender too
+      if (selected.type === 'agegroup' && selected.event.id === eventId && ('gender' in localUpdate || 'eventnumber' in localUpdate)) {
         setSelected({
           type: 'agegroup',
-          group: { ...selected.group, gender: localUpdate.gender as string },
+          group: 'gender' in localUpdate ? { ...selected.group, gender: localUpdate.gender as string } : selected.group,
           event: applyUpdate(selected.event),
         })
       }
+      return true
     } catch {
       // silently fail
+      return false
     }
   }
 
@@ -1589,7 +1617,7 @@ function ContextMenu({
 
 // ─── Properties Panel ─────────────────────────────────────────────────────────
 
-function PropertiesPanel({ selected, sessions, onUpdateSession, onUpdateEvent, onMoveAgeGroup, onUpdateAgeGroup, onMeetNameChange, configVersion }: { selected: SelectedItem; sessions: Session[]; onUpdateSession: (sessionId: number, data: Record<string, unknown>) => void; onUpdateEvent: (eventId: number, sessionId: number, data: Record<string, unknown>) => void; onMoveAgeGroup: (group: AgeGroup, sourceEvent: CompetitionEvent, targetRootEventId: number) => void; onUpdateAgeGroup: (groupId: number, eventId: number, data: Record<string, unknown>, local: Partial<AgeGroup>) => void; onMeetNameChange: (name: string) => void; configVersion: number }) {
+function PropertiesPanel({ selected, sessions, onUpdateSession, onUpdateEvent, onMoveAgeGroup, onUpdateAgeGroup, onMeetNameChange, configVersion }: { selected: SelectedItem; sessions: Session[]; onUpdateSession: (sessionId: number, data: Record<string, unknown>) => void; onUpdateEvent: (eventId: number, sessionId: number, data: Record<string, unknown>) => Promise<boolean> | void; onMoveAgeGroup: (group: AgeGroup, sourceEvent: CompetitionEvent, targetRootEventId: number) => void; onUpdateAgeGroup: (groupId: number, eventId: number, data: Record<string, unknown>, local: Partial<AgeGroup>) => void; onMeetNameChange: (name: string) => void; configVersion: number }) {
   if (selected.type === 'competition') {
     return <CompetitionPropertiesPanel key={configVersion} sessions={sessions} onMeetNameChange={onMeetNameChange} />
   }
@@ -1870,7 +1898,7 @@ function PausePropertiesPanel({ event, onUpdate }: { event: CompetitionEvent; on
 
 // ─── Event Properties Panel (editable, Splash-style) ──────────────────────────
 
-function EventPropertiesPanel({ event, onUpdate }: { event: CompetitionEvent; onUpdate: (data: Record<string, unknown>) => void }) {
+function EventPropertiesPanel({ event, onUpdate }: { event: CompetitionEvent; onUpdate: (data: Record<string, unknown>) => Promise<boolean> | void }) {
   const { t, lang } = useLang()
   const api = useApi()
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
@@ -1907,8 +1935,12 @@ function EventPropertiesPanel({ event, onUpdate }: { event: CompetitionEvent; on
     }).catch(() => setSwimStyles([]))
   }, [event.id])
 
+  useEffect(() => {
+    setEvNumber(event.number)
+  }, [event.number])
+
   function save(data: Record<string, unknown>) {
-    onUpdate(data)
+    return onUpdate(data)
   }
 
   function toggleSection(title: string) {
@@ -1969,7 +2001,11 @@ function EventPropertiesPanel({ event, onUpdate }: { event: CompetitionEvent; on
                     className="w-16 border border-gray-200 rounded px-1 py-0 text-xs focus:border-blue-400 focus:outline-none"
                     value={evNumber}
                     onChange={(e) => setEvNumber(Number(e.target.value) || 0)}
-                    onBlur={() => save({ eventnumber: evNumber })}
+                    onBlur={async () => {
+                      if (evNumber === event.number) return
+                      const ok = await save({ eventnumber: evNumber })
+                      if (ok === false) setEvNumber(event.number)
+                    }}
                     onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
                   />
                 </td>
