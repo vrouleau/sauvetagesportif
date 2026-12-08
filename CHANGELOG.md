@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.7.6] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- unique event numbers, prelim/final cascades, MEETLEVEL default, import warnings (#213) (`7a1b91a`)
+
+### Other
+
+- Add GCP IPv4 toggle/SSH scripts and improve podman_restartmeet.sh (`4d221b9`)
+
 ## [0.7.5] - 2026-12-07
 
 ### ✨ Features
