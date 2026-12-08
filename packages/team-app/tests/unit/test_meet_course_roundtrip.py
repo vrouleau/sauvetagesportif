@@ -383,7 +383,7 @@ class TestExportMeetHeader:
         import json
         with zipfile.ZipFile(BytesIO(export(db, self._full_meet(db)))) as z:
             mv = json.loads(z.read(".meetvalues"))
-        assert mv == {"SEEDMETHOD": "I;1", "COMBINEAGEGROUPS": "B;F", "MINPERHEAT": "I;3"}
+        assert mv == {"SEEDMETHOD": "I;1", "COMBINEAGEGROUPS": "B;F", "MINPERHEAT": "I;3", "MEETLEVEL": "S;REGIONAL"}
 
     def test_round_trip_through_a_structure_upload(self, db):
         """Export a meet, upload it as another meet's structure: every editor field comes back."""
