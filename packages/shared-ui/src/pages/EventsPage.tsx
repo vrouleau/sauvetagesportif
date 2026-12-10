@@ -903,7 +903,6 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
   }
 
   async function handleUpdateEvent(eventId: number, sessionId: number, data: Record<string, unknown>): Promise<boolean> {
-    let pairedEventIds: number[] = []
     if ('eventnumber' in data) {
       const newNum = data.eventnumber as number
       const plan = planEventNumberChange(localSessions, eventId, newNum)
@@ -911,14 +910,10 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
         window.alert(t.events.eventPanel.duplicateNumberError(newNum))
         return false
       }
-      pairedEventIds = plan.eventIdsToUpdate.filter((id) => id !== eventId)
     }
 
     try {
       await api.updateEvent(eventId, data)
-      for (const pairedId of pairedEventIds) {
-        await api.updateEvent(pairedId, { eventnumber: data.eventnumber })
-      }
       // Map DB field names to local CompetitionEvent property names
       const localUpdate: Record<string, unknown> = {}
       for (const [key, val] of Object.entries(data)) {
@@ -962,17 +957,12 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
         }
         return updated
       }
-      const pairedSet = new Set(pairedEventIds)
       setLocalSessions((prev) =>
         prev.map((s) => {
-          if (s.id !== sessionId && !s.events.some((e) => pairedSet.has(e.id))) return s
+          if (s.id !== sessionId) return s
           return {
             ...s,
-            events: s.events.map((e) => {
-              if (e.id === eventId) return applyUpdate(e)
-              if (pairedSet.has(e.id)) return { ...e, number: localUpdate.number as number }
-              return e
-            }),
+            events: s.events.map((e) => (e.id === eventId ? applyUpdate(e) : e)),
           }
         })
       )

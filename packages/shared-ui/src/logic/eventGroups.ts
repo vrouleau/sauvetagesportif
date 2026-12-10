@@ -83,8 +83,7 @@ export type EventNumberChangePlan =
   | { ok: false; conflictingEvent: CompetitionEvent }
 
 /**
- * Validates changing `eventId`'s number to `newNumber` and lists every event ID
- * that must be updated together (the event itself plus any paired prelim/final).
+ * Validates changing `eventId`'s number to `newNumber`.
  * Duplicate numbers are blocked across all non-admin events except within the
  * same prelim/final pair.
  */
@@ -114,5 +113,5 @@ export function planEventNumberChange(
     return { ok: false, conflictingEvent: conflict }
   }
 
-  return { ok: true, eventIdsToUpdate: Array.from(pairedIds) }
+  return { ok: true, eventIdsToUpdate: [eventId] }
 }
