@@ -150,22 +150,22 @@ describe('planEventNumberChange', () => {
     }
   })
 
-  it('updates both prelim and final when changing the prelim number', () => {
+  it('updates only the prelim when changing the prelim number', () => {
     const prelim = ev(1, 'Eliminatoire', { number: 1 })
     const final = ev(2, 'Finale', { number: 1, prevEventId: 1 })
     const other = ev(3, 'Finale directe', { number: 2 })
     const sessions: Session[] = [{ id: 1, number: 1, events: [prelim, final, other] } as unknown as Session]
     const plan = planEventNumberChange(sessions, 1, 4)
-    expect(plan).toEqual({ ok: true, eventIdsToUpdate: [1, 2] })
+    expect(plan).toEqual({ ok: true, eventIdsToUpdate: [1] })
   })
 
-  it('updates both final and prelim when changing the final number', () => {
+  it('updates only the final when changing the final number', () => {
     const prelim = ev(1, 'Eliminatoire', { number: 1 })
     const final = ev(2, 'Finale', { number: 1, prevEventId: 1 })
     const other = ev(3, 'Finale directe', { number: 2 })
     const sessions: Session[] = [{ id: 1, number: 1, events: [prelim, final, other] } as unknown as Session]
     const plan = planEventNumberChange(sessions, 2, 4)
-    expect(plan).toEqual({ ok: true, eventIdsToUpdate: [2, 1] })
+    expect(plan).toEqual({ ok: true, eventIdsToUpdate: [2] })
   })
 
   it('blocks changing a prelim or final to a number used by another event', () => {
@@ -182,7 +182,7 @@ describe('planEventNumberChange', () => {
     const final = ev(2, 'Finale', { number: 5, prevEventId: 1 })
     const sessions: Session[] = [{ id: 1, number: 1, events: [prelim, final] } as unknown as Session]
     const plan = planEventNumberChange(sessions, 2, 1)
-    expect(plan).toEqual({ ok: true, eventIdsToUpdate: [2, 1] })
+    expect(plan).toEqual({ ok: true, eventIdsToUpdate: [2] })
   })
 
   it('ignores admin (pause/award) events when checking for conflicts', () => {
