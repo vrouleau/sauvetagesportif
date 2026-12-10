@@ -764,9 +764,12 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
       } else if (selected.type === 'event') {
         const { session, event } = selected
         await api.deleteEvent(event.id)
-        // Deleting a Final reverts its paired prelim back to a Timed Final,
-        // undoing the split done by handleConvertToFinal.
-        if (event.phase === 'Finale' && event.prevEventId != null) {
+        const convertPrelim =
+          event.phase === 'Finale' &&
+          event.prevEventId != null &&
+          localSessions.some((s) => s.events.some((e) => e.id === event.prevEventId)) &&
+          window.confirm(t.events.eventPanel.convertPrelimToTimedFinalConfirm)
+        if (convertPrelim && event.prevEventId != null) {
           await api.updateEvent(event.prevEventId, { round: 'TIM' })  // LENEX name, see convert above
         }
         setLocalSessions((prev) =>
@@ -774,7 +777,7 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
             ...s,
             events: s.events
               .filter((e) => e.id !== event.id && e.prevEventId !== event.id)
-              .map((e) => (e.id === event.prevEventId ? { ...e, phase: 'Finale directe' } : e)),
+              .map((e) => (convertPrelim && e.id === event.prevEventId ? { ...e, phase: 'Finale directe' } : e)),
           }))
         )
         setSelected({ type: 'session', session })
