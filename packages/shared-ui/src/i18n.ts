@@ -47,6 +47,8 @@ const fr = {
     eventsCount: (n: number) => `${n} épreuve${n !== 1 ? 's' : ''}`,
     menu: {
       addSession: 'Ajouter une session',
+      renumberEvents: 'Renuméroter les épreuves (1, 2, 3…)',
+      renumberEventsConfirm: 'Renuméroter toutes les épreuves de la compétition séquentiellement à partir de 1 ?',
       addDirectFinal: 'Ajouter une épreuve finale directe',
       addFinal: 'Ajouter une finale',
       addAward: 'Ajouter une remise de prix',
@@ -435,6 +437,8 @@ const en = {
     eventsCount: (n: number) => `${n} event${n !== 1 ? 's' : ''}`,
     menu: {
       addSession: 'Add session',
+      renumberEvents: 'Renumber events (1, 2, 3…)',
+      renumberEventsConfirm: 'Renumber all events in the meet sequentially starting from 1?',
       addDirectFinal: 'Add direct final event',
       addFinal: 'Add final',
       addAward: 'Add award ceremony',
