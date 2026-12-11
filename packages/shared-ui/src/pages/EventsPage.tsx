@@ -426,6 +426,32 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
     setExpandedSessions((prev) => new Set([...prev, created.id]))
   }
 
+  async function handleRenumberEvents() {
+    if (!window.confirm(t.events.menu.renumberEventsConfirm)) return
+    let nextNum = 1
+    const toUpdate: Array<{ id: number; targetNum: number }> = []
+    let maxExisting = 0
+    for (const session of localSessions) {
+      for (const ev of session.events) {
+        if (ev.number > maxExisting) maxExisting = ev.number
+        if (ev.isBreak || ev.prevEventId) continue
+        if (ev.number !== nextNum) {
+          toUpdate.push({ id: ev.id, targetNum: nextNum })
+        }
+        nextNum++
+      }
+    }
+    if (toUpdate.length === 0) return
+    const tempBase = Math.max(10000, maxExisting + 1000)
+    for (let i = 0; i < toUpdate.length; i++) {
+      await api.updateEvent(toUpdate[i].id, { eventnumber: tempBase + i + 1 })
+    }
+    for (const item of toUpdate) {
+      await api.updateEvent(item.id, { eventnumber: item.targetNum })
+    }
+    await onReload()
+  }
+
   async function handleAddBreak() {
     const targetSession =
       selected.type === 'session'
@@ -1293,6 +1319,7 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
           onAction={(action) => {
             setContextMenu(null)
             if (action === 'addSession') handleAddSession()
+            else if (action === 'renumberEvents') handleRenumberEvents()
             else if (action === 'addDirectFinal') handleAddEventWithPhase('Finale directe')
             else if (action === 'addFinal') handleConvertToFinal()
             else if (action === 'addAward') handleAddAward()
@@ -1508,6 +1535,7 @@ function ToolbarBtn({
 
 type MenuAction =
   | 'addSession'
+  | 'renumberEvents'
   | 'addDirectFinal' | 'addFinal' | 'addAward'
   | 'addBreak'
   | 'addCategory10' | 'addCategory1112'
@@ -1589,6 +1617,7 @@ function ContextMenu({
       onClick={(e) => e.stopPropagation()}
     >
       {item(t.events.menu.addSession, !isCompetition && !isSession, 'addSession')}
+      {item(t.events.menu.renumberEvents, !isCompetition, 'renumberEvents')}
       <div className="my-1 border-t border-gray-200" />
       {item(t.events.menu.addDirectFinal, !canAddEvent, 'addDirectFinal')}
       {item(t.events.menu.addFinal, !canConvertToFinal, 'addFinal')}
