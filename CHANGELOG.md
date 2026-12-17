@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.7.7] - 2026-12-17
+
+### ✨ Features
+
+- add sequential event renumbering to meet context menu (#216) (`b6cbb27`)
+- ask before converting prelim to timed final on final delete (#214) (`21a5c52`)
+
+### 🔧 Chores
+
+- Update sqlalchemy requirement (#221) (`209dfff`)
+- Bump the npm-minor-patch group with 2 updates (#220) (`2c4f372`)
+- Bump the pip-minor-patch group (#219) (`f447da8`)
+- Update hypothesis requirement (#218) (`48f50fb`)
+- Bump the frontend-minor-patch group (#217) (`e4c8dbd`)
+
+### Other
+
+- Allow independent event numbers for linked prelims and finals (#215) (`3fd6549`)
+
 ## [0.7.6] - 2026-12-08
 
 ### 🐛 Bug Fixes
