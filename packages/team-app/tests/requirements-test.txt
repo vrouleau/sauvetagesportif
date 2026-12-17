@@ -1,5 +1,5 @@
 pytest>=9.2.0
 requests>=2.34.2
 hypothesis>=6.173.0
-sqlalchemy>=2.1.9
+sqlalchemy>=2.1.10
 defusedxml>=0.7.1
