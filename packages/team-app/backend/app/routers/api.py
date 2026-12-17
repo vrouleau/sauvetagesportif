@@ -2188,7 +2188,6 @@ def update_event(event_id: int, request: Request, data: dict = Body(default={}),
     if not event:
         raise HTTPException(404, "Event not found")
 
-    other_paired_ids: set[int] = set()
     if "eventnumber" in data and data["eventnumber"] is not None and event.internalevent != "T":
         new_num = data["eventnumber"]
         paired_ids = {event.swimeventid}
@@ -2210,7 +2209,6 @@ def update_event(event_id: int, request: Request, data: dict = Body(default={}),
                 "code": "duplicate_event_number",
                 "message": f"Event number {new_num} already exists",
             })
-        other_paired_ids = paired_ids - {event.swimeventid}
 
     field_map = {
         "gender": "gender",
@@ -2251,12 +2249,6 @@ def update_event(event_id: int, request: Request, data: dict = Body(default={}),
         db.query(AgeGroup).filter(
             AgeGroup.meetsid == event.meetsid, AgeGroup.swimeventid == event_id
         ).update({"gender": event.gender})
-
-    if other_paired_ids:
-        db.query(SwimEvent).filter(
-            SwimEvent.meetsid == event.meetsid,
-            SwimEvent.swimeventid.in_(other_paired_ids),
-        ).update({"eventnumber": data["eventnumber"]}, synchronize_session=False)
 
     db.commit()
     return {"ok": True}

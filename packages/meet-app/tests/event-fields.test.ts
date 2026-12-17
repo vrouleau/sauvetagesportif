@@ -135,21 +135,25 @@ describe('Event field round-trip (getSessions <-> updateEvent)', () => {
     expect(findEvent(sessions, 1).number).toBe(1)
   })
 
-  it('cascades eventnumber changes between a paired prelim and final in both directions', async () => {
+  it('allows independent eventnumber changes between a paired prelim and final', async () => {
     await updateEvent(1, { round: 'PRE' }, db)
     db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent, preveventid) VALUES (4, 1, 1, 1, 1, 9, 3, 'F', 1)`)
 
-    // Changing prelim updates final too
+    // Changing prelim updates only prelim
     await updateEvent(1, { eventnumber: 10 }, db)
     let sessions = await getSessions(db)
     expect(findEvent(sessions, 1).number).toBe(10)
-    expect(findEvent(sessions, 4).number).toBe(10)
+    expect(findEvent(sessions, 4).number).toBe(1)
 
-    // Changing final updates prelim too
+    // Changing final updates only final (and can match its paired prelim)
     await updateEvent(4, { eventnumber: 11 }, db)
     sessions = await getSessions(db)
-    expect(findEvent(sessions, 1).number).toBe(11)
+    expect(findEvent(sessions, 1).number).toBe(10)
     expect(findEvent(sessions, 4).number).toBe(11)
+
+    await updateEvent(4, { eventnumber: 10 }, db)
+    sessions = await getSessions(db)
+    expect(findEvent(sessions, 4).number).toBe(10)
 
     // Still blocks colliding with another event
     await expect(updateEvent(4, { eventnumber: 2 }, db)).rejects.toThrow(/already exists/i)

@@ -3142,7 +3142,6 @@ export async function updateEvent(eventId: number, data: EventUpdate, injectedDb
   const sets: string[] = []
   const vals: unknown[] = []
 
-  let otherPairedIds: number[] = []
   if (data.eventnumber !== undefined) {
     const target = db.prepare(
       `SELECT swimeventid, preveventid, internalevent FROM swimevent WHERE swimeventid=?`
@@ -3163,7 +3162,6 @@ export async function updateEvent(eventId: number, data: EventUpdate, injectedDb
       if (conflict) {
         throw new Error(`Event number ${data.eventnumber} already exists`)
       }
-      otherPairedIds = Array.from(pairedIds).filter(id => id !== eventId)
     }
     sets.push('eventnumber=?'); vals.push(data.eventnumber)
   }
@@ -3192,12 +3190,6 @@ export async function updateEvent(eventId: number, data: EventUpdate, injectedDb
   if (sets.length === 0) return
   vals.push(eventId)
   db.prepare(`UPDATE swimevent SET ${sets.join(', ')} WHERE swimeventid=?`).run(...vals)
-
-  if (data.eventnumber !== undefined && otherPairedIds.length > 0) {
-    for (const pairedId of otherPairedIds) {
-      db.prepare(`UPDATE swimevent SET eventnumber=? WHERE swimeventid=?`).run(data.eventnumber, pairedId)
-    }
-  }
 
   // An age group's gender is no longer independently editable in the UI — it always
   // mirrors its parent event's, so changing the event's gender must trickle down to
