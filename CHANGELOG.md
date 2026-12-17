@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.8] - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- stop cascading eventnumber between paired prelim and final (`ded4837`)
+- fix sequential event renumbering reload and break check (`24c0800`)
+
 ## [0.7.7] - 2026-12-17
 
 ### ✨ Features
