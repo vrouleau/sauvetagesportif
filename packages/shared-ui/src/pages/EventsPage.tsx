@@ -434,7 +434,7 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
     for (const session of localSessions) {
       for (const ev of session.events) {
         if (ev.number > maxExisting) maxExisting = ev.number
-        if (ev.isBreak || ev.prevEventId) continue
+        if (ev.isAdmin || (ev.prevEventId != null && ev.prevEventId > 0)) continue
         if (ev.number !== nextNum) {
           toUpdate.push({ id: ev.id, targetNum: nextNum })
         }
@@ -449,7 +449,8 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
     for (const item of toUpdate) {
       await api.updateEvent(item.id, { eventnumber: item.targetNum })
     }
-    await onReload()
+    const updatedSessions = await api.getSessions()
+    setLocalSessions(updatedSessions)
   }
 
   async function handleAddBreak() {
