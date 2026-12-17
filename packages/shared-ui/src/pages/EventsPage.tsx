@@ -2055,7 +2055,9 @@ function EventPropertiesPanel({ event, onUpdate }: { event: CompetitionEvent; on
                     }}
                   >
                     {swimStyles.map((s) => (
-                      <option key={s.id} value={String(s.id)}>{s.name}</option>
+                      <option key={s.id} value={String(s.id)}>
+                        {lang === 'en' ? (s.nameEn || s.name) : s.name}
+                      </option>
                     ))}
                   </select>
                 </td>

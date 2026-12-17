@@ -95,6 +95,7 @@ export interface SwimStyle {
   distance: number
   stroke: number
   name: string
+  nameEn?: string
   relaycount: number
 }
 

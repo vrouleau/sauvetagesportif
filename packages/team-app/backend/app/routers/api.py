@@ -1960,6 +1960,7 @@ def list_swim_styles(db: Session = Depends(get_db)):
         "distance": s.distance or 0,
         "stroke": s.stroke or 1,
         "name": s.name or "",
+        "nameEn": swimstyle_name_en(s.swimstyleid, s.name or ""),
         "relaycount": s.relaycount or 1,
     } for s in styles]
 

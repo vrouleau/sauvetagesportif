@@ -3092,6 +3092,7 @@ export interface SwimStyleRow {
   distance: number
   stroke: number
   name: string
+  nameEn: string
   relaycount: number
 }
 
@@ -3100,13 +3101,17 @@ export function getSwimStyles(): SwimStyleRow[] {
   return (db.prepare(
     `SELECT swimstyleid, distance, stroke, name, relaycount FROM swimstyle ORDER BY distance, stroke`
   ).all() as Array<{ swimstyleid: number; distance: number | null; stroke: number | null; name: string | null; relaycount: number | null }>)
-    .map(r => ({
-      id: r.swimstyleid,
-      distance: r.distance ?? 0,
-      stroke: r.stroke ?? 1,
-      name: r.name ?? '',
-      relaycount: r.relaycount ?? 1,
-    }))
+    .map(r => {
+      const name = r.name ?? ''
+      return {
+        id: r.swimstyleid,
+        distance: r.distance ?? 0,
+        stroke: r.stroke ?? 1,
+        name,
+        nameEn: swimstyleNameEn(r.swimstyleid, name),
+        relaycount: r.relaycount ?? 1,
+      }
+    })
 }
 
 // ── Write: reorder events within/between sessions ────────────────────────────
