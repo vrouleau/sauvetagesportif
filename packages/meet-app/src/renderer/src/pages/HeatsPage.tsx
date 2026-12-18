@@ -93,14 +93,18 @@ function saveEntryResult(
   status: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null,
   splits: Record<number, string> | undefined,
   dsqItemId?: number | null,
+  onFirstResult?: () => void,
 ) {
   const api = dbApi()
   if (!api) return
   if (reactionTimeSecs === undefined) reactionTimeSecs = entry.reactionTime ? entry.reactionTime / 1000 : null
-  if (entry.relayId) {
-    api.saveRelayResult(entry.relayId, finalTime, reactionTimeSecs, status, splits, dsqItemId).catch(console.error)
-  } else if (entry.swimresultId) {
-    api.saveResult(entry.swimresultId, finalTime, reactionTimeSecs, status, splits, dsqItemId).catch(console.error)
+  const p = entry.relayId
+    ? api.saveRelayResult(entry.relayId, finalTime, reactionTimeSecs, status, splits, dsqItemId)
+    : entry.swimresultId
+      ? api.saveResult(entry.swimresultId, finalTime, reactionTimeSecs, status, splits, dsqItemId)
+      : undefined
+  if (p) {
+    p.then(() => { if (finalTime || status) onFirstResult?.() }).catch(console.error)
   }
 }
 
@@ -331,6 +335,23 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   const selectedHeatIdRef = useRef(selectedHeatId)
   const validatedHeatIdsRef = useRef<Set<number>>(new Set())
 
+  const stampEffectiveTimeForHeat = (heatId: number) => {
+    const now = new Date()
+    const hhmm = `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}`
+    setSessions((prev) => {
+      let changed = false
+      const next = prev.map((s) => ({
+        ...s,
+        events: s.events.map((ev) => {
+          if (ev.effectiveTime || !ev.heats.some((h) => h.id === heatId)) return ev
+          changed = true
+          return { ...ev, effectiveTime: hhmm }
+        }),
+      }))
+      return changed ? next : prev
+    })
+  }
+
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; lane: number; entry: LaneEntry | null } | null>(null)
 
@@ -492,7 +513,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
             anyChanged = true
           }
           // Save to DB immediately
-          saveEntryResult(e, updated.finalTime, r.reactiontime, updated.status ?? null, updated.splitTimes)
+          saveEntryResult(e, updated.finalTime, r.reactiontime, updated.status ?? null, updated.splitTimes, undefined, () => stampEffectiveTimeForHeat(hid))
           const db = dbApi()
           if (db?.saveBackupTimes) {
             if (e.relayId) db.saveBackupTimes('relay', e.relayId, backupTimes).catch(console.error)
@@ -719,12 +740,12 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
             const updated = (prev[selectedHeatId] ?? []).map((e) => {
               if (e.lane === lane) {
                 const next: LaneEntry = { ...e, finalTime: parsed || undefined, status: null }
-                saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes)
+                saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes, undefined, () => stampEffectiveTimeForHeat(selectedHeatId))
                 return next
               }
               if (e.lane === conflict.lane) {
                 const next: LaneEntry = { ...e, finalTime: currentPos || undefined, status: null }
-                saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes)
+                saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes, undefined, () => stampEffectiveTimeForHeat(selectedHeatId))
                 return next
               }
               return e
@@ -753,12 +774,12 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
             const updated = (prev[selectedHeatId] ?? []).map((e) => {
               if (e.lane === lane) {
                 const next: LaneEntry = { ...e, finalTime: parsed || undefined, status: null }
-                saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes)
+                saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes, undefined, () => stampEffectiveTimeForHeat(selectedHeatId))
                 return next
               }
               if (shifts.has(e.lane)) {
                 const next: LaneEntry = { ...e, finalTime: String(shifts.get(e.lane)), status: null }
-                saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes)
+                saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes, undefined, () => stampEffectiveTimeForHeat(selectedHeatId))
                 return next
               }
               return e
@@ -793,7 +814,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           ...(manualBackupTimes ? { backupTimes: manualBackupTimes } : {}),
         }
         // Persist to DB
-        saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes)
+        saveEntryResult(next, next.finalTime, undefined, null, next.splitTimes, undefined, () => stampEffectiveTimeForHeat(selectedHeatId))
         if (manualBackupTimes) {
           const db = dbApi()
           if (db?.saveBackupTimes) {
@@ -851,7 +872,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         // mistaken DSQ restores it) — only DNS/DNF clear it.
         const next: LaneEntry = { ...e, status, finalTime: (status === 'DNS' || status === 'DNF' || status === 'WDR') ? undefined : e.finalTime }
         const dsqId = status === 'DSQ' ? selectedDsqItemId : null
-        saveEntryResult(next, next.finalTime, undefined, next.status ?? null, next.splitTimes, dsqId)
+        saveEntryResult(next, next.finalTime, undefined, next.status ?? null, next.splitTimes, dsqId, () => stampEffectiveTimeForHeat(selectedHeatId))
         return next
       })
       return { ...prev, [selectedHeatId]: updated }
