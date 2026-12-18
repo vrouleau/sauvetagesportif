@@ -858,21 +858,32 @@ def build_lxf(gen: EntriesGenerator, meet_name: str, lanes: int = DEFAULT_LANES,
     SubElement(meet, "AGEDATE", {"value": f"{gen.season_year}-12-31", "type": "DATE"})
 
     sessions = SubElement(meet, "SESSIONS")
-    session = SubElement(sessions, "SESSION", {
-        "number": "1", "name": "Styles", "daytime": "08:00",
-        "date": f"{gen.season_year}-{'02' if gen.meet_type == 'POOL' else '07'}-15",
-        "course": MEET_COURSE[gen.meet_type],
-        "lanemin": "1", "lanemax": str(lanes),  # session lanes (editor: N° de la première/dernière ligne)
-    })
-    events_el = SubElement(session, "EVENTS")
+    base_month = "02" if gen.meet_type == "POOL" else "07"
+    events_per_session = 10
 
-    def append_event(eventid: int, number: int, order: int, swimstyleid: int, name: str,
+    def _add_session(s_idx: int) -> tuple[Element, int]:
+        day = 15 + (s_idx - 1) // 2
+        start_min = 8 * 60 if (s_idx % 2 == 1) else 13 * 60 + 30
+        s_el = SubElement(sessions, "SESSION", {
+            "number": str(s_idx),
+            "name": f"Session {s_idx}",
+            "daytime": f"{start_min // 60:02d}:{start_min % 60:02d}",
+            "date": f"{gen.season_year}-{base_month}-{day:02d}",
+            "course": MEET_COURSE[gen.meet_type],
+            "lanemin": "1", "lanemax": str(lanes),  # session lanes (editor: N° de la première/dernière ligne)
+        })
+        return SubElement(s_el, "EVENTS"), start_min
+
+    def append_event(events_el: Element, eventid: int, number: int, order: int, swimstyleid: int, name: str,
                       distance: int, relaycount: int, gender: str, round_: str,
-                      preveventid: int, agegroup_ids: dict[str, int], masters: bool = False) -> None:
+                      preveventid: int, agegroup_ids: dict[str, int], masters: bool = False,
+                      daytime: str | None = None) -> None:
         ev_attrs = {
             "eventid": str(eventid), "number": str(number), "order": str(order),
             "gender": gender, "round": round_, "preveventid": str(preveventid),
         }
+        if daytime:
+            ev_attrs["daytime"] = daytime
         if masters:
             ev_attrs["type"] = "MASTERS"
         event_el = SubElement(events_el, "EVENT", ev_attrs)
@@ -889,22 +900,46 @@ def build_lxf(gen: EntriesGenerator, meet_name: str, lanes: int = DEFAULT_LANES,
                 "agemin": str(lo), "agemax": str(hi),
             })
 
+    def _next_daytime(cur: int) -> tuple[str, int]:
+        m = min(cur, 23 * 60 + 50)
+        return f"{m // 60:02d}:{m % 60:02d}", m + 10
+
+    session_idx = 1
+    events_el, cur_min = _add_session(session_idx)
+    in_session = 0
     order_counter = 1
+
+    def _maybe_new_session() -> None:
+        nonlocal session_idx, events_el, cur_min, in_session
+        if in_session >= events_per_session:
+            session_idx += 1
+            events_el, cur_min = _add_session(session_idx)
+            in_session = 0
+
     for ev in gen.events:
-        append_event(ev.eventid, ev.number, order_counter, ev.swimstyleid, ev.name, ev.distance,
-                     ev.relaycount, ev.gender, ev.round, -1, ev.agegroup_ids, masters=ev.masters)
+        _maybe_new_session()
+        dt, cur_min = _next_daytime(cur_min)
+        append_event(events_el, ev.eventid, ev.number, order_counter, ev.swimstyleid, ev.name, ev.distance,
+                     ev.relaycount, ev.gender, ev.round, -1, ev.agegroup_ids, masters=ev.masters,
+                     daytime=dt)
         order_counter += 1
+        in_session += 1
         if ev.final_eventid is not None:
-            append_event(ev.final_eventid, ev.number, order_counter, ev.swimstyleid,
+            dt_fin, cur_min = _next_daytime(cur_min)
+            append_event(events_el, ev.final_eventid, ev.number, order_counter, ev.swimstyleid,
                          ev.name, ev.distance, ev.relaycount, ev.gender, "FIN",
-                         ev.eventid, ev.final_agegroup_ids)
+                         ev.eventid, ev.final_agegroup_ids, daytime=dt_fin)
             order_counter += 1
+            in_session += 1
     for ev in gen.events:  # Masters finals close the program (numbers after every event)
         if ev.masters_final_eventid is not None:
-            append_event(ev.masters_final_eventid, ev.masters_final_number, order_counter, ev.swimstyleid,
+            _maybe_new_session()
+            dt_m, cur_min = _next_daytime(cur_min)
+            append_event(events_el, ev.masters_final_eventid, ev.masters_final_number, order_counter, ev.swimstyleid,
                          ev.name, ev.distance, ev.relaycount, ev.gender, "TIM", -1,
-                         ev.masters_final_agegroup_ids, masters=True)
+                         ev.masters_final_agegroup_ids, masters=True, daytime=dt_m)
             order_counter += 1
+            in_session += 1
 
     if structure_only:
         return lenex

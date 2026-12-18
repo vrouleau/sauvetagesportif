@@ -380,6 +380,67 @@ def _fill_beach_rows(conn, rows, pcts, dsq_pool, rng, table, id_col, split_table
     return total, dsq_total
 
 
+def _parse_hhmm(val: object) -> int | None:
+    if val is None:
+        return None
+    s = str(val)
+    import re
+    m = re.search(r"(\d{1,2}):(\d{2})", s)
+    if not m:
+        return None
+    return int(m.group(1)) * 60 + int(m.group(2))
+
+
+def _fmt_ts(minutes: int, sec: int) -> str:
+    m = max(0, min(minutes, 23 * 60 + 59))
+    return f"2000-01-01 {m // 60:02d}:{m % 60:02d}:{sec:02d}"
+
+
+def _stamp_event_times(conn: sqlite3.Connection, event_ids: set[int], rng: random.Random) -> None:
+    """Randomize swimevent.starttimeeff (if unset) and officialat (when all heats are validated)."""
+    if not event_ids:
+        return
+    ev_cols = {r[1] for r in conn.execute("PRAGMA table_info(swimevent)").fetchall()}
+    if not {"starttimeeff", "officialat"}.issubset(ev_cols):
+        return
+    heat_cols = {r[1] for r in conn.execute("PRAGMA table_info(heat)").fetchall()}
+    daytime_col = "daytime" if "daytime" in ev_cols else "NULL AS daytime"
+    order_col = "sortcode, swimeventid" if "sortcode" in ev_cols else "swimeventid"
+    placeholders = ",".join("?" * len(event_ids))
+    ev_rows = conn.execute(
+        f"""SELECT swimeventid, {daytime_col}, starttimeeff
+            FROM swimevent
+            WHERE swimeventid IN ({placeholders})
+            ORDER BY {order_col}""",
+        list(event_ids),
+    ).fetchall()
+    for idx, ev in enumerate(ev_rows):
+        ev_id = ev["swimeventid"]
+        base_min = _parse_hhmm(ev["daytime"])
+        if base_min is None:
+            base_min = 8 * 60 + idx * 10
+        eff_min = _parse_hhmm(ev["starttimeeff"])
+        if eff_min is None:
+            eff_min = max(0, min(23 * 60 + 50, base_min + rng.randint(-2, 15)))
+            conn.execute(
+                "UPDATE swimevent SET starttimeeff = ? WHERE swimeventid = ? AND starttimeeff IS NULL",
+                (_fmt_ts(eff_min, rng.randint(0, 59)), ev_id),
+            )
+        if "swimeventid" in heat_cols:
+            unvalidated = conn.execute(
+                "SELECT COUNT(*) FROM heat WHERE swimeventid = ? AND COALESCE(racestatus, 0) != ?",
+                (ev_id, HEAT_VALIDATED),
+            ).fetchone()[0]
+        else:
+            unvalidated = 0
+        if unvalidated == 0:
+            off_min = max(0, min(23 * 60 + 59, eff_min + rng.randint(5, 25)))
+            conn.execute(
+                "UPDATE swimevent SET officialat = ? WHERE swimeventid = ?",
+                (_fmt_ts(off_min, rng.randint(0, 59)), ev_id),
+            )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Fill realistic results into a SauvetageMeet SQLite database.")
     parser.add_argument("db_path", nargs="?", default=None, help="Path to meet.db (auto-detected if omitted)")
@@ -445,7 +506,7 @@ def main() -> None:
     # (NULL/0) or exhibition (4). DNS/DNF/WDR/DSQ rows are final -- never touched, so a re-run
     # (and the beach DSQ, whose swimtime stays 0) is idempotent. Validated heats are skipped.
     individual_rows = conn.execute("""
-        SELECT sr.swimresultid, sr.entrytime, sr.heatid, sr.resultstatus, st.distance, st.relaycount, e.maxentries
+        SELECT sr.swimresultid, sr.swimeventid, sr.entrytime, sr.heatid, sr.resultstatus, st.distance, st.relaycount, e.maxentries
         FROM swimresult sr
         JOIN swimevent e ON e.swimeventid = sr.swimeventid
         JOIN heat h ON h.heatid = sr.heatid
@@ -458,7 +519,7 @@ def main() -> None:
     """).fetchall()
 
     relay_rows = conn.execute("""
-        SELECT r.relayid, r.entrytime, r.heatid, r.resultstatus, st.distance, st.relaycount, e.maxentries
+        SELECT r.relayid, r.swimeventid, r.entrytime, r.heatid, r.resultstatus, st.distance, st.relaycount, e.maxentries
         FROM relay r
         JOIN swimevent e ON e.swimeventid = r.swimeventid
         JOIN heat h ON h.heatid = r.heatid
@@ -481,9 +542,11 @@ def main() -> None:
                                   "relay", "relayid", "relaysplit")
 
     heat_ids = {row["heatid"] for row in individual_rows} | {row["heatid"] for row in relay_rows}
+    event_ids = {row["swimeventid"] for row in individual_rows} | {row["swimeventid"] for row in relay_rows}
     if heat_ids:
         placeholders = ",".join("?" * len(heat_ids))
         conn.execute(f"UPDATE heat SET racestatus={HEAT_VALIDATED} WHERE heatid IN ({placeholders})", list(heat_ids))
+        _stamp_event_times(conn, event_ids, rng)
 
     conn.commit()
     conn.close()

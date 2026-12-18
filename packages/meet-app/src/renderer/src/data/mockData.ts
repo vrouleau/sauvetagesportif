@@ -79,6 +79,8 @@ export interface HeatListEvent {
   phase: 'Finale' | 'Eliminatoire' | 'Finale directe'
   timingConnected?: boolean
   scheduledTime?: string
+  effectiveTime?: string
+  officialAt?: string
   isAdmin?: boolean
   relaycount?: number
   swimstyleId?: number | null

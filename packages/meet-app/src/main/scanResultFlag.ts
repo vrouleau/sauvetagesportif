@@ -25,6 +25,7 @@
  */
 
 import { RS_DNS, RS_DNF, RS_DSQ } from './resultStatus'
+import { ensureEventStartTimeEff } from './db'
 
 export type ScanFlag = { status: 'DNS' | 'DNF' | 'DSQ'; dsqCode?: string | null }
 
@@ -82,6 +83,7 @@ export function applyScanFlag(
       SET swimtime = ?, backuptime1 = ?, backuptime2 = ?, resultstatus = ?, dsqitemid = ?, usetimetype = 0
       WHERE swimresultid = ?
     `).run(swimtime, t1, t2, status, dsqItemId, sr.swimresultid)
+    ensureEventStartTimeEff(db, swimEventId)
     return
   }
 
@@ -98,6 +100,7 @@ export function applyScanFlag(
       SET swimtime = ?, backuptime1 = ?, backuptime2 = ?, resultstatus = ?, dsqitemid = ?
       WHERE relayid = ?
     `).run(swimtime, t1, t2, status, dsqItemId, rel.relayid)
+    ensureEventStartTimeEff(db, swimEventId)
     return
   }
 
