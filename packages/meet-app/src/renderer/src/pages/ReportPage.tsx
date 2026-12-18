@@ -1382,6 +1382,7 @@ export default function ReportPage({ refreshKey = 0, meetType = 'POOL' }: { refr
   const [loading, setLoading]             = useState(true)
 
   const [selectedEventIds, setSelectedEventIds] = useState<Set<number>>(new Set())
+  const [collapsedSessions, setCollapsedSessions] = useState<Set<number>>(new Set())
   const lastClickedIdx = useRef<number | null>(null)
 
   const [previewUrl, setPreviewUrlState]   = useState<string | null>(null)
@@ -1434,7 +1435,9 @@ export default function ReportPage({ refreshKey = 0, meetType = 'POOL' }: { refr
         label: `Session ${s.number}${s.name ? ' – ' + s.name : ''}${s.time ? ' (' + s.time + ')' : ''}`,
         isAdmin: false,
       })
+      if (collapsedSessions.has(s.id)) continue
       for (const e of s.events) {
+        if (e.isAdmin) continue
         items.push({
           key: `event:${e.id}`,
           type: 'event',
@@ -1443,12 +1446,22 @@ export default function ReportPage({ refreshKey = 0, meetType = 'POOL' }: { refr
           label: e.number
             ? `${e.number}. ${eventDisplayName(e, lang)}${e.scheduledTime ? ' ' + e.scheduledTime : ''}`
             : eventDisplayName(e, lang),
-          isAdmin: e.isAdmin ?? false,
+          isAdmin: false,
         })
       }
     }
     return items
-  }, [heatSessions])
+  }, [heatSessions, collapsedSessions, lang])
+
+  const toggleSessionCollapse = useCallback((sessionId: number) => {
+    lastClickedIdx.current = null
+    setCollapsedSessions(prev => {
+      const next = new Set(prev)
+      if (next.has(sessionId)) next.delete(sessionId)
+      else next.add(sessionId)
+      return next
+    })
+  }, [])
 
   // ── Age-group lookup from fullSessions ────────────────────────────────────
 
@@ -1773,26 +1786,36 @@ export default function ReportPage({ refreshKey = 0, meetType = 'POOL' }: { refr
             )}
             {flatItems.map((item, idx) => {
               const isSession = item.type === 'session'
+              const isCollapsed = isSession && collapsedSessions.has(item.id)
               const selected = isSession
                 ? isSessionSelected(item.id)
                 : selectedEventIds.has(item.id)
               const partial = isSession && isSessionPartial(item.id)
-              const disabled = item.isAdmin
 
               return (
                 <div
                   key={item.key}
-                  onClick={e => !disabled && handleItemClick(idx, item, e)}
+                  onClick={e => handleItemClick(idx, item, e)}
                   className={[
                     'flex items-center gap-1 px-2 cursor-default',
                     isSession
                       ? 'py-1 font-semibold border-b border-gray-100 bg-gray-50 hover:bg-gray-100'
-                      : 'py-0.5 pl-5 hover:bg-gray-50',
+                      : 'py-0.5 pl-7 hover:bg-gray-50',
                     selected && !partial ? 'bg-blue-100 text-blue-900 hover:bg-blue-100' : '',
                     partial ? 'bg-blue-50 text-blue-800' : '',
-                    disabled ? 'opacity-40 cursor-not-allowed' : '',
                   ].filter(Boolean).join(' ')}
                 >
+                  {isSession && (
+                    <button
+                      type="button"
+                      onClick={e => { e.stopPropagation(); toggleSessionCollapse(item.id) }}
+                      className="w-4 h-4 flex items-center justify-center text-[10px] text-gray-500 hover:text-gray-800 shrink-0"
+                      aria-expanded={!isCollapsed}
+                      aria-label={isCollapsed ? tx('Déplier la session', 'Expand session') : tx('Replier la session', 'Collapse session')}
+                    >
+                      {isCollapsed ? '▶' : '▼'}
+                    </button>
+                  )}
                   {/* checkbox-like indicator */}
                   <span className={[
                     'w-3 h-3 border flex items-center justify-center shrink-0',
