@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.7.9] - 2026-12-18
+
+### ✨ Features
+
+- show effective time next to event time in results list report (`b948848`)
+
+### 🐛 Bug Fixes
+
+- update effectiveTime in HeatsPage UI immediately on first result entry (`4f39534`)
+- show English swim style names in Designation dropdown (`435c450`)
+
+### Other
+
+- Report collapsible sessions, event effective/official times & Splash-style results list (#222) (`2c7ef4d`)
+
 ## [0.7.8] - 2026-12-17
 
 ### 🐛 Bug Fixes
