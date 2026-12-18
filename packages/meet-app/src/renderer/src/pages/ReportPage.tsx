@@ -59,6 +59,7 @@ interface ReportEventSection {
   ageMax: number | null
   sessionDate: string   // YYYY-MM-DD
   scheduledTime: string // HH:MM or ''
+  effectiveTime?: string // H:MM or undefined
   officialAt?: string   // H:MM or undefined
   heats: HeatListEventRow['heats']
   /** Final events: reserves not seeded in a lane (shown after each age group's finals) */
@@ -1040,7 +1041,10 @@ function generateResultsListPdfHtml(
     const prefix = genderPrefix(s.gender, overallMin)
     const centerName = (s.gender === 'X') ? esc(s.eventName) : `${esc(prefix)},&nbsp;${esc(s.eventName)}`
     const ageRange = esc(formatAgeRange(overallMin, overallMax))
-    const dateTimeStr = [s.sessionDate, s.scheduledTime].filter(Boolean).join(' - ')
+    const timePart = s.scheduledTime
+      ? (s.effectiveTime ? `${s.scheduledTime} (eff ${s.effectiveTime})` : s.scheduledTime)
+      : (s.effectiveTime ? `(eff ${s.effectiveTime})` : '')
+    const dateTimeStr = [s.sessionDate, timePart].filter(Boolean).join(' - ')
     const phaseLabel = s.phase === 'Eliminatoire'
       ? ` ${tx('Éliminatoires', 'Prelims')}`
       : s.phase === 'Finale'
@@ -1589,6 +1593,7 @@ export default function ReportPage({ refreshKey = 0, meetType = 'POOL' }: { refr
           ageMax,
           sessionDate: sDate,
           scheduledTime: ev.scheduledTime ?? '',
+          effectiveTime: ev.effectiveTime,
           officialAt: ev.officialAt,
           heats: ev.heats,
           reserves: ev.reserves,
