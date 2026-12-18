@@ -1554,7 +1554,9 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                 <th className="text-left px-2 py-0.5 font-medium text-gray-600 w-16">{t.heats.listColumns.heatNum}</th>
                 <th className="text-left px-2 py-0.5 font-medium text-gray-600 w-28">{t.heats.listColumns.datePhase}</th>
                 <th className="text-center px-1 py-0.5 font-medium text-gray-600 w-6">✓</th>
-                <th className="text-left px-2 py-0.5 font-medium text-gray-600 w-14">{t.heats.listColumns.time}</th>
+                <th className="text-right px-2 py-0.5 font-medium text-gray-600 w-14">{t.heats.listColumns.time}</th>
+                <th className="text-right px-2 py-0.5 font-medium text-gray-600 w-16">{t.heats.listColumns.effectiveTime}</th>
+                <th className="text-right px-2 py-0.5 font-medium text-gray-600 w-16">{t.heats.listColumns.officialAt}</th>
               </tr>
             </thead>
             <tbody>
@@ -1592,6 +1594,8 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                         )}
                       </td>
                       <td className="px-2 py-0.5 text-right">{session.time ?? ''}</td>
+                      <td />
+                      <td />
                     </tr>
 
                     {/* Events under session */}
@@ -1646,6 +1650,8 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                               )}
                             </td>
                             <td className="px-2 py-0.5 text-right">{ev.scheduledTime ?? ''}</td>
+                            <td className="px-2 py-0.5 text-right text-gray-600">{ev.effectiveTime ?? ''}</td>
+                            <td className="px-2 py-0.5 text-right text-gray-600">{ev.officialAt ?? ''}</td>
                           </tr>
 
                           {/* Heats under event */}
@@ -1687,6 +1693,8 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                                     <span className={isHeatSelected ? 'text-yellow-200' : 'text-yellow-500'} title="Complété">📌</span>
                                   )}
                                 </td>
+                                <td />
+                                <td />
                                 <td />
                               </tr>
                             )

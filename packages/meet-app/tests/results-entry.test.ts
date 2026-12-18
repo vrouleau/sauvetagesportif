@@ -30,7 +30,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { createTestDb, createPgTestDb, isPgTestAvailable, seedMeet, type TestBackendKind } from './helpers'
-import { saveResult, saveBackupTimes, getHeatListSessions } from '../src/main/db'
+import { saveResult, saveBackupTimes, getHeatListSessions, validateHeat, validateEvent } from '../src/main/db'
 
 const pgAvailable = await isPgTestAvailable()
 const BACKENDS: TestBackendKind[] = pgAvailable ? ['sqlite', 'pg'] : ['sqlite']
@@ -146,6 +146,47 @@ describe.each(BACKENDS)('saveResult / getHeatListSessions backend parity [%s]', 
         expect(entry!.status).toBe(status)
         expect(entry!.finalTime).toBeUndefined()
       }
+    })
+  })
+
+  it('sets starttimeeff on first result (and keeps it) and sets officialat when all heats are validated', async () => {
+    await withDb(async (db) => {
+      seedMeet(db)
+      db.exec(`INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode) VALUES (1, 1, 1, 4, 1)`)
+      db.exec(`INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus, sortcode) VALUES (2, 1, 2, 4, 2)`)
+      db.exec(`INSERT INTO swimresult (swimresultid, athleteid, swimeventid, heatid, lane, agegroupid) VALUES (1, 1, 1, 1, 4, 1)`)
+
+      // Clearing an empty result does not set starttimeeff
+      await saveResult(1, undefined, null, null, undefined, null, db)
+      let ev = (await getHeatListSessions(db))[0]?.events[0]
+      expect(ev?.effectiveTime).toBeUndefined()
+      expect(ev?.officialAt).toBeUndefined()
+
+      // First entered result sets starttimeeff
+      await saveResult(1, '1:05.43', null, null, undefined, null, db)
+      const firstRow = db.prepare(`SELECT starttimeeff FROM swimevent WHERE swimeventid = 1`).get() as { starttimeeff: string }
+      expect(firstRow.starttimeeff).toMatch(/^2000-01-01 \d{2}:\d{2}:\d{2}$/)
+
+      // Subsequent result does not overwrite starttimeeff
+      db.prepare(`UPDATE swimevent SET starttimeeff = '2000-01-01 08:11:00' WHERE swimeventid = 1`).run()
+      await saveResult(1, '1:04.00', null, null, undefined, null, db)
+      ev = (await getHeatListSessions(db))[0]?.events[0]
+      expect(ev?.effectiveTime).toBe('8:11')
+
+      // Validating only heat 1 leaves officialat unset because heat 2 is still racestatus=4
+      await validateHeat(1, db)
+      ev = (await getHeatListSessions(db))[0]?.events[0]
+      expect(ev?.officialAt).toBeUndefined()
+
+      // Validating heat 2 stamps officialat; re-validating event overwrites it
+      await validateHeat(2, db)
+      ev = (await getHeatListSessions(db))[0]?.events[0]
+      expect(ev?.officialAt).toMatch(/^\d{1,2}:\d{2}$/)
+
+      db.prepare(`UPDATE swimevent SET officialat = '2000-01-01 07:00:00' WHERE swimeventid = 1`).run()
+      await validateEvent(1, db)
+      const updated = db.prepare(`SELECT officialat FROM swimevent WHERE swimeventid = 1`).get() as { officialat: string }
+      expect(updated.officialat).not.toBe('2000-01-01 07:00:00')
     })
   })
 })

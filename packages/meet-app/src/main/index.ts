@@ -37,6 +37,7 @@ import { resolveMatchingAge, getSeasonYear } from './ageGroupRules'
 import {
   getHeatListSessions, getSessions, getAthletes,
   saveResult,
+  ensureEventStartTimeEff,
   removeFromHeat, assignToHeatLane, swapLanes, addLateEntry,
   pickAgeGroupForAthlete, athleteMatchingAge, upCategoryAllowed, listOffCategoryEntries,
   saveRelayResult, saveBackupTimes, removeRelayFromHeat, assignRelayToHeatLane, swapRelayLanes,
@@ -2495,6 +2496,7 @@ function _writeScanTimes(
       SET backuptime1 = ?, backuptime2 = ?, swimtime = ?
       WHERE swimresultid = ?
     `).run(time1, time2, avgTime, row.swimresultid)
+    if (time1 != null || time2 != null || avgTime != null) ensureEventStartTimeEff(db, swimEventId)
     return
   }
 
@@ -2512,6 +2514,7 @@ function _writeScanTimes(
       SET backuptime1 = ?, backuptime2 = ?, swimtime = ?
       WHERE relayid = ?
     `).run(time1, time2, avgTime, relay.relayid)
+    if (time1 != null || time2 != null || avgTime != null) ensureEventStartTimeEff(db, swimEventId)
   }
 }
 

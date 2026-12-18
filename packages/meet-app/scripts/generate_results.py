@@ -380,6 +380,56 @@ def _fill_beach_rows(conn, rows, pcts, dsq_pool, rng, table, id_col, split_table
     return total, dsq_total
 
 
+def _parse_hhmm(val: object) -> int | None:
+    if val is None:
+        return None
+    s = str(val)
+    import re
+    m = re.search(r"(\d{1,2}):(\d{2})", s)
+    if not m:
+        return None
+    return int(m.group(1)) * 60 + int(m.group(2))
+
+
+def _fmt_ts(minutes: int, sec: int) -> str:
+    m = max(0, min(minutes, 23 * 60 + 59))
+    return f"2000-01-01 {m // 60:02d}:{m % 60:02d}:{sec:02d}"
+
+
+def _stamp_event_times(conn: sqlite3.Connection, heat_ids: set[int], rng: random.Random) -> None:
+    """Randomize swimevent.starttimeeff (if unset) and officialat (when all heats are validated)."""
+    placeholders = ",".join("?" * len(heat_ids))
+    ev_rows = conn.execute(
+        f"""SELECT DISTINCT e.swimeventid, e.daytime, e.starttimeeff
+            FROM heat h JOIN swimevent e ON e.swimeventid = h.swimeventid
+            WHERE h.heatid IN ({placeholders})
+            ORDER BY e.sortcode, e.swimeventid""",
+        list(heat_ids),
+    ).fetchall()
+    for idx, ev in enumerate(ev_rows):
+        ev_id = ev["swimeventid"]
+        base_min = _parse_hhmm(ev["daytime"])
+        if base_min is None:
+            base_min = 8 * 60 + idx * 10
+        eff_min = _parse_hhmm(ev["starttimeeff"])
+        if eff_min is None:
+            eff_min = max(0, min(23 * 60 + 50, base_min + rng.randint(-2, 15)))
+            conn.execute(
+                "UPDATE swimevent SET starttimeeff = ? WHERE swimeventid = ? AND starttimeeff IS NULL",
+                (_fmt_ts(eff_min, rng.randint(0, 59)), ev_id),
+            )
+        unvalidated = conn.execute(
+            "SELECT COUNT(*) FROM heat WHERE swimeventid = ? AND COALESCE(racestatus, 0) != ?",
+            (ev_id, HEAT_VALIDATED),
+        ).fetchone()[0]
+        if unvalidated == 0:
+            off_min = max(0, min(23 * 60 + 59, eff_min + rng.randint(5, 25)))
+            conn.execute(
+                "UPDATE swimevent SET officialat = ? WHERE swimeventid = ?",
+                (_fmt_ts(off_min, rng.randint(0, 59)), ev_id),
+            )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Fill realistic results into a SauvetageMeet SQLite database.")
     parser.add_argument("db_path", nargs="?", default=None, help="Path to meet.db (auto-detected if omitted)")
@@ -484,6 +534,7 @@ def main() -> None:
     if heat_ids:
         placeholders = ",".join("?" * len(heat_ids))
         conn.execute(f"UPDATE heat SET racestatus={HEAT_VALIDATED} WHERE heatid IN ({placeholders})", list(heat_ids))
+        _stamp_event_times(conn, heat_ids, rng)
 
     conn.commit()
     conn.close()

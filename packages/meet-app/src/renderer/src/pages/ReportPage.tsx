@@ -59,6 +59,7 @@ interface ReportEventSection {
   ageMax: number | null
   sessionDate: string   // YYYY-MM-DD
   scheduledTime: string // HH:MM or ''
+  officialAt?: string   // H:MM or undefined
   heats: HeatListEventRow['heats']
   /** Final events: reserves not seeded in a lane (shown after each age group's finals) */
   reserves?: HeatListEventRow['reserves']
@@ -1039,15 +1040,28 @@ function generateResultsListPdfHtml(
     const prefix = genderPrefix(s.gender, overallMin)
     const centerName = (s.gender === 'X') ? esc(s.eventName) : `${esc(prefix)},&nbsp;${esc(s.eventName)}`
     const ageRange = esc(formatAgeRange(overallMin, overallMax))
+    const dateTimeStr = [s.sessionDate, s.scheduledTime].filter(Boolean).join(' - ')
+    const phaseLabel = s.phase === 'Eliminatoire'
+      ? ` ${tx('Éliminatoires', 'Prelims')}`
+      : s.phase === 'Finale'
+        ? ` ${tx('Finale', 'Final')}`
+        : ''
+    const resultsTitle = `${tx('Liste résultats', 'Results')}${phaseLabel}`
+    const provisionalNote = !s.officialAt ? tx('Liste résultats provisoire', 'provisional results') : ''
     html += `<div class="ev">
 <table width="100%" cellspacing="0" cellpadding="0" border="0">
 <tr valign="top">
-  <td width="15%"><b>&Eacute;preuve ${s.eventNumber}${phaseTag(s.phase)}</b></td>
-  <td width="55%" align="center"><b>${centerName}</b></td>
-  <td width="30%" align="right"><em class="f8">${ageRange}</em></td>
+  <td width="20%">${tx('&Eacute;preuve', 'Event')} ${s.eventNumber}</td>
+  <td width="50%" align="center">${centerName}</td>
+  <td width="30%" align="right">${ageRange}</td>
+</tr>
+<tr valign="top">
+  <td colspan="2">${esc(dateTimeStr)}</td>
+  <td align="right">${esc(resultsTitle)}</td>
 </tr>
 </table>
 <hr class="ev-rule">
+${provisionalNote ? `<div class="provisional">${esc(provisionalNote)}</div>` : ''}
 `
 
     if (ageGroups.length === 0 && unranked.length === 0) {
@@ -1057,11 +1071,12 @@ function generateResultsListPdfHtml(
 
     html += `<table width="100%" cellspacing="0" cellpadding="1" border="0" class="res-table">
 <tr class="res-hdr">
-  <td width="5%" align="right"><em class="f8">${tx('Rang', 'Rank')}</em></td>
-  <td width="6%"><em class="f8">AN</em></td>
-  <td width="39%"><em class="f8">${tx('Nom', 'Name')}</em></td>
-  <td width="30%"><em class="f8">Club</em></td>
-  <td width="20%" align="right"><em class="f8">${isBeach ? 'Position' : tx('Temps', 'Time')}</em></td>
+  <td width="6%" align="right" class="f8">${tx('Rang', 'Rank')}</td>
+  <td width="6%" align="right" class="f8">${tx('AN', 'YB')}</td>
+  <td width="38%"></td>
+  <td width="32%"></td>
+  <td width="12%" align="right" class="f8">${isBeach ? 'Position' : tx('Temps', 'Time')}</td>
+  <td width="6%" align="right" class="f8">Pts</td>
 </tr>
 </table>
 `
@@ -1074,7 +1089,7 @@ function generateResultsListPdfHtml(
       // Splash prints the DSQ reason under the swimmer: "5 - Les activités qui…"
       const reason = a.status === 'DSQ' ? ((reportLang === 'en' ? a.dsqNameEn : undefined) ?? a.dsqName ?? '') : ''
       const reasonRow = reason
-        ? `\n<tr><td></td><td></td><td colspan="3" class="dsq-reason">${esc(a.dsqCode ? `${a.dsqCode} - ${reason}` : reason)}</td></tr>`
+        ? `\n<tr><td></td><td></td><td colspan="4" class="dsq-reason">${esc(a.dsqCode ? `${a.dsqCode} - ${reason}` : reason)}</td></tr>`
         : ''
       let legsRow = ''
       if (!isBeach && a.relayLegs && a.relayLegs.length > 0) {
@@ -1091,14 +1106,15 @@ function generateResultsListPdfHtml(
         for (let i = 0; i < half; i++) {
           rowsHtml.push(`<tr>${legCells(legs[i], true)}${legCells(legs[i + half], false)}</tr>`)
         }
-        legsRow = `\n<tr><td></td><td></td><td colspan="3"><table width="100%" cellspacing="0" cellpadding="0" border="0" class="relay-legs">${rowsHtml.join('')}</table></td></tr>`
+        legsRow = `\n<tr><td></td><td></td><td colspan="4"><table width="100%" cellspacing="0" cellpadding="0" border="0" class="relay-legs">${rowsHtml.join('')}</table></td></tr>`
       }
       return `<tr>
-  <td width="5%" align="right">${label}</td>
-  <td width="6%">${an}</td>
-  <td width="39%"><b>${esc(name)}</b></td>
-  <td width="30%">${esc(a.clubName)}</td>
-  <td width="20%" align="right">${esc(value)}</td>
+  <td width="6%" align="right">${label}</td>
+  <td width="6%" align="right">${an}</td>
+  <td width="38%">${esc(name)}</td>
+  <td width="32%">${esc(a.clubName)}</td>
+  <td width="12%" align="right">${esc(value)}</td>
+  <td width="6%" align="right"></td>
 </tr>${legsRow}${reasonRow}`
     }
 
@@ -1147,10 +1163,11 @@ BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; co
 .f8 { font-size: 8pt; }
 body { margin: 0; padding: 0; }
 .ev { margin-bottom: 14pt; break-inside: avoid; page-break-inside: avoid; }
-hr.ev-rule { border: none; border-top: 1px solid black; margin: 2px 0 4px 0; }
+hr.ev-rule { border: none; border-top: 1px solid black; margin: 2px 0 2px 0; }
+.provisional { font-size: 7.5pt; text-align: right; margin-bottom: 2px; }
 .res-table { border-collapse: collapse; }
 .res-table td { padding: 1px 3px; }
-.res-hdr td { border-bottom: 2px solid #333; padding: 1px 3px; }
+.res-hdr td { padding: 2px 3px; }
 .ag-hdr { font-weight: bold; margin: 6pt 0 2pt 0; }
 .unranked { margin-top: 8pt; }
 .dsq-reason { font-style: italic; font-size: 9pt; padding-bottom: 3pt; }
@@ -1572,6 +1589,7 @@ export default function ReportPage({ refreshKey = 0, meetType = 'POOL' }: { refr
           ageMax,
           sessionDate: sDate,
           scheduledTime: ev.scheduledTime ?? '',
+          officialAt: ev.officialAt,
           heats: ev.heats,
           reserves: ev.reserves,
         })

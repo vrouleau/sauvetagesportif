@@ -361,6 +361,8 @@ export interface HeatListEventRow {
   phase: 'Finale' | 'Eliminatoire' | 'Finale directe'
   isAdmin?: boolean
   scheduledTime?: string
+  effectiveTime?: string
+  officialAt?: string
   relaycount?: number
   swimstyleId?: number | null
   /** Short code of the matching custom swim style in Quantum (config/swimstyle-names.json `quantum_code`) */
@@ -477,7 +479,7 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
   const { clause: ph, params: phParams } = inClause(sessionIds)
 
   const events = db.prepare(`
-    SELECT e.swimeventid, e.swimsessionid, e.eventnumber, e.gender, e.round, e.sortcode, e.daytime, e.internalevent,
+    SELECT e.swimeventid, e.swimsessionid, e.eventnumber, e.gender, e.round, e.sortcode, e.daytime, e.starttimeeff, e.officialat, e.internalevent,
            e.roundname, e.comment, e.swimstyleid, e.maxentries,
            ss.distance, ss.stroke, ss.name AS stylename, ss.relaycount
     FROM swimevent e
@@ -487,6 +489,7 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
   `).all(...phParams) as Array<{
     swimeventid: number; swimsessionid: number; eventnumber: number | null; gender: number | null
     round: number | null; sortcode: number | null; daytime: string | number | null
+    starttimeeff: string | number | null; officialat: string | number | null
     internalevent: string | null; distance: number | null; stroke: number | null
     stylename: string | null; roundname: string | null; comment: string | null; swimstyleid: number | null
     relaycount: number | null; maxentries: number | null
@@ -820,6 +823,8 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
       phase: decodePhase(e.round),
       isAdmin: isAdm,
       scheduledTime: formatDaytime(e.daytime),
+      effectiveTime: formatDaytime(e.starttimeeff),
+      officialAt: formatDaytime(e.officialat),
       relaycount: e.relaycount ?? 1,
       swimstyleId: e.swimstyleid ?? null,
       quantumCode: isAdm ? undefined : swimstyleQuantumCode(e.swimstyleid),
@@ -1157,6 +1162,11 @@ export async function saveResult(
   db.prepare(
     `UPDATE swimresult SET swimtime=?, reactiontime=?, resultstatus=?, dsqitemid=?, usetimetype=0 WHERE swimresultid=?`
   ).run(swimtime, reactiontime, resultstatus, dsqItemId ?? null, swimresultId)
+
+  if (swimtime != null || resultstatus != null) {
+    const evRow = db.prepare(`SELECT swimeventid FROM swimresult WHERE swimresultid = ?`).get(swimresultId) as { swimeventid: number } | undefined
+    if (evRow) ensureEventStartTimeEff(db, evRow.swimeventid)
+  }
 
   db.prepare(`DELETE FROM split WHERE swimresultid=?`).run(swimresultId)
   if (splits) {
@@ -1635,6 +1645,11 @@ export async function saveRelayResult(
   db.prepare(
     `UPDATE relay SET swimtime=?, reactiontime=?, resultstatus=?, dsqitemid=? WHERE relayid=?`
   ).run(swimtime, reactiontime, resultstatus, dsqItemId ?? null, relayId)
+
+  if (swimtime != null || resultstatus != null) {
+    const evRow = db.prepare(`SELECT swimeventid FROM relay WHERE relayid = ?`).get(relayId) as { swimeventid: number } | undefined
+    if (evRow) ensureEventStartTimeEff(db, evRow.swimeventid)
+  }
 
   db.prepare(`DELETE FROM relaysplit WHERE relayid=?`).run(relayId)
   if (splits) {
@@ -3307,11 +3322,40 @@ function assertBeachHeatsWithinLimit(db: DbBackend, heatIds: number[]): void {
   }
 }
 
+function nowTimeTimestamp(): string {
+  const now = new Date()
+  const hh = String(now.getHours()).padStart(2, '0')
+  const mm = String(now.getMinutes()).padStart(2, '0')
+  const ss = String(now.getSeconds()).padStart(2, '0')
+  return `2000-01-01 ${hh}:${mm}:${ss}`
+}
+
+/** Set swimevent.starttimeeff when the first result is entered for an event (no-op if already set). */
+export function ensureEventStartTimeEff(db: DbBackend, swimeventId: number): void {
+  db.prepare(
+    `UPDATE swimevent SET starttimeeff = ? WHERE swimeventid = ? AND starttimeeff IS NULL`
+  ).run(nowTimeTimestamp(), swimeventId)
+}
+
 function _validate(db: DbBackend, where: string, arg: number): void {
   const ids = (db.prepare(`SELECT heatid FROM heat WHERE ${where} AND racestatus != 5`).all(arg) as Array<{ heatid: number }>)
     .map(r => r.heatid)
   assertBeachHeatsWithinLimit(db, ids)
   db.prepare(`UPDATE heat SET racestatus = 5 WHERE ${where} AND racestatus != 5`).run(arg)
+  const eventIds = (db.prepare(
+    `SELECT DISTINCT swimeventid FROM heat WHERE ${where}`
+  ).all(arg) as Array<{ swimeventid: number }>).map(r => r.swimeventid)
+  if (eventIds.length > 0) {
+    const now = nowTimeTimestamp()
+    for (const evId of eventIds) {
+      const unvalidated = db.prepare(
+        `SELECT COUNT(*) AS c FROM heat WHERE swimeventid = ? AND COALESCE(racestatus, 0) != 5`
+      ).get(evId) as { c: number | string }
+      if (Number(unvalidated.c) === 0) {
+        db.prepare(`UPDATE swimevent SET officialat = ? WHERE swimeventid = ?`).run(now, evId)
+      }
+    }
+  }
   _pushValidatedHeats(db, ids)
 }
 
@@ -3319,6 +3363,14 @@ function _invalidate(db: DbBackend, where: string, arg: number): void {
   const ids = (db.prepare(`SELECT heatid FROM heat WHERE ${where} AND racestatus = 5`).all(arg) as Array<{ heatid: number }>)
     .map(r => r.heatid)
   db.prepare(`UPDATE heat SET racestatus = ${HEAT_SEEDED} WHERE ${where} AND racestatus = 5`).run(arg)
+  if (ids.length > 0) {
+    const eventIds = (db.prepare(
+      `SELECT DISTINCT swimeventid FROM heat WHERE ${where}`
+    ).all(arg) as Array<{ swimeventid: number }>).map(r => r.swimeventid)
+    for (const evId of eventIds) {
+      db.prepare(`UPDATE swimevent SET officialat = NULL WHERE swimeventid = ?`).run(evId)
+    }
+  }
   _pushInvalidatedHeats(db, ids)
 }
 

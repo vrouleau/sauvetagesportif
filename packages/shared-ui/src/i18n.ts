@@ -243,6 +243,8 @@ const fr = {
       heatNum: 'Série #',
       datePhase: 'Date / Phase',
       time: 'Heure',
+      effectiveTime: 'Heure eff.',
+      officialAt: 'Officiel à',
     },
     statusLabel: {
       completed: 'Complété',
@@ -630,6 +632,8 @@ const en = {
       heatNum: 'Heat #',
       datePhase: 'Date / Phase',
       time: 'Time',
+      effectiveTime: 'Eff. time',
+      officialAt: 'Official at',
     },
     statusLabel: {
       completed: 'Completed',
