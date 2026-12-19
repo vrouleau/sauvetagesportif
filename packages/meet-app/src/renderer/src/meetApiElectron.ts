@@ -61,6 +61,9 @@ export const meetApiElectron: MeetAPI = {
   async reorderEvents(updates) {
     await ipc()?.reorderEvents(updates)
   },
+  async renumberEvents(updates) {
+    await ipc()?.renumberEvents(updates)
+  },
   async createAgeGroup(eventId, name, minAge, maxAge, gender) {
     return (await ipc()?.createAgeGroup(eventId, name, minAge, maxAge, gender)) as { id: number }
   },

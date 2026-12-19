@@ -3140,6 +3140,18 @@ export async function reorderEvents(updates: Array<{ eventId: number; sessionId:
   tx(updates)
 }
 
+export async function renumberEvents(
+  updates: Array<{ eventId: number; eventnumber: number }>,
+  injectedDb?: ReturnType<typeof getLocalDb>,
+): Promise<void> {
+  const db = injectedDb ?? getLocalDb()
+  const stmt = db.prepare(`UPDATE swimevent SET eventnumber=? WHERE swimeventid=?`)
+  const tx = db.transaction((items: typeof updates) => {
+    for (const u of items) stmt.run(u.eventnumber, u.eventId)
+  })
+  tx(updates)
+}
+
 export interface EventUpdate {
   eventnumber?: number
   gender?: number
@@ -3164,9 +3176,9 @@ export async function updateEvent(eventId: number, data: EventUpdate, injectedDb
 
   if (data.eventnumber !== undefined) {
     const target = db.prepare(
-      `SELECT swimeventid, preveventid, internalevent FROM swimevent WHERE swimeventid=?`
-    ).get(eventId) as { swimeventid: number; preveventid: number | null; internalevent: string | null } | undefined
-    if (target && target.internalevent !== 'T') {
+      `SELECT swimeventid, preveventid, internalevent, swimstyleid FROM swimevent WHERE swimeventid=?`
+    ).get(eventId) as { swimeventid: number; preveventid: number | null; internalevent: string | null; swimstyleid: number | null } | undefined
+    if (target && target.internalevent !== 'T' && target.swimstyleid !== null) {
       const pairedIds = new Set<number>([eventId])
       const prelimId = linkedPrelim(target.preveventid)
       if (prelimId !== null) pairedIds.add(prelimId)
@@ -3177,7 +3189,7 @@ export async function updateEvent(eventId: number, data: EventUpdate, injectedDb
 
       const placeholders = Array.from(pairedIds).map(() => '?').join(', ')
       const conflict = db.prepare(
-        `SELECT swimeventid FROM swimevent WHERE internalevent!='T' AND eventnumber=? AND swimeventid NOT IN (${placeholders}) LIMIT 1`
+        `SELECT swimeventid FROM swimevent WHERE (internalevent IS NULL OR internalevent!='T') AND swimstyleid IS NOT NULL AND eventnumber=? AND swimeventid NOT IN (${placeholders}) LIMIT 1`
       ).get(data.eventnumber, ...pairedIds) as { swimeventid: number } | undefined
       if (conflict) {
         throw new Error(`Event number ${data.eventnumber} already exists`)

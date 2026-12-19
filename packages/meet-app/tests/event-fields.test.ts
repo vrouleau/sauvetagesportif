@@ -19,7 +19,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import Database from 'better-sqlite3'
 import { createTestDb, seedMeet } from './helpers'
-import { getSessions, updateEvent, deleteEvent, validateImportedEventNumbers } from '../src/main/db'
+import { getSessions, updateEvent, deleteEvent, renumberEvents, validateImportedEventNumbers } from '../src/main/db'
 
 /**
  * Regression tests for the "write path works, read path drops the field" bug
@@ -184,5 +184,26 @@ describe('Event field round-trip (getSessions <-> updateEvent)', () => {
     expect(warnings.some(w => w.includes('Prelim/Final number mismatch'))).toBe(true)
     expect(warnings.some(w => w.includes('Duplicate event number #2'))).toBe(true)
     expect(warnings.some(w => w.includes('missing prelim id=999'))).toBe(true)
+  })
+
+  it('renumberEvents atomically renumbers prelims, linked finals, and swapped numbers', async () => {
+    await updateEvent(1, { round: 'PRE' }, db)
+    db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent, preveventid) VALUES (4, 1, 1, 3, 1, 9, 3, 'F', 1)`)
+    db.exec(`UPDATE swimevent SET eventnumber=100 WHERE swimeventid=2`)
+
+    await renumberEvents(
+      [
+        { eventId: 2, eventnumber: 1 },
+        { eventId: 1, eventnumber: 2 },
+        { eventId: 4, eventnumber: 3 },
+      ],
+      db,
+    )
+
+    const sessions = await getSessions(db)
+    expect(findEvent(sessions, 2).number).toBe(1)
+    expect(findEvent(sessions, 1).number).toBe(2)
+    expect(findEvent(sessions, 4).number).toBe(3)
+    expect(findEvent(sessions, 4).prevEventId).toBe(1)
   })
 })

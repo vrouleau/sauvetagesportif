@@ -1778,7 +1778,7 @@ def list_sessions(request: Request, db: Session = Depends(get_db)):
     result = []
     for s in sessions:
         events_data = []
-        for e in sorted(s.events, key=lambda x: x.sortcode or x.eventnumber or 0):
+        for e in sorted(s.events, key=lambda x: x.sortcode if x.sortcode is not None else (x.eventnumber or 0)):
             ags = db.query(AgeGroup).filter(
                 AgeGroup.meetsid == meetsid, AgeGroup.swimeventid == e.swimeventid
             ).order_by(AgeGroup.sortcode).all()
@@ -1795,7 +1795,7 @@ def list_sessions(request: Request, db: Session = Depends(get_db)):
                 "phase": "Eliminatoire" if e.round == 1 else "Finale" if e.round == 4 else "Finale directe",
                 "isAdmin": is_admin,
                 "swimstyleId": e.swimstyleid,
-                "prevEventId": e.preveventid,
+                "prevEventId": e.preveventid if (e.preveventid is not None and e.preveventid > 0) else None,
                 "fee": e.fee,
                 "masters": e.masters == "T",
                 "maxEntries": e.maxentries,
@@ -2153,6 +2153,73 @@ def reorder_events(request: Request, data: dict = Body(default={}), db: Session 
     return {"ok": True}
 
 
+@router.put("/events/renumber", dependencies=[Depends(require_organizer_or_admin)])
+def renumber_events(request: Request, data: dict = Body(default={}), db: Session = Depends(get_db)):
+    """Atomically renumber events and keep Relay.eventnumb / TeamEvent.numb in sync.
+
+    Accepts {updates: [{eventId, eventnumber}]}. Running all updates in a single
+    transaction avoids the 2N HTTP temp-number dance (which could fail mid-way
+    and leave events stuck at 10001+) and remaps relay eventnumb references
+    without clobbering swaps.
+    """
+    meetsid = resolve_meetsid(request, db)
+    updates = data.get("updates", [])
+    if not updates:
+        return {"ok": True}
+
+    # Resolve target events and collect old -> new mappings before mutating
+    # so swaps (e.g. 1 <-> 2) remap relays cleanly without overwriting each other.
+    resolved: list[tuple[SwimEvent, int, int]] = []
+    for u in updates:
+        ev = db.get(SwimEvent, (meetsid, u["eventId"]))
+        if not ev:
+            continue
+        old_num = ev.eventnumber
+        new_num = int(u["eventnumber"])
+        if old_num != new_num:
+            resolved.append((ev, old_num, new_num))
+
+    if not resolved:
+        return {"ok": True}
+
+    # Collect affected Relay and TeamEvent rows BEFORE changing any eventnumber
+    from ..models_team import Event as TeamEvent, Relay
+    relay_remaps: list[tuple[Relay, int]] = []
+    seen_relay_ids: set[int] = set()
+    team_ev_remaps: list[tuple[TeamEvent, int]] = []
+    seen_team_ev_ids: set[int] = set()
+
+    for ev, old_num, new_num in resolved:
+        if old_num is None or ev.swimstyleid is None:
+            continue
+        for r in db.query(Relay).filter(
+            Relay.meetsid == meetsid,
+            Relay.eventnumb == old_num,
+            Relay.stylesid == ev.swimstyleid,
+        ).all():
+            if r.relaysid not in seen_relay_ids:
+                seen_relay_ids.add(r.relaysid)
+                relay_remaps.append((r, new_num))
+        for te in db.query(TeamEvent).filter(
+            TeamEvent.meetsid == meetsid,
+            TeamEvent.numb == old_num,
+            TeamEvent.stylesid == ev.swimstyleid,
+        ).all():
+            if te.eventsid not in seen_team_ev_ids:
+                seen_team_ev_ids.add(te.eventsid)
+                team_ev_remaps.append((te, new_num))
+
+    for ev, _old_num, new_num in resolved:
+        ev.eventnumber = new_num
+    for r, new_num in relay_remaps:
+        r.eventnumb = new_num
+    for te, new_num in team_ev_remaps:
+        te.numb = new_num
+
+    db.commit()
+    return {"ok": True}
+
+
 def _parse_event_time(val) -> datetime | None:
     """Parse an event daytime/duration "HH:MM" string into the sentinel-date
     DateTime the swimevent columns use (base 2000-01-01, so it reads back via
@@ -2189,7 +2256,10 @@ def update_event(event_id: int, request: Request, data: dict = Body(default={}),
     if not event:
         raise HTTPException(404, "Event not found")
 
-    if "eventnumber" in data and data["eventnumber"] is not None and event.internalevent != "T":
+    old_eventnumber = event.eventnumber
+    is_admin_event = event.internalevent == "T" or event.swimstyleid is None
+    if "eventnumber" in data and data["eventnumber"] is not None and not is_admin_event:
+        from sqlalchemy import or_
         new_num = data["eventnumber"]
         paired_ids = {event.swimeventid}
         if event.preveventid is not None and event.preveventid > 0:
@@ -2201,7 +2271,8 @@ def update_event(event_id: int, request: Request, data: dict = Body(default={}),
             paired_ids.add(f.swimeventid)
         conflict = db.query(SwimEvent).filter(
             SwimEvent.meetsid == event.meetsid,
-            SwimEvent.internalevent != "T",
+            or_(SwimEvent.internalevent.is_(None), SwimEvent.internalevent != "T"),
+            SwimEvent.swimstyleid.isnot(None),
             SwimEvent.eventnumber == new_num,
             ~SwimEvent.swimeventid.in_(paired_ids),
         ).first()
@@ -2250,6 +2321,26 @@ def update_event(event_id: int, request: Request, data: dict = Body(default={}),
         db.query(AgeGroup).filter(
             AgeGroup.meetsid == event.meetsid, AgeGroup.swimeventid == event_id
         ).update({"gender": event.gender})
+
+    # Keep Relay.eventnumb and TeamEvent.numb in sync when an event is renumbered.
+    if (
+        "eventnumber" in data
+        and data["eventnumber"] is not None
+        and not is_admin_event
+        and old_eventnumber is not None
+        and old_eventnumber != event.eventnumber
+    ):
+        from ..models_team import Event as TeamEvent, Relay
+        db.query(Relay).filter(
+            Relay.meetsid == event.meetsid,
+            Relay.eventnumb == old_eventnumber,
+            Relay.stylesid == event.swimstyleid,
+        ).update({"eventnumb": event.eventnumber}, synchronize_session=False)
+        db.query(TeamEvent).filter(
+            TeamEvent.meetsid == event.meetsid,
+            TeamEvent.numb == old_eventnumber,
+            TeamEvent.stylesid == event.swimstyleid,
+        ).update({"numb": event.eventnumber}, synchronize_session=False)
 
     db.commit()
     return {"ok": True}

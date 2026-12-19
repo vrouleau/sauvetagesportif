@@ -78,6 +78,10 @@ export const meetApiHttp = {
     await api.put('/events/reorder', { updates })
   },
 
+  async renumberEvents(updates) {
+    await api.put('/events/renumber', { updates })
+  },
+
   async createAgeGroup(eventId, name, minAge, maxAge, gender) {
     const r = await api.post('/age-groups', { eventId, name, minAge, maxAge, gender })
     return { id: r.data.id }
