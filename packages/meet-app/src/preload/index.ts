@@ -157,6 +157,8 @@ const api = {
       ipcRenderer.invoke('db:set-relay-team-entry-time', teamId, entryTimeMs),
     reorderEvents: (updates: Array<{ eventId: number; sessionId: number; sortcode: number }>) =>
       ipcRenderer.invoke('db:reorder-events', updates),
+    renumberEvents: (updates: Array<{ eventId: number; eventnumber: number }>) =>
+      ipcRenderer.invoke('db:renumber-events', updates),
     generateHeats: (eventId?: number, sessionId?: number) =>
       ipcRenderer.invoke('db:generate-heats', eventId, sessionId),
     validateEvent: (eventId: number) =>

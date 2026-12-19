@@ -247,11 +247,20 @@ def _meet_struct_from_db(db: Session, meetsid: int | None = None):
         .all()
     )
     parsed_sessions = []
+    all_event_ids = {
+        ev.swimeventid
+        for ses in db_sessions
+        for ev in ses.events
+        if ev.swimstyleid != SERC_STYLE_ID
+    }
     for ses in db_sessions:
         events = []
-        for ev in sorted(ses.events, key=lambda e: e.sortcode or e.eventnumber or 0):
+        stored_prev: dict[int, int] = {}
+        for ev in sorted(ses.events, key=lambda e: e.sortcode if e.sortcode is not None else (e.eventnumber or 0)):
             if ev.swimstyleid == SERC_STYLE_ID:
                 continue
+            if ev.preveventid is not None and ev.preveventid > 0 and ev.preveventid in all_event_ids:
+                stored_prev[ev.swimeventid] = ev.preveventid
             ag_list = [
                 MeetAgeGroup(ag.agegroupid, ag.agemin or -1, ag.agemax or -1, ag.heatcount)
                 for ag in distinct_agegroups(ev.agegroups)
@@ -276,7 +285,7 @@ def _meet_struct_from_db(db: Session, meetsid: int | None = None):
             [(m.eventid, m.number, m.gender, m.swimstyleid, m.round) for m in events]
         )
         for m in events:
-            m.preveventid = preveventids[m.eventid]
+            m.preveventid = stored_prev.get(m.eventid, preveventids[m.eventid])
         parsed_sessions.append(MeetSession(
             number=ses.sessionnumber or ses.swimsessionid,
             name=ses.name or "",
@@ -758,8 +767,14 @@ def generate_meet_lxf_from_db(db: Session, meetsid: int | None = None) -> bytes:
             ses_attrs["lanemax"] = str(ses.lanemax)
         ses_xml = ET.SubElement(sessions_xml, "SESSION", ses_attrs)
         evts_xml = ET.SubElement(ses_xml, "EVENTS")
+        all_event_ids = {
+            ev.swimeventid
+            for s in db_sessions
+            for ev in s.events
+            if ev.swimstyleid != SERC_STYLE_ID
+        }
         sorted_events = [
-            ev for ev in sorted(ses.events, key=lambda e: e.sortcode or e.eventnumber or 0)
+            ev for ev in sorted(ses.events, key=lambda e: e.sortcode if e.sortcode is not None else (e.eventnumber or 0))
             if ev.swimstyleid != SERC_STYLE_ID
         ]
         preveventids = _compute_preveventids([
@@ -768,12 +783,17 @@ def generate_meet_lxf_from_db(db: Session, meetsid: int | None = None) -> bytes:
             for ev in sorted_events
         ])
         for ev in sorted_events:
+            resolved_prev = (
+                ev.preveventid
+                if (ev.preveventid is not None and ev.preveventid > 0 and ev.preveventid in all_event_ids)
+                else preveventids[ev.swimeventid]
+            )
             ev_attrs = {
                 "eventid": str(ev.swimeventid),
                 "number": str(ev.eventnumber or 0),
                 "gender": _GENDER_MAP.get(ev.gender, "MIXED"),
                 "round": _ROUND_MAP.get(ev.round, "TIM"),
-                "preveventid": str(preveventids[ev.swimeventid]),
+                "preveventid": str(resolved_prev),
             }
             if ev.daytime:
                 ev_attrs["daytime"] = ev.daytime.strftime("%H:%M")

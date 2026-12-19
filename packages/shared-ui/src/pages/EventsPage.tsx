@@ -429,28 +429,35 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
   async function handleRenumberEvents() {
     if (!window.confirm(t.events.menu.renumberEventsConfirm)) return
     let nextNum = 1
-    const toUpdate: Array<{ id: number; targetNum: number }> = []
+    const toUpdate: Array<{ eventId: number; eventnumber: number }> = []
     let maxExisting = 0
     for (const session of localSessions) {
       for (const ev of session.events) {
         if (ev.number > maxExisting) maxExisting = ev.number
-        if (ev.isAdmin || (ev.prevEventId != null && ev.prevEventId > 0)) continue
+        if (ev.isAdmin) continue
         if (ev.number !== nextNum) {
-          toUpdate.push({ id: ev.id, targetNum: nextNum })
+          toUpdate.push({ eventId: ev.id, eventnumber: nextNum })
         }
         nextNum++
       }
     }
     if (toUpdate.length === 0) return
-    const tempBase = Math.max(10000, maxExisting + 1000)
-    for (let i = 0; i < toUpdate.length; i++) {
-      await api.updateEvent(toUpdate[i].id, { eventnumber: tempBase + i + 1 })
+    try {
+      if (api.renumberEvents) {
+        await api.renumberEvents(toUpdate)
+      } else {
+        const tempBase = Math.max(10000, maxExisting + 1000)
+        for (let i = 0; i < toUpdate.length; i++) {
+          await api.updateEvent(toUpdate[i].eventId, { eventnumber: tempBase + i + 1 })
+        }
+        for (const item of toUpdate) {
+          await api.updateEvent(item.eventId, { eventnumber: item.eventnumber })
+        }
+      }
+    } finally {
+      const updatedSessions = await api.getSessions()
+      setLocalSessions(updatedSessions)
     }
-    for (const item of toUpdate) {
-      await api.updateEvent(item.id, { eventnumber: item.targetNum })
-    }
-    const updatedSessions = await api.getSessions()
-    setLocalSessions(updatedSessions)
   }
 
   async function handleAddBreak() {

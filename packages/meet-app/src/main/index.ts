@@ -55,6 +55,7 @@ import {
   getMeetInfo,
   getSwimStyles,
   reorderEvents,
+  renumberEvents,
   validateHeat, invalidateHeat,
   validateEvent, invalidateEvent, validateSession, invalidateSession,
   getFinalEvents, getFinalCandidates, setQualification, autoQualify,
@@ -1165,6 +1166,10 @@ ipcMain.handle('db:set-relay-team-entry-time', (_event, teamId: number, entryTim
 
 ipcMain.handle('db:reorder-events', (_event, updates: Array<{ eventId: number; sessionId: number; sortcode: number }>) =>
   reorderEvents(updates).then(() => ({ ok: true }))
+)
+
+ipcMain.handle('db:renumber-events', (_event, updates: Array<{ eventId: number; eventnumber: number }>) =>
+  renumberEvents(updates).then(() => ({ ok: true }))
 )
 
 ipcMain.handle('db:generate-heats', async (_event, eventId?: number, sessionId?: number) => {

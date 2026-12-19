@@ -154,12 +154,13 @@ def _load_from_parsed(db: Session, meet: ParsedMeet, reuse_meetsid: int | None =
                 round=_round_from_lenex(ev.round),
                 masters="T" if ev.is_masters else "F",
                 fee=fee_cents_to_dollars(ev.fee_cents),
-                sortcode=count,
+                sortcode=count + 1,
                 roundname=ev.roundname or None,
                 internalevent="T" if ev.is_internal else "F",
                 comment=ev.roundname if ev.is_internal else None,
                 daytime=ev_daytime,
                 duration=ev_duration,
+                preveventid=ev.preveventid if (ev.preveventid is not None and ev.preveventid > 0) else -1,
             )
             db.add(event)
             db.flush()
@@ -199,7 +200,7 @@ def _load_from_parsed(db: Session, meet: ParsedMeet, reuse_meetsid: int | None =
                 maxage=maxage,
                 fee=fee_cents_to_dollars(ev.fee_cents) if ev.fee_cents else None,
                 gender=ev.gender_int,
-                sortcode=count,
+                sortcode=count + 1,
             ))
             count += 1
 

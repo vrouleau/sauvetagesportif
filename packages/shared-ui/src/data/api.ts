@@ -148,6 +148,7 @@ export interface MeetAPI {
   duplicateEvent?(sourceEventId: number, targetSessionId: number): Promise<{ id: number }>
   updateEvent(eventId: number, data: Record<string, unknown>): Promise<void>
   reorderEvents(updates: Array<{ eventId: number; sessionId: number; sortcode: number }>): Promise<void>
+  renumberEvents?(updates: Array<{ eventId: number; eventnumber: number }>): Promise<void>
 
   // Age groups
   createAgeGroup(eventId: number, name: string, minAge: number, maxAge: number | null, gender: string): Promise<{ id: number }>
