@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.7.10] - 2026-12-21
+
+### 🐛 Bug Fixes
+
+- unify report font sizes to 9pt, fix age range labels, and remove bold rows (`32736b8`)
+- match start list typography, show event date/time, and add spacing (`ec2e698`)
+- match heat list typography to results list and show event date/time (`a4b35c2`)
+- atomic renumberEvents, relay sync, and preveventid preservation (#223) (`a9c28c5`)
+
+### 🔧 Chores
+
+- Bump fast-check from 4.11.0 to 5.0.1 (#228) (`e867674`)
+- Bump the npm-minor-patch group with 4 updates (#227) (`788e03a`)
+- Update hypothesis requirement (#226) (`3ae2fe5`)
+- Bump the frontend-minor-patch group (#225) (`0274e58`)
+- Bump the pip-minor-patch group (#224) (`03c606f`)
+
 ## [0.7.9] - 2026-12-18
 
 ### ✨ Features
