@@ -224,12 +224,17 @@ function generatePdfHtml(
       ? esc(s.eventName)
       : `${esc(prefix)},&nbsp;${esc(s.eventName)}`
     const ageRange = esc(formatAgeRange(s.ageMin, s.ageMax))
+    const dateTimeStr = [s.sessionDate, s.scheduledTime].filter(Boolean).join(' - ')
     let html = `<div class="ev">
 <table width="100%" cellspacing="0" cellpadding="0" border="0">
 <tr valign="top">
-  <td width="15%"><b>&Eacute;preuve ${s.eventNumber}${phaseTag(s.phase)}</b></td>
-  <td width="55%" align="center"><b>${centerName}</b></td>
-  <td width="30%" align="right"><em class="f8">${ageRange}</em></td>
+  <td width="20%">${tx('&Eacute;preuve', 'Event')} ${s.eventNumber}${phaseTag(s.phase)}</td>
+  <td width="50%" align="center">${centerName}</td>
+  <td width="30%" align="right">${ageRange}</td>
+</tr>
+<tr valign="top">
+  <td colspan="2">${esc(dateTimeStr)}</td>
+  <td align="right">${tx('Liste des s&eacute;ries', 'Heat list')}</td>
 </tr>
 </table>
 <hr class="ev-rule">
@@ -247,14 +252,14 @@ function generatePdfHtml(
 <div class="hl">${tx('R&eacute;serves', 'Reserves')}${rows[0].category ? ',&nbsp;' + esc(groupLabel(rows[0].category)) : ''}</div>
 <table width="100%" cellspacing="0" cellpadding="0" border="0">
 ${rows.map(e => `<tr>
-  <td width="2%"><i><b>${e.handicapex ? esc(e.handicapex) : ''}</b></i></td>
+  <td width="2%">${e.handicapex ? esc(e.handicapex) : ''}</td>
   <td width="1%"></td>
   <td width="3%"></td>
   <td width="1%"></td>
-  <td width="32%"><i><b>${esc(e.firstName ? e.lastName + ', ' + e.firstName : e.lastName)}</b></i></td>
-  <td width="5%"><i><b>${birthYear2(e.birthYear)}</b></i></td>
-  <td width="35%"><i><b>${esc(e.clubName || e.clubCode)}</b></i></td>
-  <td width="20%" align="right"><i><b>${esc(e.entryTime ?? "")}</b></i></td>
+  <td width="32%">${esc(e.firstName ? e.lastName + ', ' + e.firstName : e.lastName)}</td>
+  <td width="5%">${birthYear2(e.birthYear)}</td>
+  <td width="35%">${esc(e.clubName || e.clubCode)}</td>
+  <td width="20%" align="right">${esc(e.entryTime ?? "")}</td>
   <td width="1%"></td>
 </tr>`).join('\n')}
 </table>
@@ -272,14 +277,14 @@ ${sorted.map(e => {
   const t = heatListTime(e)
   const ex = e.handicapex ? esc(e.handicapex) : ''
   return `<tr>
-  <td width="2%"><i><b>${ex}</b></i></td>
+  <td width="2%">${ex}</td>
   <td width="1%"></td>
-  <td width="3%" align="right"><i><b>${e.lane}</b></i></td>
+  <td width="3%" align="right">${e.lane}</td>
   <td width="1%"></td>
-  <td width="32%"><i><b>${esc(e.lastName + ', ' + e.firstName)}</b></i></td>
-  <td width="5%"><i><b>${age}</b></i></td>
-  <td width="35%"><i><b>${esc(e.clubName || e.clubCode)}</b></i></td>
-  <td width="20%" align="right"><i><b>${esc(t)}</b></i></td>
+  <td width="32%">${esc(e.lastName + ', ' + e.firstName)}</td>
+  <td width="5%">${age}</td>
+  <td width="35%">${esc(e.clubName || e.clubCode)}</td>
+  <td width="20%" align="right">${esc(t)}</td>
   <td width="1%"></td>
 </tr>`
 }).join('\n')}
@@ -1279,14 +1284,14 @@ ${HR}
 </table>
 <table width=100% border=0 cellspacing=0 cellpadding=0>
 <tr valign=top>
-<td width=2%>${rows.map(e => `<i><b>${e.handicapex ? esc(e.handicapex) : ''}</b></i>`).join('<br>')}<br><br><br></td>
+<td width=2%>${rows.map(e => `${e.handicapex ? esc(e.handicapex) : ''}`).join('<br>')}<br><br><br></td>
 <td width=1%></td>
 <td align=right width=3%></td>
 <td width=1%></td>
-<td width=32%>${rows.map(e => `<i><b>${esc(e.firstName ? e.lastName + ', ' + e.firstName : e.lastName)}</b></i>`).join('<br>')}<br><br><br></td>
-<td width=5%>${rows.map(e => `<i><b>${birthYear2(e.birthYear)}</b></i>`).join('<br>')}</td>
-<td width=35%>${rows.map(e => `<i><b>${esc(e.clubName || e.clubCode)}</b></i>`).join('<br>')}<br><br></td>
-<td align=right width=20%>${rows.map(e => `<i><b>${esc(e.entryTime ?? "")}</b></i>`).join('<br>')}<br><br><br></td>
+<td width=32%>${rows.map(e => `${esc(e.firstName ? e.lastName + ', ' + e.firstName : e.lastName)}`).join('<br>')}<br><br><br></td>
+<td width=5%>${rows.map(e => `${birthYear2(e.birthYear)}`).join('<br>')}</td>
+<td width=35%>${rows.map(e => `${esc(e.clubName || e.clubCode)}`).join('<br>')}<br><br></td>
+<td align=right width=20%>${rows.map(e => `${esc(e.entryTime ?? "")}`).join('<br>')}<br><br><br></td>
 <td width=1%></td>
 </tr>
 </table>\n`
@@ -1301,12 +1306,12 @@ ${HR}
 
       const sorted = [...heat.entries].sort((a, b) => a.lane - b.lane)
 
-      const exceptions = sorted.map(e => `<i><b>${e.handicapex ? esc(e.handicapex) : ''}</b></i>`).join('<br>')
-      const lanes = sorted.map(e => `<i><b>${e.lane}</b></i>`).join('<br>')
-      const names = sorted.map(e => `<i><b>${esc(e.lastName + ', ' + e.firstName)}</b></i>`).join('<br>')
-      const ages  = sorted.map(e => `<i><b>${birthYear2(e.birthYear)}</b></i>`).join('<br>')
-      const clubs = sorted.map(e => `<i><b>${esc(e.clubName || e.clubCode)}</b></i>`).join('<br>')
-      const times = sorted.map(e => `<i><b>${esc(heatListTime(e))}</b></i>`).join('<br>')
+      const exceptions = sorted.map(e => `${e.handicapex ? esc(e.handicapex) : ''}`).join('<br>')
+      const lanes = sorted.map(e => `${e.lane}`).join('<br>')
+      const names = sorted.map(e => `${esc(e.lastName + ', ' + e.firstName)}`).join('<br>')
+      const ages  = sorted.map(e => `${birthYear2(e.birthYear)}`).join('<br>')
+      const clubs = sorted.map(e => `${esc(e.clubName || e.clubCode)}`).join('<br>')
+      const times = sorted.map(e => `${esc(heatListTime(e))}`).join('<br>')
 
       html += `<table width=100% border=0 cellspacing=0 cellpadding=0>
 <tr valign=top>
