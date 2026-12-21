@@ -26,6 +26,18 @@ else
 fi
 
 echo "=== 2. Shutting down old containers and cleaning up ==="
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if command -v systemctl >/dev/null 2>&1; then
+    if systemctl --user is-active --quiet pod-sauvetage-pod.service \
+        container-ubuntu_backend_1.service \
+        container-ubuntu_frontend_1.service 2>/dev/null; then
+        echo "Stopping systemd user service (pod-sauvetage-pod.service)..."
+    fi
+    systemctl --user stop pod-sauvetage-pod.service \
+        container-ubuntu_backend_1.service \
+        container-ubuntu_frontend_1.service 2>/dev/null || true
+fi
+
 podman stop ubuntu_backend_1 ubuntu_frontend_1 2>/dev/null || true
 podman rm ubuntu_backend_1 ubuntu_frontend_1 2>/dev/null || true
 
@@ -96,6 +108,15 @@ podman run -d --pod sauvetage-pod \
 
 echo "=== 8. Cleaning up dangling image layers (RAM/Disk optimization) ==="
 podman image prune -f
+
+if command -v systemctl >/dev/null 2>&1 && [ -f "$HOME/.config/systemd/user/pod-sauvetage-pod.service" ]; then
+    echo "=== 8b. Refreshing systemd user service files ==="
+    (
+        cd "$HOME/.config/systemd/user"
+        podman generate systemd --new --files --name sauvetage-pod >/dev/null
+    )
+    systemctl --user daemon-reload 2>/dev/null || true
+fi
 
 echo "=== 9. Verifying Deployment Status ==="
 sleep 2
