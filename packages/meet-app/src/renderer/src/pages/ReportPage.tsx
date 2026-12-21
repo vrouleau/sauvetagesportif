@@ -336,6 +336,8 @@ interface StartListLaneEvent {
   gender: 'M' | 'F' | 'X' | 'ALL'
   ageMin: number
   ageMax: number | null
+  sessionDate: string
+  scheduledTime: string
   /** Heats that have an entry in this lane */
   heats: Array<{
     heatNumber: number
@@ -391,6 +393,8 @@ function buildLaneData(
         gender: section.gender,
         ageMin: section.ageMin,
         ageMax: section.ageMax,
+        sessionDate: section.sessionDate,
+        scheduledTime: section.scheduledTime,
         heats: laneHeats,
       })
     }
@@ -532,16 +536,17 @@ function generateStartListPdfHtml(
         ? esc(ev.eventName)
         : `${esc(prefix)}, ${esc(ev.eventName)}`
       const ageRange = esc(formatAgeRange(ev.ageMin, ev.ageMax))
+      const dateTimeStr = [ev.sessionDate, ev.scheduledTime].filter(Boolean).join(' - ')
 
       // Always print event header (even if no swimmer in this lane)
       html += `<div class="sl-event">
 <table width="100%" cellspacing="0" cellpadding="0" border="0">
 <tr>
-  <td width="15%"><b>&Eacute;pr. ${ev.eventNumber}${phaseTag(ev.phase)}</b></td>
-  <td width="55%"><b>${evLabel}</b></td>
-  <td width="30%" align="right"><em class="f8">${ageRange}</em></td>
+  <td width="15%">&Eacute;pr. ${ev.eventNumber}${phaseTag(ev.phase)}</td>
+  <td width="55%">${evLabel}</td>
+  <td width="30%" align="right">${ageRange}</td>
 </tr>
-</table>\n`
+${dateTimeStr ? `<tr>\n  <td colspan="3" class="f8">${esc(dateTimeStr)}</td>\n</tr>\n` : ''}</table>\n`
 
       if (ev.heats.length > 0) {
         html += `<table width="100%" cellspacing="0" cellpadding="1" border="0" class="sl-heats">
@@ -560,7 +565,7 @@ function generateStartListPdfHtml(
           const ageStr = (age > 0 && age < 120) ? String(age) : '?'
           html += `<tr class="sl-row">
   <td>${h.heatNumber}/${h.totalHeats}</td>
-  <td><b>${esc(h.lastName + ', ' + h.firstName)}</b></td>
+  <td>${esc(h.lastName + ', ' + h.firstName)}</td>
   <td>${ageStr}</td>
   <td>${esc(h.clubCode)}</td>
   <td align="right">${esc(h.entryTime)}</td>
@@ -585,7 +590,7 @@ function generateStartListPdfHtml(
 BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; color: black; }
 .f8 { font-size: 8pt; }
 body { margin: 0; padding: 0; }
-.sl-event { margin-bottom: 4pt; break-inside: avoid; page-break-inside: avoid; }
+.sl-event { margin-bottom: 12pt; break-inside: avoid; page-break-inside: avoid; }
 .sl-heats { border-collapse: collapse; }
 .sl-heats td { border-bottom: 1px solid #ccc; padding: 1px 3px; }
 .sl-hdr td { border-bottom: 2px solid #333; padding: 1px 3px; }
