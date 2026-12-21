@@ -17,7 +17,7 @@
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
 import { describe, it, expect } from 'vitest'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { filterAthletes, computeVisibleExpansion } from './filterAthletes'
 import type { AthleteListItem } from '../data/api'
 
