@@ -306,8 +306,8 @@ ${sorted.map(e => {
 <head>
 <meta charset="UTF-8">
 <style>
-BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; color: black; }
-.f8 { font-size: 8pt; }
+BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 9pt; color: black; }
+.f8 { font-size: 7.5pt; }
 body { margin: 0; padding: 0; }
 .ev { margin-bottom: 10pt; }
 hr.ev-rule { border: none; border-top: 1px solid black; margin: 2px 0 4px 0; }
@@ -587,8 +587,8 @@ ${dateTimeStr ? `<tr>\n  <td colspan="3" class="f8">${esc(dateTimeStr)}</td>\n</
 <head>
 <meta charset="UTF-8">
 <style>
-BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; color: black; }
-.f8 { font-size: 8pt; }
+BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 9pt; color: black; }
+.f8 { font-size: 7.5pt; }
 body { margin: 0; padding: 0; }
 .sl-event { margin-bottom: 12pt; break-inside: avoid; page-break-inside: avoid; }
 .sl-heats { border-collapse: collapse; }
@@ -677,11 +677,11 @@ function generateCombinedResultsPdfHtml(categories: CombinedResultCategory[]): s
       html += `<tr>
   <td width="5%" align="right" class="cr-rank">${rankStr}</td>
   <td width="1%"></td>
-  <td width="34%"><i><b>${esc(a.lastName + ', ' + a.firstName)}</b></i></td>
-  <td width="5%" align="right"><i><b>${a.age}</b></i></td>
+  <td width="34%">${esc(a.lastName + ', ' + a.firstName)}</td>
+  <td width="5%" align="right">${a.age}</td>
   <td width="3%"></td>
-  <td width="32%"><i><b>${esc(a.clubName)}</b></i></td>
-  <td width="12%" align="right"><b>${a.totalPoints}</b></td>
+  <td width="32%">${esc(a.clubName)}</td>
+  <td width="12%" align="right">${a.totalPoints}</td>
   <td width="8%" align="right">${a.eventCount}</td>
 </tr>\n`
     }
@@ -697,14 +697,14 @@ function generateCombinedResultsPdfHtml(categories: CombinedResultCategory[]): s
 <head>
 <meta charset="UTF-8">
 <style>
-BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; color: black; }
+BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 9pt; color: black; }
 body { margin: 0; padding: 0; }
 .cr-category { margin-bottom: 16pt; }
 .cr-title { font-size: 12pt; font-weight: normal; margin-bottom: 6pt; border-bottom: 1px solid black; padding-bottom: 2pt; }
-.cr-subtitle { font-size: 10pt; margin-bottom: 4pt; }
+.cr-subtitle { font-size: 9pt; margin-bottom: 4pt; }
 .cr-table { border-collapse: collapse; }
 .cr-table td { padding: 1px 2px; }
-.cr-rank { font-size: 10pt; }
+.cr-rank { font-size: 9pt; }
 @page { size: Letter portrait; }
 </style>
 </head>
@@ -750,7 +750,7 @@ ${athletes.map(a => `<tr><td>${esc(a.beachNumber)}</td><td>${esc(a.lastName)}</t
 <head>
 <meta charset="UTF-8">
 <style>
-BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; color: black; }
+BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 9pt; color: black; }
 body { margin: 0; padding: 0; }
 .ev { margin-bottom: 14pt; }
 .ev h3 { font-size: 11pt; margin: 0 0 4pt 0; border-bottom: 1px solid black; padding-bottom: 2pt; }
@@ -799,12 +799,22 @@ function decodeGenderNum(g: number): 'M' | 'F' | 'X' | 'ALL' {
   return 'X'
 }
 
-function generateEntriesByEventPdfHtml(rows: EntryByEventReportRow[], isBeach: boolean, lang: 'fr' | 'en'): string {
+function generateEntriesByEventPdfHtml(
+  rows: EntryByEventReportRow[],
+  isBeach: boolean,
+  lang: 'fr' | 'en',
+  sections: ReportEventSection[] = [],
+): string {
+  const scheduleByEvent = new Map<number, { sessionDate: string; scheduledTime: string }>()
+  for (const s of sections) {
+    scheduleByEvent.set(s.eventId, { sessionDate: s.sessionDate, scheduledTime: s.scheduledTime })
+  }
   // Group rows by event
-  const events = new Map<number, { eventNumber: number; eventName: string; phase: 'Finale' | 'Eliminatoire' | 'Finale directe'; gender: number; ageMin: number; ageMax: number; entries: EntryByEventReportRow[] }>()
+  const events = new Map<number, { eventNumber: number; eventName: string; phase: 'Finale' | 'Eliminatoire' | 'Finale directe'; gender: number; ageMin: number; ageMax: number; sessionDate: string; scheduledTime: string; entries: EntryByEventReportRow[] }>()
 
   for (const row of rows) {
     if (!events.has(row.eventId)) {
+      const sched = scheduleByEvent.get(row.eventId)
       events.set(row.eventId, {
         eventNumber: row.eventNumber,
         eventName: eventDisplayName({ nameFr: row.eventName, nameEn: row.eventNameEn }, lang),
@@ -812,6 +822,8 @@ function generateEntriesByEventPdfHtml(rows: EntryByEventReportRow[], isBeach: b
         gender: row.gender,
         ageMin: row.ageMin,
         ageMax: row.ageMax,
+        sessionDate: sched?.sessionDate ?? '',
+        scheduledTime: sched?.scheduledTime ?? '',
         entries: [],
       })
     }
@@ -828,16 +840,17 @@ function generateEntriesByEventPdfHtml(rows: EntryByEventReportRow[], isBeach: b
       ? esc(ev.eventName ?? '')
       : `${esc(prefix)}, ${esc(ev.eventName ?? '')}`
     const ageRange = esc(formatAgeRange(ev.ageMin, ev.ageMax))
+    const dateTimeStr = [ev.sessionDate, ev.scheduledTime].filter(Boolean).join(' - ')
     const entryCount = ev.entries.length
 
     html += `<div class="ev">
 <table width="100%" cellspacing="0" cellpadding="0" border="0">
 <tr valign="top">
-  <td width="15%"><b>&Eacute;preuve ${ev.eventNumber}${phaseTag(ev.phase)}</b></td>
-  <td width="55%" align="center"><b>${centerName}</b></td>
-  <td width="30%" align="right"><em class="f8">${ageRange}</em></td>
+  <td width="15%">&Eacute;preuve ${ev.eventNumber}${phaseTag(ev.phase)}</td>
+  <td width="55%" align="center">${centerName}</td>
+  <td width="30%" align="right">${ageRange}</td>
 </tr>
-</table>
+${dateTimeStr ? `<tr valign="top">\n  <td colspan="3">${esc(dateTimeStr)}</td>\n</tr>\n` : ''}</table>
 <hr class="ev-rule">
 <table width="100%" cellspacing="0" cellpadding="1" border="0" class="entry-table">
 <tr class="entry-hdr">
@@ -858,13 +871,14 @@ function generateEntriesByEventPdfHtml(rows: EntryByEventReportRow[], isBeach: b
       const entryTimeStr = isBeach ? '' : msToDisplay(e.entryTime)
       const beachNum = isBeach && e.beachNumber ? esc(e.beachNumber) : ''
       const name = e.isRelay ? esc(e.lastName) : esc(e.lastName + ', ' + e.firstName)
+      const catLabel = (e.ageGroupName ?? '').replace(/^-1-(\d+)$/, '-$1').replace(/-\+$/, '+')
 
       html += `<tr>
   <td align="right">${i + 1}.</td>
   ${isBeach ? `<td>${beachNum}</td>` : ''}
-  <td><b>${name}</b></td>
+  <td>${name}</td>
   <td>${age}</td>
-  <td>${esc(e.ageGroupName ?? '')}${e.upCategorized ? ' <b class="up" title="' + esc(tx('Surclassé', 'Up-categorized')) + '">&#8593;</b>' : ''}</td>
+  <td>${esc(catLabel)}${e.upCategorized ? ' <b class="up" title="' + esc(tx('Surclassé', 'Up-categorized')) + '">&#8593;</b>' : ''}</td>
   <td>${esc(e.clubName)}</td>
   ${!isBeach ? `<td align="right">${esc(entryTimeStr)}</td>` : ''}
 </tr>\n`
@@ -880,17 +894,17 @@ function generateEntriesByEventPdfHtml(rows: EntryByEventReportRow[], isBeach: b
 <head>
 <meta charset="UTF-8">
 <style>
-BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; color: black; }
-.f8 { font-size: 8pt; }
+BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 9pt; color: black; }
+.f8 { font-size: 7.5pt; }
 body { margin: 0; padding: 0; }
 .ev { margin-bottom: 14pt; break-inside: avoid; page-break-inside: avoid; }
 hr.ev-rule { border: none; border-top: 1px solid black; margin: 2px 0 4px 0; }
 .entry-table { border-collapse: collapse; }
 .entry-table td { padding: 1px 3px; }
 .entry-hdr td { border-bottom: 2px solid #333; padding: 1px 3px; }
-.entry-count { font-size: 8pt; color: #555; text-align: right; margin-top: 2pt; }
+.entry-count { font-size: 7.5pt; color: #555; text-align: right; margin-top: 2pt; }
 .up { color: #b45309; }
-.legend { font-size: 8pt; color: #555; margin: 0 0 8pt 0; }
+.legend { font-size: 7.5pt; color: #555; margin: 0 0 8pt 0; }
 @page { size: Letter portrait; }
 </style>
 </head>
@@ -945,7 +959,7 @@ function generatePointStandingsGroupHtml(group: PointStandingsGroup): string {
     const rankStr = sameCount === 1 ? `${rank}.` : ''
     rows += `<tr>
   <td align="right" width="4%">${rankStr}</td>
-  <td width="60%"><b>${esc(club.clubName)}</b></td>
+  <td width="60%">${esc(club.clubName)}</td>
   <td width="16%">${esc(club.clubCode)}</td>
   <td width="20%" align="right">${fmtPoints(club.points)}</td>
 </tr>\n`
@@ -970,7 +984,7 @@ function generatePointStandingsPdfHtml(data: PointStandingsData): string {
 <head>
 <meta charset="UTF-8">
 <style>
-BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; color: black; }
+BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 9pt; color: black; }
 body { margin: 0; padding: 0; }
 .ps-group { margin-bottom: 16pt; }
 .ps-group-title { font-weight: bold; margin-bottom: 4pt; }
@@ -1173,8 +1187,8 @@ ${unranked.map(a => resultRow(a, a.status ?? '')).join('\n')}
 <head>
 <meta charset="UTF-8">
 <style>
-BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; color: black; }
-.f8 { font-size: 8pt; }
+BODY, TABLE, TD { font-family: Arial, Helvetica, sans-serif; font-size: 9pt; color: black; }
+.f8 { font-size: 7.5pt; }
 body { margin: 0; padding: 0; }
 .ev { margin-bottom: 14pt; break-inside: avoid; page-break-inside: avoid; }
 hr.ev-rule { border: none; border-top: 1px solid black; margin: 2px 0 2px 0; }
@@ -1184,9 +1198,9 @@ hr.ev-rule { border: none; border-top: 1px solid black; margin: 2px 0 2px 0; }
 .res-hdr td { padding: 2px 3px; }
 .ag-hdr { font-weight: bold; margin: 6pt 0 2pt 0; }
 .unranked { margin-top: 8pt; }
-.dsq-reason { font-style: italic; font-size: 9pt; padding-bottom: 3pt; }
+.dsq-reason { font-style: italic; font-size: 8pt; padding-bottom: 3pt; }
 .relay-legs { width: 100%; border-collapse: collapse; margin-bottom: 2pt; }
-.relay-legs td { font-size: 8.5pt; padding: 0 3px; }
+.relay-legs td { font-size: 7.5pt; padding: 0 3px; }
 .relay-legs td.leg-gap { padding-right: 12pt; }
 @page { size: Letter portrait; }
 </style>
@@ -1378,8 +1392,8 @@ body { background: #6b7280; margin: 0; padding: 16px; }
 <html><head>
 <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
 <STYLE><!--
-BODY,TABLE,TD {font-family: Arial, helvetica; font-style:normal; font-size: 10pt;}
-#f8 {font-family: Arial, helvetica; font-style:normal; font-size: 8pt;}
+BODY,TABLE,TD {font-family: Arial, helvetica; font-style:normal; font-size: 9pt;}
+#f8 {font-family: Arial, helvetica; font-style:normal; font-size: 7.5pt;}
 a { color: inherit; text-decoration: underline; }
 ${printCss}
 ${previewCss}
@@ -1666,7 +1680,7 @@ export default function ReportPage({ refreshKey = 0, meetType = 'POOL' }: { refr
       if (eventIds.length === 0) return
       const rows = await dbApi()?.getEntriesByEvent(eventIds) as EntryByEventReportRow[] | undefined
       const isBeach = meetType === 'BEACH'
-      pdf = generateEntriesByEventPdfHtml(rows ?? [], isBeach, lang)
+      pdf = generateEntriesByEventPdfHtml(rows ?? [], isBeach, lang, sections)
       exported = '' // No HTML export
       hdrInfo = buildPdfHeaderInfo(meetInfo, sections, 'entriesByEvent')
     } else if (reportType === 'pointStandings') {
