@@ -582,8 +582,9 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
       const laneMin = a.lanemin ? parseInt(a.lanemin, 10) : null
       const laneMax = a.lanemax ? parseInt(a.lanemax, 10) : null
       // LENEX SESSION carries the session date in a `date="YYYY-MM-DD"` attribute
-      // (see docs/LENEX_EXPORT_MATRIX.md); store as OLE serial date (Splash format, e.g. "46068.0").
-      const startDate = toOleDate(a.date)
+      // Keep just the date part so it lands as a clean YYYY-MM-DD in swimsession.startdate
+      // (required by Postgres timestamp columns in shared Splash DBs and handled by parseOleDate).
+      const startDate = /^\d{4}-\d{2}-\d{2}/.test(a.date ?? '') ? a.date!.slice(0, 10) : null
       // The session's own pool length, else the meet's, else 50 m (it used to
       // always be 50 m, so a 25 m meet's sessions came in as 50 m).
       const sessCourse = encodeCourse(a.course) ?? encodeCourse(meet.attrs.course) ?? 1
@@ -849,7 +850,7 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
       try {
         stmts.upsertAthlete.run(
           athId, aa.firstname ?? '', aa.lastname ?? '',
-          toOleDate(aa.birthdate), encodeGender(aa.gender),
+          aa.birthdate || null, encodeGender(aa.gender),
           aa.nation ?? '', aa.license || null, clubId, incomingAthleteId
         )
         // Update handicapex if present
@@ -1111,15 +1112,15 @@ function attr(name: string, value: string | number | null | undefined): string {
 }
 
 /**
- * Convert a LENEX time-of-day string ("HH:MM" or "HH:MM:SS") to Splash's OLE
- * Automation sentinel-date float string (2000-01-01 + fraction of day, e.g.
- * "36526.333333333336"). Returns null when absent/blank.
+ * Convert a LENEX time-of-day string ("HH:MM" or "HH:MM:SS") to the
+ * sentinel-date form the swimevent.daytime/duration columns use
+ * ("2000-01-01 HH:MM:00"), matching updateEvent() in db.ts and Postgres timestamp columns.
  */
 function parseLenexDaytimeToStore(v: string | undefined | null): string | null {
   if (!v) return null
-  const m = String(v).match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/)
+  const m = String(v).match(/(\d{1,2}):(\d{2})/)
   if (!m) return null
-  return toOleTime(parseInt(m[1], 10), parseInt(m[2], 10), m[3] ? parseInt(m[3], 10) : 0)
+  return `2000-01-01 ${m[1].padStart(2, '0')}:${m[2]}:00`
 }
 
 // ── ZIP writer (minimal) ──────────────────────────────────────────────────────

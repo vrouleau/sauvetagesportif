@@ -3366,7 +3366,10 @@ function assertBeachHeatsWithinLimit(db: DbBackend, heatIds: number[]): void {
 
 function nowTimeTimestamp(): string {
   const now = new Date()
-  return toOleTime(now.getHours(), now.getMinutes(), now.getSeconds())
+  const hh = String(now.getHours()).padStart(2, '0')
+  const mm = String(now.getMinutes()).padStart(2, '0')
+  const ss = String(now.getSeconds()).padStart(2, '0')
+  return `2000-01-01 ${hh}:${mm}:${ss}`
 }
 
 /** Set swimevent.starttimeeff when the first result is entered for an event (no-op if already set). */
@@ -3385,8 +3388,10 @@ export function setEventStartTimeEff(swimeventId: number, hhmm: string | null): 
   }
   const m = hhmm.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/)
   if (!m) throw new Error(`Invalid time format: ${hhmm}`)
-  const val = toOleTime(parseInt(m[1], 10), parseInt(m[2], 10), m[3] ? parseInt(m[3], 10) : 0)
-  db.prepare(`UPDATE swimevent SET starttimeeff = ? WHERE swimeventid = ?`).run(val, swimeventId)
+  const hh = m[1].padStart(2, '0')
+  const mm = m[2]
+  const ss = m[3] ? m[3].padStart(2, '0') : '00'
+  db.prepare(`UPDATE swimevent SET starttimeeff = ? WHERE swimeventid = ?`).run(`2000-01-01 ${hh}:${mm}:${ss}`, swimeventId)
 }
 
 function _validate(db: DbBackend, where: string, arg: number): void {
