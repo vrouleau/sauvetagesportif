@@ -1117,7 +1117,7 @@ ${provisionalNote ? `<div class="provisional">${esc(provisionalNote)}</div>` : '
       // Splash prints the DSQ reason under the swimmer: "5 - Les activités qui…"
       const reason = a.status === 'DSQ' ? ((reportLang === 'en' ? a.dsqNameEn : undefined) ?? a.dsqName ?? '') : ''
       const reasonRow = reason
-        ? `\n<tr><td></td><td></td><td colspan="4" class="dsq-reason">${esc(a.dsqCode ? `${a.dsqCode} - ${reason}` : reason)}</td></tr>`
+        ? `\n<tr><td></td><td></td><td colspan="4" class="dsq-reason">${a.dsqCode ? `<span class="dsq-code">${esc(a.dsqCode)}&nbsp;-&nbsp;</span>` : ''}${esc(reason)}</td></tr>`
         : ''
       let legsRow = ''
       if (!isBeach && a.relayLegs && a.relayLegs.length > 0) {
@@ -1198,7 +1198,8 @@ hr.ev-rule { border: none; border-top: 1px solid black; margin: 2px 0 2px 0; }
 .res-hdr td { padding: 2px 3px; }
 .ag-hdr { font-weight: bold; margin: 6pt 0 2pt 0; }
 .unranked { margin-top: 8pt; }
-.dsq-reason { font-style: italic; font-size: 8pt; padding-bottom: 3pt; }
+.dsq-reason { font-style: italic; font-size: 8pt; padding-bottom: 3pt; white-space: normal; overflow-wrap: break-word; }
+.dsq-code { white-space: nowrap; }
 .relay-legs { width: 100%; border-collapse: collapse; margin-bottom: 2pt; }
 .relay-legs td { font-size: 7.5pt; padding: 0 3px; }
 .relay-legs td.leg-gap { padding-right: 12pt; }

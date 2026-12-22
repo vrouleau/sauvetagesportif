@@ -246,6 +246,16 @@ export function toOleDate(d: string | null | undefined): string | null {
 }
 
 /**
+ * Convert a time-of-day to Splash's OLE Automation sentinel-date float string
+ * (2000-01-01 = 36526 + fraction of day, e.g. 08:00:00 -> "36526.333333333336").
+ */
+export function toOleTime(hours: number, minutes: number, seconds = 0): string {
+  const sentinelDay = 36526 // Date.UTC(2000, 0, 1) - Date.UTC(1899, 11, 30) in days
+  const frac = (hours * 3600 + minutes * 60 + seconds) / 86400
+  return String(sentinelDay + frac)
+}
+
+/**
  * Extract birth year from a birthdate value that may be:
  * - An ISO date string like "1978-08-23" or "1978-08-23 00:00:00" (from Lenex import)
  * - A numeric string representing an OLE Automation date (days since 1899-12-30) from SMB restore
@@ -3356,10 +3366,7 @@ function assertBeachHeatsWithinLimit(db: DbBackend, heatIds: number[]): void {
 
 function nowTimeTimestamp(): string {
   const now = new Date()
-  const hh = String(now.getHours()).padStart(2, '0')
-  const mm = String(now.getMinutes()).padStart(2, '0')
-  const ss = String(now.getSeconds()).padStart(2, '0')
-  return `2000-01-01 ${hh}:${mm}:${ss}`
+  return toOleTime(now.getHours(), now.getMinutes(), now.getSeconds())
 }
 
 /** Set swimevent.starttimeeff when the first result is entered for an event (no-op if already set). */

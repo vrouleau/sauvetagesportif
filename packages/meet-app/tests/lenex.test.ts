@@ -1374,9 +1374,9 @@ describe('LENEX exporter', () => {
       const row = freshDb.prepare(`SELECT daytime, duration FROM swimevent WHERE swimeventid=1`).get() as {
         daytime: string | null; duration: string | null
       }
-      // Stored back in the "2000-01-01 HH:MM:00" sentinel form getSessions/formatDaytime expect.
-      expect(row.daytime).toContain('09:30')
-      expect(row.duration).toContain('00:15')
+      // Stored back as Splash's OLE Automation sentinel-date float (2000-01-01 = 36526 + frac).
+      expect(row.daytime).toBe(String(36526 + (9 * 3600 + 30 * 60) / 86400))
+      expect(row.duration).toBe(String(36526 + (15 * 60) / 86400))
     } finally {
       freshCleanup()
     }
@@ -1395,8 +1395,8 @@ describe('LENEX exporter', () => {
         daytime: string | null; duration: string | null; internalevent: string | null
       }
       expect(row.internalevent).toBe('T')
-      expect(row.daytime).toContain('10:00')
-      expect(row.duration).toContain('00:30')
+      expect(row.daytime).toBe(String(36526 + (10 * 3600) / 86400))
+      expect(row.duration).toBe(String(36526 + (30 * 60) / 86400))
     } finally {
       freshCleanup()
     }

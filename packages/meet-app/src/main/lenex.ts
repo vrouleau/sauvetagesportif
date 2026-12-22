@@ -25,7 +25,7 @@ import Database from 'better-sqlite3'
 import { loadGeminiKeys, saveGeminiKeys } from './ocrGemini'
 import { setSecret } from './secretStore'
 import { generateBeachNumbers } from './beachNumber'
-import { parseOleDate, toOleDate, nextId, formatDaytime, parseMeetValues, readMeetValuesRaw, serializeMeetValues, fillHeatAgeGroups, setBeachCourse, UPCATEGORY_BIRTHDATES_KEY } from './db'
+import { parseOleDate, toOleDate, toOleTime, nextId, formatDaytime, parseMeetValues, readMeetValuesRaw, serializeMeetValues, fillHeatAgeGroups, setBeachCourse, UPCATEGORY_BIRTHDATES_KEY } from './db'
 import { getSeasonYear, loadAgeGroupRules } from './ageGroupRules'
 import { findSwimstyleIssues, type SwimstyleIssues } from './swimstyleRanges'
 import { readMeetHeader, readMeetValuesDotfile, meetHeaderXml, meetValuesDotfile } from './lenexMeetFields'
@@ -1111,16 +1111,15 @@ function attr(name: string, value: string | number | null | undefined): string {
 }
 
 /**
- * Convert a LENEX time-of-day string ("HH:MM" or "HH:MM:SS") to the SQLite
- * sentinel-date form the swimevent.daytime/duration columns use
- * ("2000-01-01 HH:MM:00"), matching updateEvent() in db.ts. Returns null when
- * absent/blank so a missing attribute stores NULL rather than a bogus time.
+ * Convert a LENEX time-of-day string ("HH:MM" or "HH:MM:SS") to Splash's OLE
+ * Automation sentinel-date float string (2000-01-01 + fraction of day, e.g.
+ * "36526.333333333336"). Returns null when absent/blank.
  */
 function parseLenexDaytimeToStore(v: string | undefined | null): string | null {
   if (!v) return null
-  const m = String(v).match(/(\d{1,2}):(\d{2})/)
+  const m = String(v).match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/)
   if (!m) return null
-  return `2000-01-01 ${m[1].padStart(2, '0')}:${m[2]}:00`
+  return toOleTime(parseInt(m[1], 10), parseInt(m[2], 10), m[3] ? parseInt(m[3], 10) : 0)
 }
 
 // ── ZIP writer (minimal) ──────────────────────────────────────────────────────
