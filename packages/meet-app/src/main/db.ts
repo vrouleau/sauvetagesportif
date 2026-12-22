@@ -505,7 +505,7 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
 
   const heats = db.prepare(`
     SELECT h.heatid, h.heatnumber, h.name, h.racestatus, h.sortcode, h.swimeventid, h.finalcode,
-           COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CAST(ag.agemin AS TEXT) || '-' || CASE WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN '+' ELSE CAST(ag.agemax AS TEXT) END END) AS agname
+           COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CASE WHEN ag.agemin < 0 AND ag.agemax IS NOT NULL AND ag.agemax >= 0 AND ag.agemax < 99 THEN CAST(ag.agemax AS TEXT) || '-' WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN CAST(ag.agemin AS TEXT) || '+' ELSE CAST(ag.agemin AS TEXT) || '-' || CAST(ag.agemax AS TEXT) END END) AS agname
     FROM heat h LEFT JOIN agegroup ag ON h.agegroupid = ag.agegroupid
     WHERE h.swimeventid IN (${eph})
     ORDER BY h.swimeventid, h.sortcode, h.heatnumber
@@ -538,7 +538,7 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
              a.athleteid, a.firstname, a.lastname, a.birthdate, a.nation, a.handicapex,
              a.nameprefix AS beachnumber,
              c.code AS clubcode, c.name AS clubname,
-             COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CAST(ag.agemin AS TEXT) || '-' || CASE WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN '+' ELSE CAST(ag.agemax AS TEXT) END END, '???') AS agegroupname
+             COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CASE WHEN ag.agemin < 0 AND ag.agemax IS NOT NULL AND ag.agemax >= 0 AND ag.agemax < 99 THEN CAST(ag.agemax AS TEXT) || '-' WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN CAST(ag.agemin AS TEXT) || '+' ELSE CAST(ag.agemin AS TEXT) || '-' || CAST(ag.agemax AS TEXT) END END, '???') AS agegroupname
       FROM swimresult r
       JOIN athlete a ON r.athleteid = a.athleteid
       LEFT JOIN club c ON a.clubid = c.clubid
@@ -626,7 +626,7 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
              r.entrytime, r.swimtime, r.reactiontime, r.resultstatus, r.dsqitemid, r.agegroupid,
              r.padtime, r.backuptime1, r.backuptime2, r.backuptime3,
              c.code AS clubcode, c.name AS clubname,
-             COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CAST(ag.agemin AS TEXT) || '-' || CASE WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN '+' ELSE CAST(ag.agemax AS TEXT) END END, '???') AS agegroupname
+             COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CASE WHEN ag.agemin < 0 AND ag.agemax IS NOT NULL AND ag.agemax >= 0 AND ag.agemax < 99 THEN CAST(ag.agemax AS TEXT) || '-' WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN CAST(ag.agemin AS TEXT) || '+' ELSE CAST(ag.agemin AS TEXT) || '-' || CAST(ag.agemax AS TEXT) END END, '???') AS agegroupname
       FROM relay r
       LEFT JOIN club c ON r.clubid = c.clubid
       LEFT JOIN agegroup ag ON r.agegroupid = ag.agegroupid
@@ -734,7 +734,7 @@ export async function getHeatListSessions(injectedDb?: ReturnType<typeof getLoca
     if (!reserveMap.has(eventId)) reserveMap.set(eventId, [])
     reserveMap.get(eventId)!.push(row)
   }
-  const agNameSql = `COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CAST(ag.agemin AS TEXT) || '-' || CASE WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN '+' ELSE CAST(ag.agemax AS TEXT) END END, '???')`
+  const agNameSql = `COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CASE WHEN ag.agemin < 0 AND ag.agemax IS NOT NULL AND ag.agemax >= 0 AND ag.agemax < 99 THEN CAST(ag.agemax AS TEXT) || '-' WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN CAST(ag.agemin AS TEXT) || '+' ELSE CAST(ag.agemin AS TEXT) || '-' || CAST(ag.agemax AS TEXT) END END, '???')`
   const individualEventIds = events.filter(e => (e.relaycount ?? 1) <= 1).map(e => e.swimeventid)
   if (individualEventIds.length > 0) {
     const { clause: iph, params: iphParams } = inClause(individualEventIds)
@@ -997,7 +997,7 @@ export async function getAthletes(): Promise<AthleteRow[]> {
 
   const entries = db.prepare(`
     SELECT r.athleteid, r.swimeventid, r.entrytime, r.agegroupid, r.resultstatus,
-           COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CAST(ag.agemin AS TEXT) || '-' || CASE WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN '+' ELSE CAST(ag.agemax AS TEXT) END END, '???') AS agegroupname,
+           COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CASE WHEN ag.agemin < 0 AND ag.agemax IS NOT NULL AND ag.agemax >= 0 AND ag.agemax < 99 THEN CAST(ag.agemax AS TEXT) || '-' WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN CAST(ag.agemin AS TEXT) || '+' ELSE CAST(ag.agemin AS TEXT) || '-' || CAST(ag.agemax AS TEXT) END END, '???') AS agegroupname,
            e.eventnumber,
            ss.distance, ss.stroke, ss.name AS stylename
     FROM swimresult r
@@ -1346,7 +1346,7 @@ export async function getAvailableRelayTeamsForEvent(eventId: number): Promise<A
   const rows = db.prepare(`
     SELECT r.relayid, r.name AS teamname, r.entrytime,
            c.code AS clubcode, c.name AS clubname,
-           COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CAST(ag.agemin AS TEXT) || '-' || CASE WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN '+' ELSE CAST(ag.agemax AS TEXT) END END, '???') AS agegroupname
+           COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CASE WHEN ag.agemin < 0 AND ag.agemax IS NOT NULL AND ag.agemax >= 0 AND ag.agemax < 99 THEN CAST(ag.agemax AS TEXT) || '-' WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN CAST(ag.agemin AS TEXT) || '+' ELSE CAST(ag.agemin AS TEXT) || '-' || CAST(ag.agemax AS TEXT) END END, '???') AS agegroupname
     FROM relay r
     LEFT JOIN club c ON r.clubid = c.clubid
     LEFT JOIN agegroup ag ON r.agegroupid = ag.agegroupid
@@ -3638,7 +3638,7 @@ export function getFinalCandidates(finalEventId: number, injectedDb?: ReturnType
     SELECT r.swimresultid, r.athleteid, r.swimtime, r.resultstatus, r.agegroupid,
            a.lastname, a.firstname, a.birthdate,
            c.code AS clubcode,
-           COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CAST(ag.agemin AS TEXT) || '-' || CASE WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN '+' ELSE CAST(ag.agemax AS TEXT) END END, '???') AS agegroupname
+           COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CASE WHEN ag.agemin < 0 AND ag.agemax IS NOT NULL AND ag.agemax >= 0 AND ag.agemax < 99 THEN CAST(ag.agemax AS TEXT) || '-' WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN CAST(ag.agemin AS TEXT) || '+' ELSE CAST(ag.agemin AS TEXT) || '-' || CAST(ag.agemax AS TEXT) END END, '???') AS agegroupname
     FROM swimresult r
     JOIN athlete a ON r.athleteid = a.athleteid
     LEFT JOIN club c ON a.clubid = c.clubid
@@ -3712,7 +3712,7 @@ function getFinalCandidatesRelay(
   const prelimTeams = db.prepare(`
     SELECT r.relayid, r.clubid, r.teamnumber, r.name AS teamname, r.swimtime, r.resultstatus, r.agegroupid,
            c.code AS clubcode,
-           COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CAST(ag.agemin AS TEXT) || '-' || CASE WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN '+' ELSE CAST(ag.agemax AS TEXT) END END, '???') AS agegroupname
+           COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CASE WHEN ag.agemin < 0 AND ag.agemax IS NOT NULL AND ag.agemax >= 0 AND ag.agemax < 99 THEN CAST(ag.agemax AS TEXT) || '-' WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN CAST(ag.agemin AS TEXT) || '+' ELSE CAST(ag.agemin AS TEXT) || '-' || CAST(ag.agemax AS TEXT) END END, '???') AS agegroupname
     FROM relay r
     LEFT JOIN club c ON r.clubid = c.clubid
     LEFT JOIN agegroup ag ON r.agegroupid = ag.agegroupid
@@ -4490,7 +4490,7 @@ export function getEntriesByEvent(selectedEventIds: number[]): EntryByEventRow[]
              COALESCE(c.code, '') AS clubCode,
              r.entrytime AS entryTime,
              a.nameprefix AS beachNumber,
-             COALESCE(NULLIF(ag2.name, ''), CASE WHEN ag2.agemin IS NOT NULL THEN CAST(ag2.agemin AS TEXT) || '-' || CASE WHEN ag2.agemax IS NULL OR ag2.agemax < 0 OR ag2.agemax >= 99 THEN '+' ELSE CAST(ag2.agemax AS TEXT) END END, '') AS ageGroupName,
+             COALESCE(NULLIF(ag2.name, ''), CASE WHEN ag2.agemin IS NOT NULL THEN CASE WHEN ag2.agemin < 0 AND ag2.agemax IS NOT NULL AND ag2.agemax >= 0 AND ag2.agemax < 99 THEN CAST(ag2.agemax AS TEXT) || '-' WHEN ag2.agemax IS NULL OR ag2.agemax < 0 OR ag2.agemax >= 99 THEN CAST(ag2.agemin AS TEXT) || '+' ELSE CAST(ag2.agemin AS TEXT) || '-' || CAST(ag2.agemax AS TEXT) END END, '') AS ageGroupName,
              ag2.agemin AS entryAgeMin,
              0 AS isRelay
       FROM swimresult r
@@ -4540,7 +4540,7 @@ export function getEntriesByEvent(selectedEventIds: number[]): EntryByEventRow[]
              COALESCE(c.name, c.code, '') AS clubName,
              COALESCE(c.code, '') AS clubCode,
              r.entrytime AS entryTime,
-             COALESCE(NULLIF(ag2.name, ''), CASE WHEN ag2.agemin IS NOT NULL THEN CAST(ag2.agemin AS TEXT) || '-' || CASE WHEN ag2.agemax IS NULL OR ag2.agemax < 0 OR ag2.agemax >= 99 THEN '+' ELSE CAST(ag2.agemax AS TEXT) END END, '') AS ageGroupName
+             COALESCE(NULLIF(ag2.name, ''), CASE WHEN ag2.agemin IS NOT NULL THEN CASE WHEN ag2.agemin < 0 AND ag2.agemax IS NOT NULL AND ag2.agemax >= 0 AND ag2.agemax < 99 THEN CAST(ag2.agemax AS TEXT) || '-' WHEN ag2.agemax IS NULL OR ag2.agemax < 0 OR ag2.agemax >= 99 THEN CAST(ag2.agemin AS TEXT) || '+' ELSE CAST(ag2.agemin AS TEXT) || '-' || CAST(ag2.agemax AS TEXT) END END, '') AS ageGroupName
       FROM relay r
       JOIN swimevent e ON r.swimeventid = e.swimeventid
       LEFT JOIN swimstyle ss ON e.swimstyleid = ss.swimstyleid

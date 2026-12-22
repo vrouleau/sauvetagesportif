@@ -2117,7 +2117,7 @@ ipcMain.handle('timing:generate-sheets', async (_event, eventIds: number[], lang
     const heats = db.prepare(`
       SELECT e.eventnumber, e.swimeventid, e.swimstyleid, h.heatnumber, h.heatid,
              h.finalcode,
-             COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CAST(ag.agemin AS TEXT) || '-' || CASE WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN '+' ELSE CAST(ag.agemax AS TEXT) END END) AS agname,
+             COALESCE(NULLIF(ag.name, ''), CASE WHEN ag.agemin IS NOT NULL THEN CASE WHEN ag.agemin < 0 AND ag.agemax IS NOT NULL AND ag.agemax >= 0 AND ag.agemax < 99 THEN CAST(ag.agemax AS TEXT) || '-' WHEN ag.agemax IS NULL OR ag.agemax < 0 OR ag.agemax >= 99 THEN CAST(ag.agemin AS TEXT) || '+' ELSE CAST(ag.agemin AS TEXT) || '-' || CAST(ag.agemax AS TEXT) END END) AS agname,
              ss.name as stylename, ss.distance
       FROM heat h
       JOIN swimevent e ON h.swimeventid = e.swimeventid
