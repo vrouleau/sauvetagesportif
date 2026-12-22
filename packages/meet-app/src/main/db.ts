@@ -4668,6 +4668,8 @@ export interface ResultsListAthlete {
   dsqNameEn?: string
   /** Relay team members with individual leg times (populated only when at least one leg time is available). */
   relayLegs?: ResultsListRelayLeg[]
+  /** Individual event split lap times (delta ms per distance), sorted by distance ascending. */
+  splits?: Array<{ distance: number; lapTime: number }>
 }
 
 export interface ResultsListAgeGroup {
@@ -4711,14 +4713,16 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
     clubName: string; swimtime: number; status?: 'DSQ' | 'EXH'; qualCode?: string | null
     dsqCode?: string | null; dsqName?: string | null; dsqNameEn?: string | null
     relayLegs?: ResultsListRelayLeg[]
+    splits?: Array<{ distance: number; lapTime: number }>
   }): void {
     if (r.agegroupId == null) return
     const athlete: ResultsListAthlete = {
       ...(r.status === 'DSQ' && (r.dsqCode || r.dsqName) ? {
         dsqCode: r.dsqCode ?? undefined, dsqName: r.dsqName ?? undefined, dsqNameEn: r.dsqNameEn ?? undefined,
       } : {}),
-      ...(r.qualCode && /^[A-Z]$/.test(r.qualCode) && r.qualCode !== 'R' ? { qualCode: r.qualCode } : {}),
+      ...(r.qualCode && /^[A-Z]$/.test(r.qualCode) ? { qualCode: r.qualCode } : {}),
       ...(r.relayLegs ? { relayLegs: r.relayLegs } : {}),
+      ...(r.splits ? { splits: r.splits } : {}),
       athleteId: r.athleteId,
       lastName: r.lastName,
       firstName: r.firstName,
@@ -4748,11 +4752,18 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
   if (individualEventIds.length > 0) {
     const { clause, params } = inClause(individualEventIds)
     const rows = db.prepare(`
-      SELECT r.swimeventid AS eventId, r.agegroupid AS agegroupId,
+      SELECT r.swimresultid AS resultId, r.swimeventid AS eventId, r.agegroupid AS agegroupId,
              ag.agemin AS ageMin, ag.agemax AS ageMax, ag.sortcode AS sortcode,
              a.athleteid AS athleteId, a.lastname AS lastName, a.firstname AS firstName, a.birthdate,
              COALESCE(c.shortname, c.code, c.name, '') AS clubName,
-             r.swimtime, r.resultstatus AS resultstatus, r.qualcode AS qualcode,
+             r.swimtime, r.resultstatus AS resultstatus,
+             COALESCE(
+               r.qualcode,
+               (SELECT fr.qualcode FROM swimresult fr
+                JOIN swimevent fe ON fe.swimeventid = fr.swimeventid
+                WHERE fe.preveventid = r.swimeventid AND fr.athleteid = r.athleteid AND fr.qualcode IS NOT NULL
+                LIMIT 1)
+             ) AS qualcode,
              d.code AS dsqCode, d.name AS dsqName, d.name_en AS dsqNameEn
       FROM swimresult r
       JOIN athlete a ON r.athleteid = a.athleteid
@@ -4769,18 +4780,43 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
         CASE r.resultstatus WHEN ${RS_DSQ} THEN 2 WHEN ${RS_EXH} THEN 1 ELSE 0 END,
         r.swimtime ASC
     `).all(...params) as Array<{
-      eventId: number; agegroupId: number | null; ageMin: number | null; ageMax: number | null; sortcode: number | null
+      resultId: number; eventId: number; agegroupId: number | null; ageMin: number | null; ageMax: number | null; sortcode: number | null
       athleteId: number; lastName: string | null; firstName: string | null; birthdate: string | number | null
       clubName: string; swimtime: number; resultstatus: number | null; qualcode: string | null
       dsqCode: string | null; dsqName: string | null; dsqNameEn: string | null
     }>
+
+    const splitsByResult = new Map<number, Array<{ distance: number; lapTime: number }>>()
+    const resultIds = rows.map(r => r.resultId)
+    if (resultIds.length > 0) {
+      const { clause: sClause, params: sParams } = inClause(resultIds)
+      const splitRows = db.prepare(`
+        SELECT swimresultid AS resultId, distance, swimtime
+        FROM split
+        WHERE swimresultid IN (${sClause}) AND swimtime IS NOT NULL AND swimtime > 0
+        ORDER BY swimresultid, distance
+      `).all(...sParams) as Array<{ resultId: number; distance: number; swimtime: number }>
+      const prevByResult = new Map<number, number>()
+      for (const sr of splitRows) {
+        const prev = prevByResult.get(sr.resultId) ?? 0
+        const lapTime = sr.swimtime - prev
+        prevByResult.set(sr.resultId, sr.swimtime)
+        if (lapTime <= 0) continue
+        const list = splitsByResult.get(sr.resultId) ?? []
+        list.push({ distance: sr.distance, lapTime })
+        splitsByResult.set(sr.resultId, list)
+      }
+    }
+
     for (const r of rows) {
+      const splits = splitsByResult.get(r.resultId)
       addRow({
         qualCode: r.qualcode, dsqCode: r.dsqCode, dsqName: r.dsqName, dsqNameEn: r.dsqNameEn,
         eventId: r.eventId, agegroupId: r.agegroupId, ageMin: r.ageMin, ageMax: r.ageMax,
         athleteId: r.athleteId, lastName: r.lastName ?? '', firstName: r.firstName ?? '',
         birthYear: parseBirthYear(r.birthdate), clubName: r.clubName ?? '', swimtime: r.swimtime,
         status: r.resultstatus === RS_DSQ ? 'DSQ' : r.resultstatus === RS_EXH ? 'EXH' : undefined,
+        ...(splits && splits.length > 0 ? { splits } : {}),
       })
     }
   }

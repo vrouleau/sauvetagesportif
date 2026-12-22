@@ -1022,6 +1022,7 @@ interface ResultsListAthleteRow {
   dsqName?: string
   dsqNameEn?: string
   relayLegs?: ResultsListRelayLegRow[]
+  splits?: Array<{ distance: number; lapTime: number }>
 }
 
 interface ResultsListAgeGroupRow {
@@ -1097,14 +1098,23 @@ ${provisionalNote ? `<div class="provisional">${esc(provisionalNote)}</div>` : '
       continue
     }
 
+    const splitDistances = isBeach ? [] : [...new Set(
+      [...ageGroups.flatMap(ag => ag.athletes), ...unranked]
+        .flatMap(a => a.splits?.map(sp => sp.distance) ?? [])
+    )].sort((a, b) => a - b)
+    const splitColCount = splitDistances.length
+    const splitHdrCells = splitDistances.map(d => `<td align="right" class="f8 split-col">${d}m</td>`).join('')
+    const totalCols = 6 + splitColCount
+
     html += `<table width="100%" cellspacing="0" cellpadding="1" border="0" class="res-table">
 <tr class="res-hdr">
   <td width="6%" align="right" class="f8">${tx('Rang', 'Rank')}</td>
   <td width="6%" align="right" class="f8">${tx('AN', 'YB')}</td>
-  <td width="38%"></td>
-  <td width="32%"></td>
+  <td width="${splitColCount > 0 ? '26%' : '38%'}"></td>
+  <td width="${splitColCount > 0 ? '20%' : '32%'}"></td>
   <td width="12%" align="right" class="f8">${isBeach ? 'Position' : tx('Temps', 'Time')}</td>
   <td width="6%" align="right" class="f8">Pts</td>
+  ${splitHdrCells}
 </tr>
 </table>
 `
@@ -1117,7 +1127,7 @@ ${provisionalNote ? `<div class="provisional">${esc(provisionalNote)}</div>` : '
       // Splash prints the DSQ reason under the swimmer: "5 - Les activités qui…"
       const reason = a.status === 'DSQ' ? ((reportLang === 'en' ? a.dsqNameEn : undefined) ?? a.dsqName ?? '') : ''
       const reasonRow = reason
-        ? `\n<tr><td></td><td></td><td colspan="4" class="dsq-reason">${a.dsqCode ? `<span class="dsq-code">${esc(a.dsqCode)}&nbsp;-&nbsp;</span>` : ''}${esc(reason)}</td></tr>`
+        ? `\n<tr><td></td><td></td><td colspan="${totalCols - 2}" class="dsq-reason">${a.dsqCode ? `<span class="dsq-code">${esc(a.dsqCode)}&nbsp;-&nbsp;</span>` : ''}${esc(reason)}</td></tr>`
         : ''
       let legsRow = ''
       if (!isBeach && a.relayLegs && a.relayLegs.length > 0) {
@@ -1134,16 +1144,21 @@ ${provisionalNote ? `<div class="provisional">${esc(provisionalNote)}</div>` : '
         for (let i = 0; i < half; i++) {
           rowsHtml.push(`<tr>${legCells(legs[i], true)}${legCells(legs[i + half], false)}</tr>`)
         }
-        legsRow = `\n<tr><td></td><td></td><td colspan="4"><table width="100%" cellspacing="0" cellpadding="0" border="0" class="relay-legs">${rowsHtml.join('')}</table></td></tr>`
+        legsRow = `\n<tr><td></td><td></td><td colspan="${totalCols - 2}"><table width="100%" cellspacing="0" cellpadding="0" border="0" class="relay-legs">${rowsHtml.join('')}</table></td></tr>`
       }
       const qualLabel = !isBeach && a.status !== 'DSQ' && a.qualCode && s.phase !== 'Finale' ? esc(a.qualCode) : ''
+      const splitCells = splitDistances.map(d => {
+        const sp = a.splits?.find(x => x.distance === d)
+        return `<td align="right" class="f8 split-col">${sp ? esc(msToDisplay(sp.lapTime)) : ''}</td>`
+      }).join('')
       return `<tr>
   <td width="6%" align="right">${label}</td>
   <td width="6%" align="right">${an}</td>
-  <td width="38%">${esc(name)}</td>
-  <td width="32%">${esc(a.clubName)}</td>
+  <td width="${splitColCount > 0 ? '26%' : '38%'}">${esc(name)}</td>
+  <td width="${splitColCount > 0 ? '20%' : '32%'}">${esc(a.clubName)}</td>
   <td width="12%" align="right">${esc(value)}</td>
   <td width="6%" align="right">${qualLabel}</td>
+  ${splitCells}
 </tr>${legsRow}${reasonRow}`
     }
 
@@ -1151,7 +1166,7 @@ ${provisionalNote ? `<div class="provisional">${esc(provisionalNote)}</div>` : '
       // Final rounds read "Finale, 15 - 18 ans" like Splash; other rounds just the age range
       // A Final split into several heats (A, B…) gets one heading per letter ("Finale A, 15 - 18 ans");
       // ranks keep counting across them, since the A final outranks the B final (§4.4.2.1).
-      const split = new Set(ag.athletes.map(a => a.qualCode).filter(Boolean)).size > 1
+      const split = s.phase === 'Finale' && new Set(ag.athletes.map(a => a.qualCode).filter(Boolean)).size > 1
       const titleFor = (code?: string): string =>
         (s.phase === 'Finale' ? tx('Finale', 'Final') + (split && code ? ' ' + code : '') + ', ' : '') + formatAgeRange(ag.ageMin, ag.ageMax)
       let rank = 0
@@ -1216,6 +1231,7 @@ hr.ev-rule { border: none; border-top: 1px solid black; margin: 2px 0 2px 0; }
 .relay-legs { width: 100%; border-collapse: collapse; margin-bottom: 2pt; }
 .relay-legs td { font-size: 7.5pt; padding: 0 3px; }
 .relay-legs td.leg-gap { padding-right: 12pt; }
+.split-col { white-space: nowrap; padding-left: 4pt; }
 </style>
 </head>
 <body>
