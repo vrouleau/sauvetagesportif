@@ -1969,17 +1969,14 @@ export function validateImportedEventNumbers(injectedDb?: ReturnType<typeof getL
   const byId = new Map(nonAdmin.map(r => [r.swimeventid, r]))
   const warnings: string[] = []
 
-  // 1. Dangling or mismatched preveventid links
+  // 1. Dangling preveventid links (different eventnumber between prelim and final is valid,
+  // e.g. when finals are moved to a separate session and re-numbered sequentially)
   for (const ev of nonAdmin) {
     const prevId = linkedPrelim(ev.preveventid)
     if (prevId === null) continue
     const prelim = byId.get(prevId)
     if (!prelim) {
       warnings.push(`Event #${ev.eventnumber ?? ev.swimeventid} (id=${ev.swimeventid}) links to missing prelim id=${prevId}`)
-    } else if (ev.eventnumber !== prelim.eventnumber) {
-      warnings.push(
-        `Prelim/Final number mismatch: prelim id=${prelim.swimeventid} is #${prelim.eventnumber}, final id=${ev.swimeventid} is #${ev.eventnumber}`
-      )
     }
   }
 
