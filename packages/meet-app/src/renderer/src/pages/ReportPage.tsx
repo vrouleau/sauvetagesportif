@@ -678,7 +678,7 @@ function generateCombinedResultsPdfHtml(categories: CombinedResultCategory[]): s
   <td width="5%" align="right" class="cr-rank">${rankStr}</td>
   <td width="1%"></td>
   <td width="34%">${esc(a.lastName + ', ' + a.firstName)}</td>
-  <td width="5%" align="right">${a.age}</td>
+  <td width="5%" align="right">${birthYear2(a.birthYear)}</td>
   <td width="3%"></td>
   <td width="32%">${esc(a.clubName)}</td>
   <td width="12%" align="right">${a.totalPoints}</td>
@@ -1136,13 +1136,14 @@ ${provisionalNote ? `<div class="provisional">${esc(provisionalNote)}</div>` : '
         }
         legsRow = `\n<tr><td></td><td></td><td colspan="4"><table width="100%" cellspacing="0" cellpadding="0" border="0" class="relay-legs">${rowsHtml.join('')}</table></td></tr>`
       }
+      const qualLabel = !isBeach && a.status !== 'DSQ' && a.qualCode && s.phase !== 'Finale' ? esc(a.qualCode) : ''
       return `<tr>
   <td width="6%" align="right">${label}</td>
   <td width="6%" align="right">${an}</td>
   <td width="38%">${esc(name)}</td>
   <td width="32%">${esc(a.clubName)}</td>
   <td width="12%" align="right">${esc(value)}</td>
-  <td width="6%" align="right"></td>
+  <td width="6%" align="right">${qualLabel}</td>
 </tr>${legsRow}${reasonRow}`
     }
 
@@ -1154,6 +1155,8 @@ ${provisionalNote ? `<div class="provisional">${esc(provisionalNote)}</div>` : '
       const titleFor = (code?: string): string =>
         (s.phase === 'Finale' ? tx('Finale', 'Final') + (split && code ? ' ' + code : '') + ', ' : '') + formatAgeRange(ag.ageMin, ag.ageMax)
       let rank = 0
+      let rankedCount = 0
+      let lastTime: number | null = null
       let open = false
       let prevCode: string | undefined
       ag.athletes.forEach((a, i) => {
@@ -1166,7 +1169,17 @@ ${provisionalNote ? `<div class="provisional">${esc(provisionalNote)}</div>` : '
         }
         prevCode = a.qualCode
         // A DSQ closes its final without taking a rank ("disq." in French, like Splash)
-        html += (a.status ? resultRow(a, a.status === 'DSQ' ? tx('disq.', 'DSQ') : a.status) : resultRow(a, `${++rank}.`)) + '\n'
+        if (a.status) {
+          html += resultRow(a, a.status === 'DSQ' ? tx('disq.', 'DSQ') : a.status) + '\n'
+        } else {
+          rankedCount++
+          const isTie = lastTime !== null && a.swimtime === lastTime
+          if (!isTie) {
+            rank = rankedCount
+            lastTime = a.swimtime
+          }
+          html += resultRow(a, isTie ? '' : `${rank}.`) + '\n'
+        }
       })
       if (open) html += `</table>\n`
     }
@@ -1203,7 +1216,6 @@ hr.ev-rule { border: none; border-top: 1px solid black; margin: 2px 0 2px 0; }
 .relay-legs { width: 100%; border-collapse: collapse; margin-bottom: 2pt; }
 .relay-legs td { font-size: 7.5pt; padding: 0 3px; }
 .relay-legs td.leg-gap { padding-right: 12pt; }
-@page { size: Letter portrait; }
 </style>
 </head>
 <body>

@@ -4214,6 +4214,7 @@ export interface CombinedResultAthlete {
   lastName: string
   firstName: string
   age: number
+  birthYear: number
   clubName: string
   totalPoints: number
   eventCount: number
@@ -4331,7 +4332,7 @@ export function getCombinedResults(selectedEventIds: number[], injectedDb?: Retu
       // the same swimeventid, so results must be scoped to the age group
       // matching this category, not the whole event.
       const rawResults = db.prepare(`
-        SELECT r.athleteid, r.swimtime, r.resultstatus,
+        SELECT r.athleteid, r.swimtime, r.resultstatus, r.qualcode,
                a.lastname, a.firstname, a.birthdate,
                COALESCE(c.shortname, c.code, c.name, '') AS clubname,
                c.nation AS clubnation, c.region AS clubregion
@@ -4347,52 +4348,72 @@ export function getCombinedResults(selectedEventIds: number[], injectedDb?: Retu
           AND h.racestatus = 5
         ORDER BY CASE WHEN r.qualcode IS NULL THEN 1 ELSE 0 END, r.qualcode ASC, r.swimtime ASC
       `).all(eventId, agegroupId) as Array<{
-        athleteid: number; swimtime: number; resultstatus: number | null
+        athleteid: number; swimtime: number; resultstatus: number | null; qualcode: string | null
         lastname: string; firstname: string; birthdate: string | number | null
         clubname: string; clubnation: string | null; clubregion: string | null
       }>
       const results = rawResults.filter(r => matchesNationRegionFilter(r.clubnation, r.clubregion, ceFilter))
 
-      // Award points based on place
-      let place = 0
-      let lastTime: number | null = null
-      let sameTimeCount = 0
+      const awardAthleteGroup = (groupResults: typeof results, placeOffset = 0): void => {
+        let place = placeOffset
+        let lastTime: number | null = null
 
-      for (let i = 0; i < results.length; i++) {
-        const r = results[i]
+        for (let i = 0; i < groupResults.length; i++) {
+          const r = groupResults[i]
 
-        if (r.swimtime !== lastTime) {
-          place = i + 1
-          sameTimeCount = 1
-          lastTime = r.swimtime
-        } else {
-          sameTimeCount++
+          if (r.swimtime !== lastTime) {
+            place = placeOffset + i + 1
+            lastTime = r.swimtime
+          }
+
+          // Points for this place (0-indexed in the scale)
+          const pts = (place - 1 < pointsScale.length) ? pointsScale[place - 1] : 0
+
+          if (pts > 0) {
+            const existing = athletePoints.get(r.athleteid) ?? { totalPoints: 0, eventCount: 0 }
+            existing.totalPoints += pts
+            existing.eventCount += 1
+            athletePoints.set(r.athleteid, existing)
+          } else {
+            // Still count the event even if 0 points
+            const existing = athletePoints.get(r.athleteid) ?? { totalPoints: 0, eventCount: 0 }
+            existing.eventCount += 1
+            athletePoints.set(r.athleteid, existing)
+          }
+
+          // Store athlete info
+          if (!athleteInfo.has(r.athleteid)) {
+            athleteInfo.set(r.athleteid, {
+              lastName: r.lastname ?? '',
+              firstName: r.firstname ?? '',
+              birthdate: r.birthdate,
+              clubName: r.clubname ?? '',
+            })
+          }
         }
+      }
 
-        // Points for this place (0-indexed in the scale)
-        const pts = (place - 1 < pointsScale.length) ? pointsScale[place - 1] : 0
-
-        if (pts > 0) {
-          const existing = athletePoints.get(r.athleteid) ?? { totalPoints: 0, eventCount: 0 }
-          existing.totalPoints += pts
-          existing.eventCount += 1
-          athletePoints.set(r.athleteid, existing)
-        } else {
-          // Still count the event even if 0 points
-          const existing = athletePoints.get(r.athleteid) ?? { totalPoints: 0, eventCount: 0 }
-          existing.eventCount += 1
-          athletePoints.set(r.athleteid, existing)
+      const qualCodes = [...new Set(rawResults.map(r => r.qualcode).filter((q): q is string => q != null))].sort()
+      if (qualCodes.length > 1) {
+        const seededRows = db.prepare(
+          `SELECT qualcode, COUNT(*) AS c
+           FROM swimresult
+           WHERE swimeventid = ? AND agegroupid = ? AND heatid IS NOT NULL AND qualcode IS NOT NULL
+           GROUP BY qualcode`
+        ).all(eventId, agegroupId) as Array<{ qualcode: string; c: number | string }>
+        const seededByQual = new Map(seededRows.map(s => [s.qualcode, Number(s.c)]))
+        let offset = 0
+        for (const q of qualCodes) {
+          const groupResults = results.filter(r => r.qualcode === q)
+          awardAthleteGroup(groupResults, offset)
+          offset += seededByQual.get(q) ?? groupResults.length
         }
-
-        // Store athlete info
-        if (!athleteInfo.has(r.athleteid)) {
-          athleteInfo.set(r.athleteid, {
-            lastName: r.lastname ?? '',
-            firstName: r.firstname ?? '',
-            birthdate: r.birthdate,
-            clubName: r.clubname ?? '',
-          })
+        const ungrouped = results.filter(r => r.qualcode == null)
+        if (ungrouped.length > 0) {
+          awardAthleteGroup(ungrouped, offset)
         }
+      } else {
+        awardAthleteGroup(results, 0)
       }
     }
 
@@ -4401,12 +4422,14 @@ export function getCombinedResults(selectedEventIds: number[], injectedDb?: Retu
     for (const [athleteId, pts] of athletePoints) {
       if (pts.totalPoints <= 0) continue
       const info = athleteInfo.get(athleteId)!
-      const age = meetYear - parseBirthYear(info.birthdate)
+      const birthYear = parseBirthYear(info.birthdate)
+      const age = meetYear - birthYear
       athletes.push({
         athleteId,
         lastName: info.lastName,
         firstName: info.firstName,
         age,
+        birthYear,
         clubName: info.clubName,
         totalPoints: pts.totalPoints,
         eventCount: pts.eventCount,
@@ -4919,14 +4942,15 @@ function awardPlacePoints(
   pointsScale: number[],
   category: string,
   clubPoints: ClubPointsMap,
+  placeOffset = 0,
 ): void {
-  let place = 0
+  let place = placeOffset
   let lastTime: number | null = null
 
   for (let i = 0; i < results.length; i++) {
     const r = results[i]
     if (r.swimtime !== lastTime) {
-      place = i + 1
+      place = placeOffset + i + 1
       lastTime = r.swimtime
     }
 
@@ -5014,7 +5038,7 @@ export function getPointStandings(selectedEventIds: number[], injectedDb?: Retur
       const { eventId, agegroupId } = resolveToFinal(db, prelimEventId, prelimAgegroupId)
 
       const rawResults = db.prepare(
-        `SELECT r.swimtime, r.resultstatus,
+        `SELECT r.swimtime, r.resultstatus, r.qualcode,
                 COALESCE(c.name, c.code, '') AS clubname,
                 COALESCE(c.code, '') AS clubcode,
                 c.nation AS clubnation, c.region AS clubregion
@@ -5030,13 +5054,34 @@ export function getPointStandings(selectedEventIds: number[], injectedDb?: Retur
            AND h.racestatus = 5
          ORDER BY CASE WHEN r.qualcode IS NULL THEN 1 ELSE 0 END, r.qualcode ASC, r.swimtime ASC`
       ).all(eventId, agegroupId) as Array<{
-        swimtime: number; resultstatus: number | null
+        swimtime: number; resultstatus: number | null; qualcode: string | null
         clubname: string; clubcode: string
         clubnation: string | null; clubregion: string | null
       }>
       const results = rawResults.filter(r => matchesNationRegionFilter(r.clubnation, r.clubregion, psFilter))
 
-      awardPlacePoints(results, pointsScale, categoryName, clubPoints)
+      const qualCodes = [...new Set(rawResults.map(r => r.qualcode).filter((q): q is string => q != null))].sort()
+      if (qualCodes.length > 1) {
+        const seededRows = db.prepare(
+          `SELECT qualcode, COUNT(*) AS c
+           FROM swimresult
+           WHERE swimeventid = ? AND agegroupid = ? AND heatid IS NOT NULL AND qualcode IS NOT NULL
+           GROUP BY qualcode`
+        ).all(eventId, agegroupId) as Array<{ qualcode: string; c: number | string }>
+        const seededByQual = new Map(seededRows.map(s => [s.qualcode, Number(s.c)]))
+        let offset = 0
+        for (const q of qualCodes) {
+          const groupResults = results.filter(r => r.qualcode === q)
+          awardPlacePoints(groupResults, pointsScale, categoryName, clubPoints, offset)
+          offset += seededByQual.get(q) ?? groupResults.length
+        }
+        const ungrouped = results.filter(r => r.qualcode == null)
+        if (ungrouped.length > 0) {
+          awardPlacePoints(ungrouped, pointsScale, categoryName, clubPoints, offset)
+        }
+      } else {
+        awardPlacePoints(results, pointsScale, categoryName, clubPoints)
+      }
     }
   }
 
