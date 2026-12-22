@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.11] - 2026-12-22
+
+### 🐛 Bug Fixes
+
+- OLE serial dates, Splash scoring parity, results list splits/qual codes, and Heure eff. editor (#229) (`4e65cf2`)
+- format open-ended SQL age group labels as 10- and 19+ (`7516c4e`)
+- stop systemd user pod service before recreating sauvetage-pod (`2ee915a`)
+
 ## [0.7.10] - 2026-12-21
 
 ### 🐛 Bug Fixes
