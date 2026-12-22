@@ -28,12 +28,11 @@ fi
 echo "=== 2. Shutting down old containers and cleaning up ==="
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 if command -v systemctl >/dev/null 2>&1; then
-    if systemctl --user is-active --quiet pod-sauvetage-pod.service \
-        container-ubuntu_backend_1.service \
-        container-ubuntu_frontend_1.service 2>/dev/null; then
-        echo "Stopping systemd user service (pod-sauvetage-pod.service)..."
-    fi
-    systemctl --user stop pod-sauvetage-pod.service \
+    echo "Stopping systemd user services (Quadlet / legacy)..."
+    systemctl --user stop sauvetage-pod-pod.service \
+        ubuntu_backend_1.service \
+        ubuntu_frontend_1.service \
+        pod-sauvetage-pod.service \
         container-ubuntu_backend_1.service \
         container-ubuntu_frontend_1.service 2>/dev/null || true
 fi
@@ -109,13 +108,88 @@ podman run -d --pod sauvetage-pod \
 echo "=== 8. Cleaning up dangling image layers (RAM/Disk optimization) ==="
 podman image prune -f
 
-if command -v systemctl >/dev/null 2>&1 && [ -f "$HOME/.config/systemd/user/pod-sauvetage-pod.service" ]; then
-    echo "=== 8b. Refreshing systemd user service files ==="
-    (
-        cd "$HOME/.config/systemd/user"
-        podman generate systemd --new --files --name sauvetage-pod >/dev/null
-    )
+if command -v systemctl >/dev/null 2>&1; then
+    QUADLET_DIR="$HOME/.config/containers/systemd"
+    LEGACY_DIR="$HOME/.config/systemd/user"
+    mkdir -p "$QUADLET_DIR"
+
+    # Remove legacy `podman generate systemd` unit files if present
+    if [ -f "$LEGACY_DIR/pod-sauvetage-pod.service" ]; then
+        echo "=== 8b. Removing legacy podman-generate-systemd units ==="
+        systemctl --user disable pod-sauvetage-pod.service 2>/dev/null || true
+        rm -f "$LEGACY_DIR/pod-sauvetage-pod.service" \
+              "$LEGACY_DIR/container-ubuntu_backend_1.service" \
+              "$LEGACY_DIR/container-ubuntu_frontend_1.service"
+    fi
+
+    echo "=== 8b. Writing Podman Quadlet units to $QUADLET_DIR ==="
+    ENV_LINE=""
+    if [ -n "$ENV_FILE" ]; then
+        ABS_ENV_FILE="$(cd "$(dirname "$ENV_FILE")" && pwd)/$(basename "$ENV_FILE")"
+        ENV_LINE="EnvironmentFile=$ABS_ENV_FILE"
+    fi
+
+    cat > "$QUADLET_DIR/sauvetage-pod.pod" <<EOF
+[Unit]
+Description=Sauvetage Sportif Pod
+After=network-online.target
+Wants=network-online.target
+
+[Pod]
+PodName=sauvetage-pod
+PublishPort=80:80
+AddHost=backend:127.0.0.1
+
+[Install]
+WantedBy=default.target
+EOF
+
+    cat > "$QUADLET_DIR/ubuntu_backend_1.container" <<EOF
+[Unit]
+Description=Sauvetage Sportif Backend
+After=sauvetage-pod-pod.service
+
+[Container]
+ContainerName=ubuntu_backend_1
+Image=ghcr.io/vrouleau/sauvetagesportif/team-backend:latest
+Pod=sauvetage-pod.pod
+Volume=appdata:/app/data:Z
+Environment=RESEND_FROM_EMAIL=noreply@example.com
+Environment=APP_BASE_URL=http://localhost
+${ENV_LINE}
+
+[Service]
+Restart=always
+EOF
+
+    NGINX_QUADLET_VOLUME=""
+    if [ -f "$SCRIPT_DIR/nginx-default.conf" ]; then
+        NGINX_QUADLET_VOLUME="Volume=$SCRIPT_DIR/nginx-default.conf:/etc/nginx/conf.d/default.conf:ro,Z"
+    fi
+
+    cat > "$QUADLET_DIR/ubuntu_frontend_1.container" <<EOF
+[Unit]
+Description=Sauvetage Sportif Frontend
+After=ubuntu_backend_1.service
+Wants=ubuntu_backend_1.service
+
+[Container]
+ContainerName=ubuntu_frontend_1
+Image=ghcr.io/vrouleau/sauvetagesportif/team-frontend:latest
+Pod=sauvetage-pod.pod
+${NGINX_QUADLET_VOLUME}
+${ENV_LINE}
+
+[Service]
+Restart=always
+EOF
+
     systemctl --user daemon-reload 2>/dev/null || true
+    # Stop manually started containers and hand control over to Quadlet/systemd
+    podman stop ubuntu_backend_1 ubuntu_frontend_1 2>/dev/null || true
+    podman rm ubuntu_backend_1 ubuntu_frontend_1 2>/dev/null || true
+    podman pod rm -f sauvetage-pod 2>/dev/null || true
+    systemctl --user start sauvetage-pod-pod.service 2>/dev/null || true
 fi
 
 echo "=== 9. Verifying Deployment Status ==="

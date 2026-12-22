@@ -243,26 +243,27 @@ then re-run `cd ~ && bash podman_restartmeet.sh`.
 
 ---
 
-## 8. Register the Debian Startup Service (`systemd --user`)
+## 8. Verify the Startup Service (Podman Quadlets / `systemd --user`)
+
+`scripts/podman_restartmeet.sh` automatically writes Podman **Quadlet** unit
+files to `~/.config/containers/systemd/` (`sauvetage-pod.pod`,
+`ubuntu_backend_1.container`, `ubuntu_frontend_1.container`), reloads
+`systemd --user`, and starts `sauvetage-pod-pod.service` (migrating away from
+the deprecated `podman generate systemd` units if present).
+
+Because `sauvetage-pod.pod` includes `[Install] WantedBy=default.target`,
+`systemd --user daemon-reload` enables it on boot automatically:
 
 ```bash
-mkdir -p ~/.config/systemd/user/
-cd ~/.config/systemd/user/
-podman generate systemd --new --files --name sauvetage-pod
-
-systemctl --user daemon-reload
-systemctl --user enable pod-sauvetage-pod.service
-systemctl --user is-enabled pod-sauvetage-pod.service   # should print: enabled
+systemctl --user status sauvetage-pod-pod.service
+systemctl --user list-unit-files 'sauvetage-pod*' 'ubuntu_*'
 ```
 
 > **Whenever you update `.env` or redeploy:**
 > ```bash
-> systemctl --user stop pod-sauvetage-pod.service
 > cd ~ && bash podman_restartmeet.sh
-> cd ~/.config/systemd/user/ && podman generate systemd --new --files --name sauvetage-pod
-> systemctl --user daemon-reload
-> systemctl --user enable pod-sauvetage-pod.service
 > ```
+> (No manual `podman generate systemd` step is needed.)
 
 ---
 

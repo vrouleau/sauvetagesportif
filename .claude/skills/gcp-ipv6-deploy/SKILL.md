@@ -120,18 +120,16 @@ double quotes on PowerShell — substitute the literal Linux username.)*
    `-v /home/<USER>/nginx-default.conf:/etc/nginx/conf.d/default.conf:ro,Z` on
    `ubuntu_frontend_1` in `~/podman_restartmeet.sh`, and re-run the script.
 
-## Step 7: Register systemd User Startup Service
+## Step 7: Verify systemd User Startup Service (Quadlets)
 
-```bash
-mkdir -p ~/.config/systemd/user/
-cd ~/.config/systemd/user/
-podman generate systemd --new --files --name sauvetage-pod
-systemctl --user daemon-reload
-systemctl --user enable pod-sauvetage-pod.service
-```
+`podman_restartmeet.sh` writes Podman **Quadlet** units to
+`~/.config/containers/systemd/` (`sauvetage-pod.pod`,
+`ubuntu_backend_1.container`, `ubuntu_frontend_1.container`), removes any legacy
+`podman generate systemd` files, runs `systemctl --user daemon-reload`, and
+starts `sauvetage-pod-pod.service`.
 
-Whenever `.env` or `podman_restartmeet.sh` changes, stop the service, re-run
-`podman_restartmeet.sh`, and re-run `podman generate systemd --new --files --name sauvetage-pod && systemctl --user daemon-reload`.
+Whenever `.env` or `podman_restartmeet.sh` changes, simply re-run
+`cd ~ && bash podman_restartmeet.sh`.
 
 ## Step 8: Verification Checklist
 
