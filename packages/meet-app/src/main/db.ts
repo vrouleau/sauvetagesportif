@@ -3376,6 +3376,19 @@ export function ensureEventStartTimeEff(db: DbBackend, swimeventId: number): voi
   ).run(nowTimeTimestamp(), swimeventId)
 }
 
+/** Manually set or clear swimevent.starttimeeff (HH:MM string or null to clear). */
+export function setEventStartTimeEff(swimeventId: number, hhmm: string | null): void {
+  const db = getLocalDb()
+  if (!hhmm || !hhmm.trim()) {
+    db.prepare(`UPDATE swimevent SET starttimeeff = NULL WHERE swimeventid = ?`).run(swimeventId)
+    return
+  }
+  const m = hhmm.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/)
+  if (!m) throw new Error(`Invalid time format: ${hhmm}`)
+  const val = toOleTime(parseInt(m[1], 10), parseInt(m[2], 10), m[3] ? parseInt(m[3], 10) : 0)
+  db.prepare(`UPDATE swimevent SET starttimeeff = ? WHERE swimeventid = ?`).run(val, swimeventId)
+}
+
 function _validate(db: DbBackend, where: string, arg: number): void {
   const ids = (db.prepare(`SELECT heatid FROM heat WHERE ${where} AND racestatus != 5`).all(arg) as Array<{ heatid: number }>)
     .map(r => r.heatid)

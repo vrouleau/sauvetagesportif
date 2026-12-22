@@ -37,7 +37,7 @@ import { resolveMatchingAge, getSeasonYear } from './ageGroupRules'
 import {
   getHeatListSessions, getSessions, getAthletes,
   saveResult,
-  ensureEventStartTimeEff,
+  ensureEventStartTimeEff, setEventStartTimeEff,
   removeFromHeat, assignToHeatLane, swapLanes, addLateEntry,
   pickAgeGroupForAthlete, athleteMatchingAge, upCategoryAllowed, listOffCategoryEntries,
   saveRelayResult, saveBackupTimes, removeRelayFromHeat, assignRelayToHeatLane, swapRelayLanes,
@@ -279,6 +279,11 @@ ipcMain.handle('db:duplicate-event', (_event, sourceEventId: number, targetSessi
 ipcMain.handle('db:update-event', (_event, eventId: number, data: EventUpdate) =>
   updateEvent(eventId, data).then(() => ({ ok: true }))
 )
+
+ipcMain.handle('db:set-event-start-time-eff', (_event, eventId: number, time: string | null) => {
+  setEventStartTimeEff(eventId, time)
+  return { ok: true }
+})
 
 ipcMain.handle('db:create-age-group', (
   _event,
