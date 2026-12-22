@@ -448,6 +448,43 @@ describe.each(BACKENDS)('combinedEvents [%s]', (kind) => {
     })
   })
 
+  describe('10 ans et moins open-bottom agemin=-1 matching', () => {
+    it('includes agemin=-1 events in both getCombinedResults and getPointStandings', () => {
+      db.exec(`
+        INSERT INTO swimsession (swimsessionid, sessionnumber, name) VALUES (1, 1, 'S1');
+        INSERT INTO swimstyle (swimstyleid, name, distance, stroke, relaycount) VALUES
+          (500, '50m Obstacles', 50, 1, 1);
+        INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round) VALUES
+          (1, 1, 500, 1, 0, 1);
+        INSERT INTO agegroup (agegroupid, swimeventid, agemin, agemax, gender, sortcode) VALUES
+          (1, 1, -1, 10, 0, 1);
+        INSERT INTO heat (heatid, swimeventid, heatnumber, racestatus) VALUES
+          (1, 1, 1, 5);
+        INSERT INTO club (clubid, name, code, nation, region) VALUES
+          (1, 'Club A', 'AAA', 'CAN', 'QC'),
+          (2, 'Club B', 'BBB', 'CAN', 'QC');
+        INSERT INTO athlete (athleteid, firstname, lastname, birthdate, gender, clubid) VALUES
+          (1, 'Mia', 'One', '2017-01-01', 2, 1),
+          (2, 'Leo', 'Two', '2017-01-01', 1, 2);
+        INSERT INTO swimresult (swimresultid, swimeventid, agegroupid, heatid, athleteid, lane, swimtime) VALUES
+          (1, 1, 1, 1, 1, 1, 60000),
+          (2, 1, 1, 1, 2, 2, 65000);
+      `)
+
+      const categories = getCombinedResults([1], db)
+      const u10 = categories.find(c => c.name.includes('10 ans et moins') && c.name.includes('filles et garçons'))
+      expect(u10).toBeDefined()
+      expect(u10!.athletes.map(a => a.firstName)).toEqual(['Mia', 'Leo'])
+      expect(u10!.athletes[0].totalPoints).toBe(20)
+      expect(u10!.athletes[1].totalPoints).toBe(18)
+
+      const { clubs } = getPointStandings([1], db)
+      const byCode = new Map(clubs.map(c => [c.clubCode, c.totalPoints]))
+      expect(byCode.get('AAA')).toBe(20)
+      expect(byCode.get('BBB')).toBe(18)
+    })
+  })
+
   it('includes gender=0 (ALL) individual events for 15-18 and 19+ in COMBINEDEVENTS, getCombinedResults, and getPointStandings', () => {
     db.exec(`
       INSERT INTO swimsession (swimsessionid, sessionnumber, name) VALUES (1, 1, 'S1');
