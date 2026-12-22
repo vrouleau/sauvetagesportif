@@ -893,7 +893,43 @@ describe('LENEX importer', () => {
     try {
       importLenex(lxfPath, db)
       const row = db.prepare(`SELECT startdate FROM swimsession WHERE sessionnumber=1`).get() as { startdate: string | null }
-      expect(row.startdate).toBe('2026-12-31')
+      expect(row.startdate).toBe('46387.0')
+    } finally {
+      try { unlinkSync(lxfPath) } catch {}
+    }
+  })
+
+  it('imports athlete birthdate as an OLE serial date string (Splash format)', () => {
+    const lxfPath = join(tmpdir(), `test-ath-birthdate-${Date.now()}.lxf`)
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<LENEX version="3.0">
+  <MEETS>
+    <MEET name="Test Meet" city="Test City" nation="CAN" course="LCM">
+      <SESSIONS>
+        <SESSION number="1" name="Samedi" date="2026-02-15">
+          <EVENTS>
+            <EVENT eventid="1" number="1" gender="M" round="TIM">
+              <SWIMSTYLE swimstyleid="500" distance="50" relaycount="1" name="Test Style" />
+            </EVENT>
+          </EVENTS>
+        </SESSION>
+      </SESSIONS>
+      <CLUBS>
+        <CLUB name="Club Test" code="TST" nation="CAN">
+          <ATHLETES>
+            <ATHLETE athleteid="10" firstname="Jean" lastname="Test" birthdate="2005-05-03" gender="M" />
+          </ATHLETES>
+        </CLUB>
+      </CLUBS>
+    </MEET>
+  </MEETS>
+</LENEX>`
+    writeZipSingleEntry(lxfPath, 'meet.lef', xml)
+
+    try {
+      importLenex(lxfPath, db)
+      const row = db.prepare(`SELECT birthdate FROM athlete WHERE firstname='Jean'`).get() as { birthdate: string | null }
+      expect(row.birthdate).toBe('38475.0')
     } finally {
       try { unlinkSync(lxfPath) } catch {}
     }

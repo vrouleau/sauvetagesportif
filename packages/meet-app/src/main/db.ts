@@ -223,6 +223,29 @@ export function parseOleDate(d: string | number | Date | null): string | undefin
 }
 
 /**
+ * Convert an ISO date string (YYYY-MM-DD...) to Splash's OLE Automation serial
+ * date string (days since 1899-12-30, e.g. "46068.0"). If the value is already
+ * a positive numeric OLE serial string, it is preserved as-is.
+ */
+export function toOleDate(d: string | null | undefined): string | null {
+  if (d == null) return null
+  const str = String(d).trim()
+  if (!str) return null
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(str)
+  if (m) {
+    const y = Number(m[1])
+    const mo = Number(m[2]) - 1
+    const day = Number(m[3])
+    const ms = Date.UTC(y, mo, day)
+    const days = (ms - OLE_EPOCH_MS) / 86400000
+    return days.toFixed(1)
+  }
+  const num = parseFloat(str)
+  if (!isNaN(num) && num > 0 && num < 200000) return str
+  return null
+}
+
+/**
  * Extract birth year from a birthdate value that may be:
  * - An ISO date string like "1978-08-23" or "1978-08-23 00:00:00" (from Lenex import)
  * - A numeric string representing an OLE Automation date (days since 1899-12-30) from SMB restore

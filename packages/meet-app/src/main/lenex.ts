@@ -25,7 +25,7 @@ import Database from 'better-sqlite3'
 import { loadGeminiKeys, saveGeminiKeys } from './ocrGemini'
 import { setSecret } from './secretStore'
 import { generateBeachNumbers } from './beachNumber'
-import { parseOleDate, nextId, formatDaytime, parseMeetValues, readMeetValuesRaw, serializeMeetValues, fillHeatAgeGroups, setBeachCourse, UPCATEGORY_BIRTHDATES_KEY } from './db'
+import { parseOleDate, toOleDate, nextId, formatDaytime, parseMeetValues, readMeetValuesRaw, serializeMeetValues, fillHeatAgeGroups, setBeachCourse, UPCATEGORY_BIRTHDATES_KEY } from './db'
 import { getSeasonYear, loadAgeGroupRules } from './ageGroupRules'
 import { findSwimstyleIssues, type SwimstyleIssues } from './swimstyleRanges'
 import { readMeetHeader, readMeetValuesDotfile, meetHeaderXml, meetValuesDotfile } from './lenexMeetFields'
@@ -582,9 +582,8 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
       const laneMin = a.lanemin ? parseInt(a.lanemin, 10) : null
       const laneMax = a.lanemax ? parseInt(a.lanemax, 10) : null
       // LENEX SESSION carries the session date in a `date="YYYY-MM-DD"` attribute
-      // (see docs/LENEX_EXPORT_MATRIX.md); keep just the date part so it lands as a
-      // clean YYYY-MM-DD in swimsession.startdate (what getSessions/parseOleDate expect).
-      const startDate = /^\d{4}-\d{2}-\d{2}/.test(a.date ?? '') ? a.date!.slice(0, 10) : null
+      // (see docs/LENEX_EXPORT_MATRIX.md); store as OLE serial date (Splash format, e.g. "46068.0").
+      const startDate = toOleDate(a.date)
       // The session's own pool length, else the meet's, else 50 m (it used to
       // always be 50 m, so a 25 m meet's sessions came in as 50 m).
       const sessCourse = encodeCourse(a.course) ?? encodeCourse(meet.attrs.course) ?? 1
@@ -850,7 +849,7 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
       try {
         stmts.upsertAthlete.run(
           athId, aa.firstname ?? '', aa.lastname ?? '',
-          aa.birthdate || null, encodeGender(aa.gender),
+          toOleDate(aa.birthdate), encodeGender(aa.gender),
           aa.nation ?? '', aa.license || null, clubId, incomingAthleteId
         )
         // Update handicapex if present
