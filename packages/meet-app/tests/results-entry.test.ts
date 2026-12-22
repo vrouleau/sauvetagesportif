@@ -165,7 +165,7 @@ describe.each(BACKENDS)('saveResult / getHeatListSessions backend parity [%s]', 
       // First entered result sets starttimeeff
       await saveResult(1, '1:05.43', null, null, undefined, null, db)
       const firstRow = db.prepare(`SELECT starttimeeff FROM swimevent WHERE swimeventid = 1`).get() as { starttimeeff: string }
-      expect(firstRow.starttimeeff).toMatch(/^2000-01-01 \d{2}:\d{2}:\d{2}$/)
+      expect(firstRow.starttimeeff).toMatch(/^36526\.\d+$/)
 
       // Subsequent result does not overwrite starttimeeff
       db.prepare(`UPDATE swimevent SET starttimeeff = '2000-01-01 08:11:00' WHERE swimeventid = 1`).run()
