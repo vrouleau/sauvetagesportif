@@ -1781,7 +1781,7 @@ function buildHeaderTemplate(h: PdfHeaderInfo): string {
 function buildFooterTemplate(h: PdfHeaderInfo): string {
   return `<div style="width:100%;font-family:Arial,Helvetica,sans-serif;font-size:8pt;` +
     `display:flex;justify-content:space-between;padding:0 0.6in;box-sizing:border-box">` +
-    `<span>SauvetageMeet</span><span></span><span>${escHtml(h.today)}</span></div>`
+    `<span>SauvetageMeet v${escHtml(app.getVersion())}</span><span></span><span>${escHtml(h.today)}</span></div>`
 }
 
 async function htmlToPdfBuffer(html: string, h: PdfHeaderInfo): Promise<Buffer> {
