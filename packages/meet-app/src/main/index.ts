@@ -37,7 +37,7 @@ import { resolveMatchingAge, getSeasonYear } from './ageGroupRules'
 import {
   getHeatListSessions, getSessions, getAthletes,
   saveResult,
-  ensureEventStartTimeEff,
+  ensureEventStartTimeEff, setEventStartTimeEff,
   removeFromHeat, assignToHeatLane, swapLanes, addLateEntry,
   pickAgeGroupForAthlete, athleteMatchingAge, upCategoryAllowed, listOffCategoryEntries,
   saveRelayResult, saveBackupTimes, removeRelayFromHeat, assignRelayToHeatLane, swapRelayLanes,
@@ -279,6 +279,11 @@ ipcMain.handle('db:duplicate-event', (_event, sourceEventId: number, targetSessi
 ipcMain.handle('db:update-event', (_event, eventId: number, data: EventUpdate) =>
   updateEvent(eventId, data).then(() => ({ ok: true }))
 )
+
+ipcMain.handle('db:set-event-start-time-eff', (_event, eventId: number, time: string | null) => {
+  setEventStartTimeEff(eventId, time)
+  return { ok: true }
+})
 
 ipcMain.handle('db:create-age-group', (
   _event,
@@ -1781,7 +1786,7 @@ function buildHeaderTemplate(h: PdfHeaderInfo): string {
 function buildFooterTemplate(h: PdfHeaderInfo): string {
   return `<div style="width:100%;font-family:Arial,Helvetica,sans-serif;font-size:8pt;` +
     `display:flex;justify-content:space-between;padding:0 0.6in;box-sizing:border-box">` +
-    `<span>SauvetageMeet</span><span></span><span>${escHtml(h.today)}</span></div>`
+    `<span>SauvetageMeet v${escHtml(app.getVersion())}</span><span></span><span>${escHtml(h.today)}</span></div>`
 }
 
 async function htmlToPdfBuffer(html: string, h: PdfHeaderInfo): Promise<Buffer> {

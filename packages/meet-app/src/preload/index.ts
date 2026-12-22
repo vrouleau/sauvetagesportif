@@ -110,6 +110,8 @@ const api = {
       ipcRenderer.invoke('db:duplicate-event', sourceEventId, targetSessionId),
     updateEvent: (eventId: number, data: unknown) =>
       ipcRenderer.invoke('db:update-event', eventId, data),
+    setEventStartTimeEff: (eventId: number, time: string | null) =>
+      ipcRenderer.invoke('db:set-event-start-time-eff', eventId, time),
     createAgeGroup: (
       eventId: number, name: string,
       minAge: number, maxAge: number | null, gender: string,

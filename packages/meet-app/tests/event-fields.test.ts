@@ -168,7 +168,7 @@ describe('Event field round-trip (getSessions <-> updateEvent)', () => {
     expect(remaining).toHaveLength(0)
   })
 
-  it('validateImportedEventNumbers warns on duplicates, mismatches, and dangling preveventid', async () => {
+  it('validateImportedEventNumbers warns on duplicates and dangling preveventid (not prelim/final number differences)', async () => {
     // Valid meet has no warnings
     expect(validateImportedEventNumbers(db)).toEqual([])
 
@@ -177,11 +177,11 @@ describe('Event field round-trip (getSessions <-> updateEvent)', () => {
     db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent, preveventid) VALUES (4, 1, 1, 1, 1, 9, 3, 'F', 1)`)
     expect(validateImportedEventNumbers(db)).toEqual([])
 
-    // Mismatched final number + duplicate unrelated #2 + dangling preveventid=999
+    // Different final number is valid + duplicate unrelated #2 + dangling preveventid=999
     db.exec(`UPDATE swimevent SET eventnumber=2 WHERE swimeventid=4`)
     db.exec(`INSERT INTO swimevent (swimeventid, swimsessionid, swimstyleid, eventnumber, gender, round, sortcode, internalevent, preveventid) VALUES (5, 1, 1, 3, 1, 9, 4, 'F', 999)`)
     const warnings = validateImportedEventNumbers(db)
-    expect(warnings.some(w => w.includes('Prelim/Final number mismatch'))).toBe(true)
+    expect(warnings.some(w => w.includes('Prelim/Final number mismatch'))).toBe(false)
     expect(warnings.some(w => w.includes('Duplicate event number #2'))).toBe(true)
     expect(warnings.some(w => w.includes('missing prelim id=999'))).toBe(true)
   })

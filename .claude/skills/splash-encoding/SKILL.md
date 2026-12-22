@@ -15,6 +15,7 @@ meet-app stores every Splash column **the way Splash does** — Splash reads our
 | `swimevent.round` (team-app) | own codes: `1`=PRE, `2`=SEM, `4`=FIN, `5`=TIM. Shared EventsPage sends LENEX names; each backend maps. |
 | Gender | `0`=All (individual only), `1`=M, `2`=F, `3`=Mixed (relay only) |
 | Times | INTEGER ms (`0` = no time, same as NULL) |
+| Dates / timestamps | **`.smb` (GBIN / SQLite restored from `.smb`)** stores OLE Automation serial floats (`46144.0`, `36526.541…`). **PostgreSQL (`splash-pg-schema.sql`)** uses native `timestamp` columns — Splash rejects OLE floats there and expects ISO strings (`YYYY-MM-DD`, `2000-01-01 HH:MM:00`). Always **write ISO** (`parseOleDate` / `formatDaytime` accept both on read). |
 | Boolean | CHAR(1) `'T'`/`'F'` |
 | `agegroup.agemax` | `99` or `-1` both = Open; meet-app writes `-1`, never NULL |
 | `swimevent.preveventid` | "no linked prelim" = `-1` |

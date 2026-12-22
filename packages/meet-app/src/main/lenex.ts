@@ -25,7 +25,7 @@ import Database from 'better-sqlite3'
 import { loadGeminiKeys, saveGeminiKeys } from './ocrGemini'
 import { setSecret } from './secretStore'
 import { generateBeachNumbers } from './beachNumber'
-import { parseOleDate, nextId, formatDaytime, parseMeetValues, readMeetValuesRaw, serializeMeetValues, fillHeatAgeGroups, setBeachCourse, UPCATEGORY_BIRTHDATES_KEY } from './db'
+import { parseOleDate, toOleDate, toOleTime, nextId, formatDaytime, parseMeetValues, readMeetValuesRaw, serializeMeetValues, fillHeatAgeGroups, setBeachCourse, UPCATEGORY_BIRTHDATES_KEY } from './db'
 import { getSeasonYear, loadAgeGroupRules } from './ageGroupRules'
 import { findSwimstyleIssues, type SwimstyleIssues } from './swimstyleRanges'
 import { readMeetHeader, readMeetValuesDotfile, meetHeaderXml, meetValuesDotfile } from './lenexMeetFields'
@@ -582,8 +582,8 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
       const laneMin = a.lanemin ? parseInt(a.lanemin, 10) : null
       const laneMax = a.lanemax ? parseInt(a.lanemax, 10) : null
       // LENEX SESSION carries the session date in a `date="YYYY-MM-DD"` attribute
-      // (see docs/LENEX_EXPORT_MATRIX.md); keep just the date part so it lands as a
-      // clean YYYY-MM-DD in swimsession.startdate (what getSessions/parseOleDate expect).
+      // Keep just the date part so it lands as a clean YYYY-MM-DD in swimsession.startdate
+      // (required by Postgres timestamp columns in shared Splash DBs and handled by parseOleDate).
       const startDate = /^\d{4}-\d{2}-\d{2}/.test(a.date ?? '') ? a.date!.slice(0, 10) : null
       // The session's own pool length, else the meet's, else 50 m (it used to
       // always be 50 m, so a 25 m meet's sessions came in as 50 m).
@@ -1112,10 +1112,9 @@ function attr(name: string, value: string | number | null | undefined): string {
 }
 
 /**
- * Convert a LENEX time-of-day string ("HH:MM" or "HH:MM:SS") to the SQLite
+ * Convert a LENEX time-of-day string ("HH:MM" or "HH:MM:SS") to the
  * sentinel-date form the swimevent.daytime/duration columns use
- * ("2000-01-01 HH:MM:00"), matching updateEvent() in db.ts. Returns null when
- * absent/blank so a missing attribute stores NULL rather than a bogus time.
+ * ("2000-01-01 HH:MM:00"), matching updateEvent() in db.ts and Postgres timestamp columns.
  */
 function parseLenexDaytimeToStore(v: string | undefined | null): string | null {
   if (!v) return null

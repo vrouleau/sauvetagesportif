@@ -356,7 +356,12 @@ export function findMatchingEvents(
     // Check if event matches any of the age ranges
     let ageMatch = false
     for (const range of ranges) {
-      const ageMinMatch = event.agemin === range.ageMin
+      // Treat agemin -1 / 0 / null as equivalent "no lower age limit" sentinels for
+      // open-bottom brackets like "10 ans et moins" (Splash stores -1; configs may use 0 or 1).
+      const ageMinMatch =
+        range.ageMin <= 0
+          ? event.agemin === range.ageMin || event.agemin === -1 || event.agemin === 0 || event.agemin === null
+          : event.agemin === range.ageMin || (range.ageMin === 1 && (event.agemin === -1 || event.agemin === 0 || event.agemin === null))
       const ageMaxMatch =
         range.ageMax === -1
           ? event.agemax === -1 || event.agemax === 99 || event.agemax === null

@@ -26,6 +26,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { encodeGbin, decodeGbin, D_NULL_SENTINEL } from '../src/main/smb'
+import { toOleDate } from '../src/main/db'
 import type { ColDef } from '../src/main/smb'
 
 // We need to test internal functions from db.ts — import them via a test helper
@@ -277,6 +278,27 @@ describe('parseOleDate', () => {
 
   it('returns undefined for negative values', () => {
     expect(parseOleDate(-100)).toBeUndefined()
+  })
+})
+
+describe('toOleDate', () => {
+  it('converts ISO dates to Splash OLE serial date strings', () => {
+    expect(toOleDate('2026-12-31')).toBe('46387.0')
+    expect(toOleDate('2026-02-15')).toBe('46068.0')
+    expect(toOleDate('2026-05-03 00:00:00')).toBe('46145.0')
+    expect(toOleDate('1978-08-23')).toBe('28725.0')
+  })
+
+  it('passes through already-OLE serial strings', () => {
+    expect(toOleDate('46068.0')).toBe('46068.0')
+    expect(toOleDate('28725')).toBe('28725')
+  })
+
+  it('returns null for null, empty, or invalid input', () => {
+    expect(toOleDate(null)).toBeNull()
+    expect(toOleDate(undefined)).toBeNull()
+    expect(toOleDate('')).toBeNull()
+    expect(toOleDate('not-a-date')).toBeNull()
   })
 })
 

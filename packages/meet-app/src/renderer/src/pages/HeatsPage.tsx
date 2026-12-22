@@ -297,6 +297,8 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   const [sessions, setSessions] = useState<HeatListSession[]>([])
   const [heatData, setHeatData] = useState<HeatState>({})
   const [loading, setLoading] = useState(true)
+  const [effEditEventId, setEffEditEventId] = useState<number | null>(null)
+  const [effEditValue, setEffEditValue] = useState('')
 
   const [expandedSessions, setExpandedSessions] = useState<Set<number>>(() => new Set(savedNav.sessions))
   const [expandedEvents, setExpandedEvents] = useState<Set<number>>(() => new Set(savedNav.events))
@@ -1575,7 +1577,6 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                 <th className="text-left px-2 py-0.5 font-medium text-gray-600 w-16">{t.heats.listColumns.heatNum}</th>
                 <th className="text-left px-2 py-0.5 font-medium text-gray-600 w-28">{t.heats.listColumns.datePhase}</th>
                 <th className="text-center px-1 py-0.5 font-medium text-gray-600 w-6">✓</th>
-                <th className="text-right px-2 py-0.5 font-medium text-gray-600 w-14">{t.heats.listColumns.time}</th>
                 <th className="text-right px-2 py-0.5 font-medium text-gray-600 w-16">{t.heats.listColumns.effectiveTime}</th>
                 <th className="text-right px-2 py-0.5 font-medium text-gray-600 w-16">{t.heats.listColumns.officialAt}</th>
               </tr>
@@ -1614,7 +1615,6 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                           <span className="text-yellow-500" title="En cours">📌</span>
                         )}
                       </td>
-                      <td className="px-2 py-0.5 text-right">{session.time ?? ''}</td>
                       <td />
                       <td />
                     </tr>
@@ -1670,8 +1670,71 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                                 <span className="text-yellow-500" title="En attente de validation">📌</span>
                               )}
                             </td>
-                            <td className="px-2 py-0.5 text-right">{ev.scheduledTime ?? ''}</td>
-                            <td className="px-2 py-0.5 text-right text-gray-600">{ev.effectiveTime ?? ''}</td>
+                            <td
+                              className="px-2 py-0.5 text-right text-gray-600 relative"
+                              onClick={(e) => {
+                                if (ev.isAdmin) return
+                                e.stopPropagation()
+                                setEffEditEventId(ev.id)
+                                setEffEditValue(ev.effectiveTime ?? '')
+                              }}
+                              title={ev.isAdmin ? undefined : (lang === 'en' ? 'Click to edit or clear effective time' : 'Cliquer pour modifier ou effacer l\'heure eff.')}
+                            >
+                              {effEditEventId === ev.id ? (
+                                <div
+                                  className="inline-flex items-center gap-1"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <input
+                                    type="text"
+                                    value={effEditValue}
+                                    onChange={(e) => setEffEditValue(e.target.value)}
+                                    placeholder="HH:MM"
+                                    autoFocus
+                                    className="w-12 border border-blue-400 px-1 text-right text-xs bg-white"
+                                    onKeyDown={async (e) => {
+                                      if (e.key === 'Escape') {
+                                        setEffEditEventId(null)
+                                      } else if (e.key === 'Enter') {
+                                        const val = effEditValue.trim() || null
+                                        try {
+                                          await (window.api.db as any).setEventStartTimeEff(ev.id, val)
+                                          setSessions((prev) => prev.map((s) => ({
+                                            ...s,
+                                            events: s.events.map((item) => item.id === ev.id ? { ...item, effectiveTime: val ?? undefined } : item),
+                                          })))
+                                          setEffEditEventId(null)
+                                        } catch (err) {
+                                          console.error('setEventStartTimeEff failed:', err)
+                                        }
+                                      }
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="px-1 text-xs text-red-600 hover:bg-red-50 border border-gray-300 bg-white"
+                                    title={lang === 'en' ? 'Clear' : 'Effacer'}
+                                    onClick={async (e) => {
+                                      e.stopPropagation()
+                                      try {
+                                        await (window.api.db as any).setEventStartTimeEff(ev.id, null)
+                                        setSessions((prev) => prev.map((s) => ({
+                                          ...s,
+                                          events: s.events.map((item) => item.id === ev.id ? { ...item, effectiveTime: undefined } : item),
+                                        })))
+                                        setEffEditEventId(null)
+                                      } catch (err) {
+                                        console.error('setEventStartTimeEff clear failed:', err)
+                                      }
+                                    }}
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className={!ev.isAdmin ? 'cursor-pointer hover:underline' : ''}>{ev.effectiveTime ?? ''}</span>
+                              )}
+                            </td>
                             <td className="px-2 py-0.5 text-right text-gray-600">{ev.officialAt ?? ''}</td>
                           </tr>
 
@@ -1714,7 +1777,6 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                                     <span className={isHeatSelected ? 'text-yellow-200' : 'text-yellow-500'} title="Complété">📌</span>
                                   )}
                                 </td>
-                                <td />
                                 <td />
                                 <td />
                               </tr>

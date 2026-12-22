@@ -223,6 +223,39 @@ export function parseOleDate(d: string | number | Date | null): string | undefin
 }
 
 /**
+ * Convert an ISO date string (YYYY-MM-DD...) to Splash's OLE Automation serial
+ * date string (days since 1899-12-30, e.g. "46068.0"). If the value is already
+ * a positive numeric OLE serial string, it is preserved as-is.
+ */
+export function toOleDate(d: string | null | undefined): string | null {
+  if (d == null) return null
+  const str = String(d).trim()
+  if (!str) return null
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(str)
+  if (m) {
+    const y = Number(m[1])
+    const mo = Number(m[2]) - 1
+    const day = Number(m[3])
+    const ms = Date.UTC(y, mo, day)
+    const days = (ms - OLE_EPOCH_MS) / 86400000
+    return days.toFixed(1)
+  }
+  const num = parseFloat(str)
+  if (!isNaN(num) && num > 0 && num < 200000) return str
+  return null
+}
+
+/**
+ * Convert a time-of-day to Splash's OLE Automation sentinel-date float string
+ * (2000-01-01 = 36526 + fraction of day, e.g. 08:00:00 -> "36526.333333333336").
+ */
+export function toOleTime(hours: number, minutes: number, seconds = 0): string {
+  const sentinelDay = 36526 // Date.UTC(2000, 0, 1) - Date.UTC(1899, 11, 30) in days
+  const frac = (hours * 3600 + minutes * 60 + seconds) / 86400
+  return String(sentinelDay + frac)
+}
+
+/**
  * Extract birth year from a birthdate value that may be:
  * - An ISO date string like "1978-08-23" or "1978-08-23 00:00:00" (from Lenex import)
  * - A numeric string representing an OLE Automation date (days since 1899-12-30) from SMB restore
@@ -1946,17 +1979,14 @@ export function validateImportedEventNumbers(injectedDb?: ReturnType<typeof getL
   const byId = new Map(nonAdmin.map(r => [r.swimeventid, r]))
   const warnings: string[] = []
 
-  // 1. Dangling or mismatched preveventid links
+  // 1. Dangling preveventid links (different eventnumber between prelim and final is valid,
+  // e.g. when finals are moved to a separate session and re-numbered sequentially)
   for (const ev of nonAdmin) {
     const prevId = linkedPrelim(ev.preveventid)
     if (prevId === null) continue
     const prelim = byId.get(prevId)
     if (!prelim) {
       warnings.push(`Event #${ev.eventnumber ?? ev.swimeventid} (id=${ev.swimeventid}) links to missing prelim id=${prevId}`)
-    } else if (ev.eventnumber !== prelim.eventnumber) {
-      warnings.push(
-        `Prelim/Final number mismatch: prelim id=${prelim.swimeventid} is #${prelim.eventnumber}, final id=${ev.swimeventid} is #${ev.eventnumber}`
-      )
     }
   }
 
@@ -3349,6 +3379,21 @@ export function ensureEventStartTimeEff(db: DbBackend, swimeventId: number): voi
   ).run(nowTimeTimestamp(), swimeventId)
 }
 
+/** Manually set or clear swimevent.starttimeeff (HH:MM string or null to clear). */
+export function setEventStartTimeEff(swimeventId: number, hhmm: string | null): void {
+  const db = getLocalDb()
+  if (!hhmm || !hhmm.trim()) {
+    db.prepare(`UPDATE swimevent SET starttimeeff = NULL WHERE swimeventid = ?`).run(swimeventId)
+    return
+  }
+  const m = hhmm.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/)
+  if (!m) throw new Error(`Invalid time format: ${hhmm}`)
+  const hh = m[1].padStart(2, '0')
+  const mm = m[2]
+  const ss = m[3] ? m[3].padStart(2, '0') : '00'
+  db.prepare(`UPDATE swimevent SET starttimeeff = ? WHERE swimeventid = ?`).run(`2000-01-01 ${hh}:${mm}:${ss}`, swimeventId)
+}
+
 function _validate(db: DbBackend, where: string, arg: number): void {
   const ids = (db.prepare(`SELECT heatid FROM heat WHERE ${where} AND racestatus != 5`).all(arg) as Array<{ heatid: number }>)
     .map(r => r.heatid)
@@ -4187,6 +4232,7 @@ export interface CombinedResultAthlete {
   lastName: string
   firstName: string
   age: number
+  birthYear: number
   clubName: string
   totalPoints: number
   eventCount: number
@@ -4304,7 +4350,7 @@ export function getCombinedResults(selectedEventIds: number[], injectedDb?: Retu
       // the same swimeventid, so results must be scoped to the age group
       // matching this category, not the whole event.
       const rawResults = db.prepare(`
-        SELECT r.athleteid, r.swimtime, r.resultstatus,
+        SELECT r.athleteid, r.swimtime, r.resultstatus, r.qualcode,
                a.lastname, a.firstname, a.birthdate,
                COALESCE(c.shortname, c.code, c.name, '') AS clubname,
                c.nation AS clubnation, c.region AS clubregion
@@ -4320,52 +4366,72 @@ export function getCombinedResults(selectedEventIds: number[], injectedDb?: Retu
           AND h.racestatus = 5
         ORDER BY CASE WHEN r.qualcode IS NULL THEN 1 ELSE 0 END, r.qualcode ASC, r.swimtime ASC
       `).all(eventId, agegroupId) as Array<{
-        athleteid: number; swimtime: number; resultstatus: number | null
+        athleteid: number; swimtime: number; resultstatus: number | null; qualcode: string | null
         lastname: string; firstname: string; birthdate: string | number | null
         clubname: string; clubnation: string | null; clubregion: string | null
       }>
       const results = rawResults.filter(r => matchesNationRegionFilter(r.clubnation, r.clubregion, ceFilter))
 
-      // Award points based on place
-      let place = 0
-      let lastTime: number | null = null
-      let sameTimeCount = 0
+      const awardAthleteGroup = (groupResults: typeof results, placeOffset = 0): void => {
+        let place = placeOffset
+        let lastTime: number | null = null
 
-      for (let i = 0; i < results.length; i++) {
-        const r = results[i]
+        for (let i = 0; i < groupResults.length; i++) {
+          const r = groupResults[i]
 
-        if (r.swimtime !== lastTime) {
-          place = i + 1
-          sameTimeCount = 1
-          lastTime = r.swimtime
-        } else {
-          sameTimeCount++
+          if (r.swimtime !== lastTime) {
+            place = placeOffset + i + 1
+            lastTime = r.swimtime
+          }
+
+          // Points for this place (0-indexed in the scale)
+          const pts = (place - 1 < pointsScale.length) ? pointsScale[place - 1] : 0
+
+          if (pts > 0) {
+            const existing = athletePoints.get(r.athleteid) ?? { totalPoints: 0, eventCount: 0 }
+            existing.totalPoints += pts
+            existing.eventCount += 1
+            athletePoints.set(r.athleteid, existing)
+          } else {
+            // Still count the event even if 0 points
+            const existing = athletePoints.get(r.athleteid) ?? { totalPoints: 0, eventCount: 0 }
+            existing.eventCount += 1
+            athletePoints.set(r.athleteid, existing)
+          }
+
+          // Store athlete info
+          if (!athleteInfo.has(r.athleteid)) {
+            athleteInfo.set(r.athleteid, {
+              lastName: r.lastname ?? '',
+              firstName: r.firstname ?? '',
+              birthdate: r.birthdate,
+              clubName: r.clubname ?? '',
+            })
+          }
         }
+      }
 
-        // Points for this place (0-indexed in the scale)
-        const pts = (place - 1 < pointsScale.length) ? pointsScale[place - 1] : 0
-
-        if (pts > 0) {
-          const existing = athletePoints.get(r.athleteid) ?? { totalPoints: 0, eventCount: 0 }
-          existing.totalPoints += pts
-          existing.eventCount += 1
-          athletePoints.set(r.athleteid, existing)
-        } else {
-          // Still count the event even if 0 points
-          const existing = athletePoints.get(r.athleteid) ?? { totalPoints: 0, eventCount: 0 }
-          existing.eventCount += 1
-          athletePoints.set(r.athleteid, existing)
+      const qualCodes = [...new Set(rawResults.map(r => r.qualcode).filter((q): q is string => q != null))].sort()
+      if (qualCodes.length > 1) {
+        const seededRows = db.prepare(
+          `SELECT qualcode, COUNT(*) AS c
+           FROM swimresult
+           WHERE swimeventid = ? AND agegroupid = ? AND heatid IS NOT NULL AND qualcode IS NOT NULL
+           GROUP BY qualcode`
+        ).all(eventId, agegroupId) as Array<{ qualcode: string; c: number | string }>
+        const seededByQual = new Map(seededRows.map(s => [s.qualcode, Number(s.c)]))
+        let offset = 0
+        for (const q of qualCodes) {
+          const groupResults = results.filter(r => r.qualcode === q)
+          awardAthleteGroup(groupResults, offset)
+          offset += seededByQual.get(q) ?? groupResults.length
         }
-
-        // Store athlete info
-        if (!athleteInfo.has(r.athleteid)) {
-          athleteInfo.set(r.athleteid, {
-            lastName: r.lastname ?? '',
-            firstName: r.firstname ?? '',
-            birthdate: r.birthdate,
-            clubName: r.clubname ?? '',
-          })
+        const ungrouped = results.filter(r => r.qualcode == null)
+        if (ungrouped.length > 0) {
+          awardAthleteGroup(ungrouped, offset)
         }
+      } else {
+        awardAthleteGroup(results, 0)
       }
     }
 
@@ -4374,12 +4440,14 @@ export function getCombinedResults(selectedEventIds: number[], injectedDb?: Retu
     for (const [athleteId, pts] of athletePoints) {
       if (pts.totalPoints <= 0) continue
       const info = athleteInfo.get(athleteId)!
-      const age = meetYear - parseBirthYear(info.birthdate)
+      const birthYear = parseBirthYear(info.birthdate)
+      const age = meetYear - birthYear
       athletes.push({
         athleteId,
         lastName: info.lastName,
         firstName: info.firstName,
         age,
+        birthYear,
         clubName: info.clubName,
         totalPoints: pts.totalPoints,
         eventCount: pts.eventCount,
@@ -4618,6 +4686,8 @@ export interface ResultsListAthlete {
   dsqNameEn?: string
   /** Relay team members with individual leg times (populated only when at least one leg time is available). */
   relayLegs?: ResultsListRelayLeg[]
+  /** Individual event split lap times (delta ms per distance), sorted by distance ascending. */
+  splits?: Array<{ distance: number; lapTime: number }>
 }
 
 export interface ResultsListAgeGroup {
@@ -4661,14 +4731,16 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
     clubName: string; swimtime: number; status?: 'DSQ' | 'EXH'; qualCode?: string | null
     dsqCode?: string | null; dsqName?: string | null; dsqNameEn?: string | null
     relayLegs?: ResultsListRelayLeg[]
+    splits?: Array<{ distance: number; lapTime: number }>
   }): void {
     if (r.agegroupId == null) return
     const athlete: ResultsListAthlete = {
       ...(r.status === 'DSQ' && (r.dsqCode || r.dsqName) ? {
         dsqCode: r.dsqCode ?? undefined, dsqName: r.dsqName ?? undefined, dsqNameEn: r.dsqNameEn ?? undefined,
       } : {}),
-      ...(r.qualCode && /^[A-Z]$/.test(r.qualCode) && r.qualCode !== 'R' ? { qualCode: r.qualCode } : {}),
+      ...(r.qualCode && /^[A-Z]$/.test(r.qualCode) ? { qualCode: r.qualCode } : {}),
       ...(r.relayLegs ? { relayLegs: r.relayLegs } : {}),
+      ...(r.splits ? { splits: r.splits } : {}),
       athleteId: r.athleteId,
       lastName: r.lastName,
       firstName: r.firstName,
@@ -4698,11 +4770,18 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
   if (individualEventIds.length > 0) {
     const { clause, params } = inClause(individualEventIds)
     const rows = db.prepare(`
-      SELECT r.swimeventid AS eventId, r.agegroupid AS agegroupId,
+      SELECT r.swimresultid AS resultId, r.swimeventid AS eventId, r.agegroupid AS agegroupId,
              ag.agemin AS ageMin, ag.agemax AS ageMax, ag.sortcode AS sortcode,
              a.athleteid AS athleteId, a.lastname AS lastName, a.firstname AS firstName, a.birthdate,
              COALESCE(c.shortname, c.code, c.name, '') AS clubName,
-             r.swimtime, r.resultstatus AS resultstatus, r.qualcode AS qualcode,
+             r.swimtime, r.resultstatus AS resultstatus,
+             COALESCE(
+               r.qualcode,
+               (SELECT fr.qualcode FROM swimresult fr
+                JOIN swimevent fe ON fe.swimeventid = fr.swimeventid
+                WHERE fe.preveventid = r.swimeventid AND fr.athleteid = r.athleteid AND fr.qualcode IS NOT NULL
+                LIMIT 1)
+             ) AS qualcode,
              d.code AS dsqCode, d.name AS dsqName, d.name_en AS dsqNameEn
       FROM swimresult r
       JOIN athlete a ON r.athleteid = a.athleteid
@@ -4719,18 +4798,43 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
         CASE r.resultstatus WHEN ${RS_DSQ} THEN 2 WHEN ${RS_EXH} THEN 1 ELSE 0 END,
         r.swimtime ASC
     `).all(...params) as Array<{
-      eventId: number; agegroupId: number | null; ageMin: number | null; ageMax: number | null; sortcode: number | null
+      resultId: number; eventId: number; agegroupId: number | null; ageMin: number | null; ageMax: number | null; sortcode: number | null
       athleteId: number; lastName: string | null; firstName: string | null; birthdate: string | number | null
       clubName: string; swimtime: number; resultstatus: number | null; qualcode: string | null
       dsqCode: string | null; dsqName: string | null; dsqNameEn: string | null
     }>
+
+    const splitsByResult = new Map<number, Array<{ distance: number; lapTime: number }>>()
+    const resultIds = rows.map(r => r.resultId)
+    if (resultIds.length > 0) {
+      const { clause: sClause, params: sParams } = inClause(resultIds)
+      const splitRows = db.prepare(`
+        SELECT swimresultid AS resultId, distance, swimtime
+        FROM split
+        WHERE swimresultid IN (${sClause}) AND swimtime IS NOT NULL AND swimtime > 0
+        ORDER BY swimresultid, distance
+      `).all(...sParams) as Array<{ resultId: number; distance: number; swimtime: number }>
+      const prevByResult = new Map<number, number>()
+      for (const sr of splitRows) {
+        const prev = prevByResult.get(sr.resultId) ?? 0
+        const lapTime = sr.swimtime - prev
+        prevByResult.set(sr.resultId, sr.swimtime)
+        if (lapTime <= 0) continue
+        const list = splitsByResult.get(sr.resultId) ?? []
+        list.push({ distance: sr.distance, lapTime })
+        splitsByResult.set(sr.resultId, list)
+      }
+    }
+
     for (const r of rows) {
+      const splits = splitsByResult.get(r.resultId)
       addRow({
         qualCode: r.qualcode, dsqCode: r.dsqCode, dsqName: r.dsqName, dsqNameEn: r.dsqNameEn,
         eventId: r.eventId, agegroupId: r.agegroupId, ageMin: r.ageMin, ageMax: r.ageMax,
         athleteId: r.athleteId, lastName: r.lastName ?? '', firstName: r.firstName ?? '',
         birthYear: parseBirthYear(r.birthdate), clubName: r.clubName ?? '', swimtime: r.swimtime,
         status: r.resultstatus === RS_DSQ ? 'DSQ' : r.resultstatus === RS_EXH ? 'EXH' : undefined,
+        ...(splits && splits.length > 0 ? { splits } : {}),
       })
     }
   }
@@ -4892,14 +4996,15 @@ function awardPlacePoints(
   pointsScale: number[],
   category: string,
   clubPoints: ClubPointsMap,
+  placeOffset = 0,
 ): void {
-  let place = 0
+  let place = placeOffset
   let lastTime: number | null = null
 
   for (let i = 0; i < results.length; i++) {
     const r = results[i]
     if (r.swimtime !== lastTime) {
-      place = i + 1
+      place = placeOffset + i + 1
       lastTime = r.swimtime
     }
 
@@ -4987,7 +5092,7 @@ export function getPointStandings(selectedEventIds: number[], injectedDb?: Retur
       const { eventId, agegroupId } = resolveToFinal(db, prelimEventId, prelimAgegroupId)
 
       const rawResults = db.prepare(
-        `SELECT r.swimtime, r.resultstatus,
+        `SELECT r.swimtime, r.resultstatus, r.qualcode,
                 COALESCE(c.name, c.code, '') AS clubname,
                 COALESCE(c.code, '') AS clubcode,
                 c.nation AS clubnation, c.region AS clubregion
@@ -5003,13 +5108,34 @@ export function getPointStandings(selectedEventIds: number[], injectedDb?: Retur
            AND h.racestatus = 5
          ORDER BY CASE WHEN r.qualcode IS NULL THEN 1 ELSE 0 END, r.qualcode ASC, r.swimtime ASC`
       ).all(eventId, agegroupId) as Array<{
-        swimtime: number; resultstatus: number | null
+        swimtime: number; resultstatus: number | null; qualcode: string | null
         clubname: string; clubcode: string
         clubnation: string | null; clubregion: string | null
       }>
       const results = rawResults.filter(r => matchesNationRegionFilter(r.clubnation, r.clubregion, psFilter))
 
-      awardPlacePoints(results, pointsScale, categoryName, clubPoints)
+      const qualCodes = [...new Set(rawResults.map(r => r.qualcode).filter((q): q is string => q != null))].sort()
+      if (qualCodes.length > 1) {
+        const seededRows = db.prepare(
+          `SELECT qualcode, COUNT(*) AS c
+           FROM swimresult
+           WHERE swimeventid = ? AND agegroupid = ? AND heatid IS NOT NULL AND qualcode IS NOT NULL
+           GROUP BY qualcode`
+        ).all(eventId, agegroupId) as Array<{ qualcode: string; c: number | string }>
+        const seededByQual = new Map(seededRows.map(s => [s.qualcode, Number(s.c)]))
+        let offset = 0
+        for (const q of qualCodes) {
+          const groupResults = results.filter(r => r.qualcode === q)
+          awardPlacePoints(groupResults, pointsScale, categoryName, clubPoints, offset)
+          offset += seededByQual.get(q) ?? groupResults.length
+        }
+        const ungrouped = results.filter(r => r.qualcode == null)
+        if (ungrouped.length > 0) {
+          awardPlacePoints(ungrouped, pointsScale, categoryName, clubPoints, offset)
+        }
+      } else {
+        awardPlacePoints(results, pointsScale, categoryName, clubPoints)
+      }
     }
   }
 
