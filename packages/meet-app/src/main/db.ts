@@ -3382,6 +3382,10 @@ export function ensureEventStartTimeEff(db: DbBackend, swimeventId: number): voi
 /** Manually set or clear swimevent.starttimeeff (HH:MM string or null to clear). */
 export function setEventStartTimeEff(swimeventId: number, hhmm: string | null): void {
   const db = getLocalDb()
+  const row = db.prepare(`SELECT officialat FROM swimevent WHERE swimeventid = ?`).get(swimeventId) as { officialat: string | number | null } | undefined
+  if (row?.officialat) {
+    throw new Error('Cannot modify or clear effective time once the event is official')
+  }
   if (!hhmm || !hhmm.trim()) {
     db.prepare(`UPDATE swimevent SET starttimeeff = NULL WHERE swimeventid = ?`).run(swimeventId)
     return

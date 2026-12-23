@@ -1673,12 +1673,12 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                             <td
                               className="px-2 py-0.5 text-right text-gray-600 relative"
                               onClick={(e) => {
-                                if (ev.isAdmin) return
+                                if (ev.isAdmin || ev.officialAt) return
                                 e.stopPropagation()
                                 setEffEditEventId(ev.id)
                                 setEffEditValue(ev.effectiveTime ?? '')
                               }}
-                              title={ev.isAdmin ? undefined : (lang === 'en' ? 'Click to edit or clear effective time' : 'Cliquer pour modifier ou effacer l\'heure eff.')}
+                              title={ev.isAdmin || ev.officialAt ? undefined : (lang === 'en' ? 'Click to edit or clear effective time' : 'Cliquer pour modifier ou effacer l\'heure eff.')}
                             >
                               {effEditEventId === ev.id ? (
                                 <div
@@ -1732,7 +1732,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                                   </button>
                                 </div>
                               ) : (
-                                <span className={!ev.isAdmin ? 'cursor-pointer hover:underline' : ''}>{ev.effectiveTime ?? ''}</span>
+                                <span className={!ev.isAdmin && !ev.officialAt ? 'cursor-pointer hover:underline' : ''}>{ev.effectiveTime ?? ''}</span>
                               )}
                             </td>
                             <td className="px-2 py-0.5 text-right text-gray-600">{ev.officialAt ?? ''}</td>
