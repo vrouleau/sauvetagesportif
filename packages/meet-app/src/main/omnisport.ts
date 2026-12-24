@@ -74,7 +74,11 @@ export interface OmnisportConfig {
   meetFile?: string
   /** Convert start-list text to uppercase (Splash ChkOs2000AllUpperCase). */
   uppercase?: boolean
-  /** First pool lane number (default 1). */
+  /**
+   * Physical first lane number wired to slot 1 on the OmniSport console (1 for 1–8 / 1–10 pools, 0 for 0–9 pools).
+   * MUST NOT be tied to session.lanemin: OmniSport maps cmd 004 and result frames positionally by slot index,
+   * so using session.lanemin (e.g. 2 when outer lanes 1 and 8 are left empty) shifts every swimmer by 1 lane.
+   */
   firstLane?: number
   /** Timeout for synchronous result/upload requests in ms (default 25000). */
   timeoutMs?: number
@@ -308,7 +312,12 @@ export function buildScheduleBatches(events: ScheduleEvent[]): string[] {
   return batches
 }
 
-/** Build command 004 heat start-list payload (fixed-width header + 10 lane slots). */
+/**
+ * Build command 004 heat start-list payload (fixed-width header + 10 positional lane slots).
+ * OmniSport 2000 assigns swimmers strictly by slot index (slot 0 = console lane 1, etc.) and ignores
+ * slots past its configured lane count, so `firstLane` must be the console's physical first lane (1 or 0),
+ * NOT `session.lanemin`. Empty outer lanes (e.g. lanes 1 and 8 when seeded 2..7) simply emit empty 36-char slots.
+ */
 export function buildHeatStartList(
   heat: ActiveHeat,
   firstLane = 1,
@@ -618,6 +627,12 @@ export class OmnisportBridge {
   setMeetFile(meetFile: string): void {
     if (!this.config) return
     this.config.meetFile = meetFile && meetFile.trim() ? meetFile.padEnd(10, ' ').slice(0, 10) : CURRFILE
+  }
+
+  /** Update the console's physical first lane (1 or 0) without reconnecting. Never tie to session.lanemin. */
+  setFirstLane(firstLane: number): void {
+    if (!this.config) return
+    this.config.firstLane = Number.isInteger(firstLane) && firstLane >= 0 ? firstLane : 1
   }
 
   setSchedule(events: ScheduleEvent[]): void {

@@ -222,6 +222,11 @@ ipcMain.handle('omnisport:set-meet-file', (_event, meetFile: string) => {
   return { ok: true }
 })
 
+ipcMain.handle('omnisport:set-first-lane', (_event, firstLane: number) => {
+  omnisport?.setFirstLane(firstLane)
+  return { ok: true }
+})
+
 ipcMain.handle('omnisport:refresh-meet-files', () => {
   omnisport?.refreshMeetFiles()
   return { ok: true }

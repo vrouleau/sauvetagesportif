@@ -80,12 +80,15 @@ const api = {
       listenPort?: number
       meetFile?: string
       uppercase?: boolean
+      firstLane?: number
     }) =>
       ipcRenderer.invoke('omnisport:configure', opts),
     stop: () =>
       ipcRenderer.invoke('omnisport:stop'),
     setMeetFile: (meetFile: string) =>
       ipcRenderer.invoke('omnisport:set-meet-file', meetFile),
+    setFirstLane: (firstLane: number) =>
+      ipcRenderer.invoke('omnisport:set-first-lane', firstLane),
     refreshMeetFiles: () =>
       ipcRenderer.invoke('omnisport:refresh-meet-files'),
     activateHeat: (data: unknown) =>

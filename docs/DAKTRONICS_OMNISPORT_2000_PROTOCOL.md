@@ -145,6 +145,22 @@ Sent with `dir = '0'`, `cmd = 004` in response to inbound `171` (`payload[8] == 
 | Reserved / blank | 92 | 4 × 23 ASCII spaces |
 | **10 lane slots** | 10 × 36 (34 if out-of-range) | Loop `slot = 0..9` (`lane = firstLane + slot`):<br>• **Occupied lane (36 chars):** `<name:15><teamCode:5><"%2d   ":5><seedTime:8><"   ":3>`<br>• **Empty lane in pool (36 chars):** `<20 spaces><"%2d":2><14 spaces>`<br>• **Slot beyond pool lane count (34 chars):** `<34 spaces>` |
 
+### 5.3 Lane Numbering, Empty Outer Lanes & the Splash / Gatineau Quirk
+
+> [!IMPORTANT]
+> **Always configure the OmniSport 2000 console with the pool's real physical lane count** (e.g. `8` for an 8-lane pool, never `6` even if only 6 lanes are swum). If the console is configured for 6 lanes in an 8-lane pool, slots 7 and above are silently ignored.
+
+OmniSport 2000 maps lanes **strictly by positional slot index**, not by the lane-number string embedded in `cmd 004`:
+- In `cmd 004`, `slot 0` always feeds console lane 1, `slot 1` feeds console lane 2, …, `slot N-1` feeds console lane `N` (slots beyond the console's configured lane count are ignored).
+- In result packets (`101..166`, `167..169`, `181..184`), record `0` is always console lane 1, record `1` is console lane 2, etc.
+
+**Historical note (Gatineau meet — Splash + Daktronics quirk):**
+At the Gatineau competition running Splash Meet Manager with an OmniSport 2000 in an 8-lane pool, leaving outer lanes 1 and 8 empty by setting Splash's *First lane = 2* / *Last lane = 7* caused every swimmer to shift down by one lane on the Daktronics console (Splash lane 2 → Daktronics lane 1, lane 3 → lane 2, …, as if the pool only had 6 lanes). This happens because Splash overloads `lanemin`/`lanemax` for both heat seeding *and* the `cmd 004` / result slot offset (`firstLane = lanemin`, `laneCount = lanemax - lanemin + 1`), forcing Splash operators to seed with `2..7` and then manually revert *First lane = 1* / *Last lane = 8* (globally and on every session override) before pushing to Daktronics.
+
+**How SauvetageMeet handles this:**
+- `OmnisportConfig.firstLane` (selected via the **`L1` / `L0`** control in the Daktronics toolbar) represents **only the console's physical first lane** (`1` for 1–8 / 1–10 pools, `0` for 0–9 pools) and is **intentionally never tied to `session.lanemin`**.
+- `buildHeatStartList` always emits all 10 positional 36-char slots starting at `firstLane`. When a session is seeded with `lanemin = 2, lanemax = 7`, `slot 0` emits an empty lane 1, `slot 1..6` carry lanes 2..7, and `slot 7` emits an empty lane 8 — so every swimmer lands in the right physical lane on OmniSport with no `lanemin`/`lanemax` toggling required.
+
 ---
 
 ## 6. Code Lookup Tables (from `Meet.exe` `.data`)

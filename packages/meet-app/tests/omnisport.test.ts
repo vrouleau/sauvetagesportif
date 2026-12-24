@@ -86,6 +86,61 @@ describe('OmniSport 2000 builders & parsers', () => {
     expect(p).toContain('TREMBLAY, LÉA  CSQ   4   01:04.25   ')
   })
 
+  it('keeps positional slot alignment when outer lanes are empty (seeded 2..7 in an 8-lane pool)', () => {
+    const p = buildHeatStartList({
+      eventId: 20,
+      eventNumber: 7,
+      heatId: 70,
+      heatNumber: 1,
+      gender: 'M',
+      distance: 50,
+      round: 'FIN',
+      swimstyleName: '50m Manikin Carry',
+      entries: [
+        { lane: 2, athleteId: 2, lastName: 'Bouchard', firstName: 'Marc', nation: 'CAN', clubCode: 'GAT', entryTime: '35.10' },
+        { lane: 7, athleteId: 7, lastName: 'Lavoie', firstName: 'Luc', nation: 'CAN', clubCode: 'CSQ', entryTime: '36.40' },
+      ],
+    }, 1, 10, false)
+
+    // Header before the 10 x 36-char lane slots is 8 + 30 + 30 + 30 + 6 + 20 + 5 + 92 = 221 chars
+    const headerLen = 8 + 30 + 30 + 30 + 6 + 20 + 5 + 92
+    const slots = Array.from({ length: 10 }, (_, i) => p.slice(headerLen + i * 36, headerLen + (i + 1) * 36))
+
+    // Slot 0 = physical lane 1 (empty — must NOT shift lane 2 into slot 0)
+    expect(slots[0]).toBe(`${' '.repeat(20)} 1${' '.repeat(14)}`)
+    // Slot 1 = physical lane 2 (Bouchard)
+    expect(slots[1]).toBe('Bouchard, Marc GAT   2   00:35.10   ')
+    // Slot 6 = physical lane 7 (Lavoie)
+    expect(slots[6]).toBe('Lavoie, Luc    CSQ   7   00:36.40   ')
+    // Slot 7 = physical lane 8 (empty)
+    expect(slots[7]).toBe(`${' '.repeat(20)} 8${' '.repeat(14)}`)
+  })
+
+  it('supports 0-based physical pools (firstLane = 0, e.g. 10-lane 0..9 with outer lanes 0 and 9 empty)', () => {
+    const p = buildHeatStartList({
+      eventId: 21,
+      eventNumber: 8,
+      heatId: 80,
+      heatNumber: 1,
+      gender: 'F',
+      distance: 100,
+      round: 'FIN',
+      swimstyleName: '100m Obstacle',
+      entries: [
+        { lane: 1, athleteId: 1, lastName: 'Pelletier', firstName: 'Zoé', nation: 'CAN', clubCode: 'MTL', entryTime: '1:05.00' },
+        { lane: 8, athleteId: 8, lastName: 'Morin', firstName: 'Eva', nation: 'CAN', clubCode: 'QUE', entryTime: '1:06.20' },
+      ],
+    }, 0, 10, false)
+
+    const headerLen = 8 + 30 + 30 + 30 + 6 + 20 + 5 + 92
+    const slots = Array.from({ length: 10 }, (_, i) => p.slice(headerLen + i * 36, headerLen + (i + 1) * 36))
+
+    expect(slots[0]).toBe(`${' '.repeat(20)} 0${' '.repeat(14)}`)
+    expect(slots[1]).toBe('Pelletier, Zoé MTL   1   01:05.00   ')
+    expect(slots[8]).toBe('Morin, Eva     QUE   8   01:06.20   ')
+    expect(slots[9]).toBe(`${' '.repeat(20)} 9${' '.repeat(14)}`)
+  })
+
   it('parses cmd 170 meet files, cmd 171 heat requests, and OmniSport times', () => {
     expect(parseMeetFiles('02CURRFILE  1224260930')).toEqual([
       { raw: '1224260930', label: '2026-12-24 - 09:30' },
@@ -305,5 +360,54 @@ describe('OmnisportBridge <-> OmnisportSimulator UDP integration', () => {
     bridge.askResults(101, 501)
     const notFound = await waitFor<{ heatId: number; reason: string }>('omnisport:results-not-found')
     expect(notFound).toEqual({ heatId: 501, reason: 'HEAT NOT FOUND' })
+  })
+
+  it('maps results accurately with outer lanes empty (lanes 2..7) and supports live setFirstLane(0)', async () => {
+    const { webContents, events, waitFor } = makeMockWebContents()
+    sim = new OmnisportSimulator({ listenPort: 0 })
+    const { port: simPort } = await sim.start()
+
+    bridge = new OmnisportBridge(webContents as never)
+    const { listenPort } = await bridge.configure({
+      host: '127.0.0.1',
+      port: simPort,
+      listenPort: 0,
+      firstLane: 1,
+      timeoutMs: 1500,
+    })
+    sim.setReplyTarget('127.0.0.1', listenPort)
+    bridge.setSchedule(schedule)
+
+    // Physical 8-lane console reports touchpad 1 (stray hit), touchpad 2 (lane 2), touchpad 7 (lane 7)
+    const eventKey = buildEventKey(1, 'FIN', 1)
+    sim.setHeatResults({
+      eventKey,
+      raceNumber: '0009',
+      laneCount: 8,
+      lanes: {
+        1: { splits: ['00:45.00'] },
+        2: { splits: ['00:35.12'] },
+        7: { splits: ['00:36.45'] },
+      },
+    })
+
+    bridge.askResults(101, 501)
+    const res1 = await waitFor<QuantumResult>('omnisport:result')
+    expect(res1.results.map((r) => [r.lane, r.swimtime])).toEqual([
+      [1, '00:00:45.00'],
+      [2, '00:00:35.12'],
+      [7, '00:00:36.45'],
+    ])
+
+    // Switch live to a 0-based physical console (0..9): slot 1 -> lane 0, slot 2 -> lane 1, slot 7 -> lane 6
+    events.length = 0
+    bridge.setFirstLane(0)
+    bridge.askResults(101, 501)
+    const res0 = await waitFor<QuantumResult>('omnisport:result')
+    expect(res0.results.map((r) => [r.lane, r.swimtime])).toEqual([
+      [0, '00:00:45.00'],
+      [1, '00:00:35.12'],
+      [6, '00:00:36.45'],
+    ])
   })
 })

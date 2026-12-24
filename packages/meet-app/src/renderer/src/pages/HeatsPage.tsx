@@ -338,6 +338,9 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   const [omnisportHost, setOmnisportHost] = useState(() => localStorage.getItem('omnisport-host') || '127.0.0.1:5002')
   const [omnisportMeetFiles, setOmnisportMeetFiles] = useState<Array<{ raw: string; label: string }>>([])
   const [omnisportMeetFile, setOmnisportMeetFile] = useState('')
+  const [omnisportFirstLane, setOmnisportFirstLane] = useState<0 | 1>(() =>
+    localStorage.getItem('omnisport-first-lane') === '0' ? 0 : 1,
+  )
   const [uploadScheduleState, setUploadScheduleState] = useState<'idle' | 'uploading' | 'ok' | 'err'>('idle')
   const [quantumConnected, setQuantumConnected] = useState(false)
   const [quantumVersion, setQuantumVersion] = useState('')
@@ -632,8 +635,15 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   const selectedSession = selectedPair?.session
   const entries = selectedHeatId !== null ? (heatData[selectedHeatId] ?? []) : []
 
-  // Build full lane list (laneMin to laneMax) with entries or empty slots
-  const laneMin = isBeach ? 1 : (selectedSession?.laneMin ?? 1)
+  // Build full lane list (laneMin to laneMax) with entries or empty slots.
+  // Always expand to include any seeded entries so narrowing session laneMin/laneMax
+  // (or moving an entry to an outer lane) never silently hides a swimmer.
+  const entryLanes = entries.map((e) => e.lane).filter((l) => Number.isFinite(l) && l >= 0)
+  const sessionLaneMin = selectedSession?.laneMin ?? 1
+  const sessionLaneMax = selectedSession?.laneMax ?? 8
+  const laneMin = isBeach
+    ? 1
+    : (entryLanes.length > 0 ? Math.min(sessionLaneMin, ...entryLanes) : sessionLaneMin)
   // Beach: one row per placeholder number — at least the position limit, and every entry even
   // when a heat holds more than that (the overflow is DNS, but must stay visible to toggle)
   const positionLimit = isBeach ? (selectedEvent?.positionLimit ?? 0) : 0
@@ -642,8 +652,8 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     .flatMap((h) => heatData[h.id] ?? [])
     .filter((e) => e.status !== 'DNS' && e.status !== 'WDR').length
   const laneMax = isBeach
-    ? Math.max(positionLimit, ...entries.map((e) => e.lane), 0)
-    : (selectedSession?.laneMax ?? 8)
+    ? Math.max(positionLimit, ...entryLanes, 0)
+    : (entryLanes.length > 0 ? Math.max(sessionLaneMax, ...entryLanes) : sessionLaneMax)
   const allLanes: Array<{ lane: number; entry: LaneEntry | null }> = []
   for (let l = laneMin; l <= laneMax; l++) {
     const entry = entries.find((e) => e.lane === l) ?? null
@@ -1284,7 +1294,13 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         const serialPath = omnisportSerialPath.trim()
         if (!serialPath) return
         localStorage.setItem('omnisport-serial-path', serialPath)
-        res = await api.configure({ transport: 'serial', serialPath, baudRate: 9600, meetFile: omnisportMeetFile })
+        res = await api.configure({
+          transport: 'serial',
+          serialPath,
+          baudRate: 9600,
+          meetFile: omnisportMeetFile,
+          firstLane: omnisportFirstLane,
+        })
       } else {
         const spec = omnisportHost.trim()
         if (!spec) return
@@ -1292,7 +1308,14 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         const m = spec.match(/^([^:]+):(\d+)$/)
         const host = m ? m[1] : spec
         const port = m ? parseInt(m[2], 10) : 5001
-        res = await api.configure({ transport: 'udp', host, port, listenPort: 5001, meetFile: omnisportMeetFile })
+        res = await api.configure({
+          transport: 'udp',
+          host,
+          port,
+          listenPort: 5001,
+          meetFile: omnisportMeetFile,
+          firstLane: omnisportFirstLane,
+        })
       }
       if (res && res.ok === false) {
         alert(`Daktronics : ${res.error ?? 'erreur de connexion'}`)
@@ -1688,6 +1711,21 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                 onKeyDown={(e) => { if (e.key === 'Enter') handleConnectTimingConsole() }}
               />
             )}
+            <select
+              value={omnisportFirstLane}
+              onChange={(e) => {
+                const next: 0 | 1 = e.target.value === '0' ? 0 : 1
+                setOmnisportFirstLane(next)
+                localStorage.setItem('omnisport-first-lane', String(next))
+                omnisportApi()?.setFirstLane?.(next)
+              }}
+              aria-label="Daktronics first lane"
+              title="1er couloir physique de la console OmniSport (L1 = bassin 1–8 / 1–10, L0 = bassin 0–9). Indépendant des couloirs utilisés pour générer les séries (ex. 2–7)."
+              className="border border-blue-700 bg-blue-900 text-blue-200 font-mono text-2xs px-1 py-0 cursor-pointer"
+            >
+              <option value={1}>L1</option>
+              <option value={0}>L0</option>
+            </select>
           </>
         )}
         <button
