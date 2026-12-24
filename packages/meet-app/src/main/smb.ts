@@ -1076,9 +1076,10 @@ export function restoreSMB(filePath: string, db: DbBackend): { tables: number; r
   db.disableForeignKeys()
   try {
     // Clear existing data (reverse FK order). Skip stub tables — no backing table in our schema.
+    // Skip BSGLOBAL so database-level Splash keys (DDL versions, REPORTDEFINITION, etc.) survive restore.
     const reversed = [...SMB_TABLES].reverse()
     for (const tableDef of reversed) {
-      if (tableDef.stub) continue
+      if (tableDef.stub || tableDef.name === 'BSGLOBAL') continue
       db.prepare(`DELETE FROM ${tableDef.name.toLowerCase()}`).run()
     }
 
@@ -1113,7 +1114,9 @@ export function restoreSMB(filePath: string, db: DbBackend): { tables: number; r
       const fileColNames = new Set(fileCols.map(c => c.name.toLowerCase()))
       const colNames = tableDef.cols.filter(c => !c.synthetic).map(c => c.name.toLowerCase()).filter(c => fileColNames.has(c))
       const placeholders = colNames.map(() => '?').join(', ')
-      const insertSql = `INSERT INTO ${tableDef.name.toLowerCase()} (${colNames.join(', ')}) VALUES (${placeholders}) ON CONFLICT DO NOTHING`
+      const insertSql = tableDef.name === 'BSGLOBAL'
+        ? `INSERT INTO bsglobal (${colNames.join(', ')}) VALUES (${placeholders}) ON CONFLICT (name) DO UPDATE SET data = excluded.data`
+        : `INSERT INTO ${tableDef.name.toLowerCase()} (${colNames.join(', ')}) VALUES (${placeholders}) ON CONFLICT DO NOTHING`
       const stmt = db.prepare(insertSql)
 
       let inserted = 0
