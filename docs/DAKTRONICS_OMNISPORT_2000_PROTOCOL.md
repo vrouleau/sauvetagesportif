@@ -192,3 +192,69 @@ Sent with `dir = '0'`, `cmd = 004` in response to inbound `171` (`payload[8] == 
 ## 7. Splash Built-in Debug Log
 
 Splash reads the setting `Geologix` → `Omnisport2000LogFile` (`0x2402b74` / `0x2402b94`) and logs every exchanged message (stripped of `SYN`/`0000000`/`SOH`/`EOT`/checksum/`ETB`) prefixed with `"OS2000 %s"` (inbound) and `"SPLASH %s"` (outbound). This can be used at a meet with a real OmniSport 2000 console to capture ground-truth traces against this spec.
+
+---
+
+## 8. Testing with the Built-in Emulator (No Hardware Needed)
+
+`packages/meet-app/scripts/omnisport-sim.ts` emulates an OmniSport 2000 console over **UDP** or **RS-232 Serial (`COM`)**. All commands below are run from `packages/meet-app/`.
+
+### A. Test against SauvetageMeet (UDP — quickest, no extra driver)
+
+1. Start the emulator:
+   ```powershell
+   npm run sim:omnisport
+   ```
+   *(Listens on `127.0.0.1:5002`, sends replies to `127.0.0.1:5001`.)*
+2. Start SauvetageMeet (`npm run rebuild; npm run dev`) and open **Séries / Chronométrage**.
+3. In the blue timing toolbar:
+   - Choose **`DAKTRONICS`** → **`UDP`**
+   - Enter **`127.0.0.1:5002`** and click **Connect**
+   - The status dot turns green, `OMNISPORT 2000 SIMULATOR` appears, and the meet-file dropdown populates (`CURRFILE`, `2026-12-24 - 09:00`, …).
+4. Try the full workflow:
+   - Click **`↑ Prog.`** to upload the event schedule (`cmd 206` → `900 "00"`).
+   - Select any seeded heat and click **`→ Daktronics`** (`cmd 004` — the emulator auto-generates realistic times, splits, backup buttons B1–B3, and reaction times for all occupied lanes).
+   - Click **`← Daktronics`** (`202` → `204` → `209`) to pull the results into SauvetageMeet.
+   - Check **Auto-follow**, then type `heat 1 1 FIN` (or `PRE`) in the emulator terminal to jump SauvetageMeet to that heat (`cmd 171` → `004`).
+
+### B. Test against real Splash Meet Manager (UDP on the same PC)
+
+1. Start the emulator in Splash mode:
+   ```powershell
+   npm run sim:omnisport:splash
+   ```
+   *(Binds `127.0.0.2:5001` so Splash can keep `0.0.0.0:5001`, and logs every decoded packet.)*
+2. Open **Splash Meet Manager** → **Installation système de chronométrage** → **Daktronics Omnisport 2000**:
+   - **Type de connexion:** `CUSTOM`
+   - **IP:** `127.0.0.2`
+   - Click the **plug icon** to connect (`200`→`100`, `207`→`170`).
+3. Send the event schedule from Splash (`cmd 206`), type `heat 1 1 PRE` (or `TIM` / `FIN`) to request a start list (`171`→`004`), then `race 1 1 PRE 3` and click **Get results** in Splash (`202`→`101..102`, `204`→`167..169`, `209`→`181`).
+
+### C. Test over RS-232 Serial (`COM`, `9600, 8, Even, 2`)
+
+Use either a free virtual null-modem pair on Windows (**`com0com`**, e.g. `COM10 ↔ COM11`) or two USB-to-serial adapters linked by a null-modem cable:
+
+1. Start the emulator on one port:
+   ```powershell
+   npm run sim:omnisport -- --serial COM10
+   ```
+2. Connect SauvetageMeet (**`DAKTRONICS` → `COM` → `COM11` → Connect**) or Splash (**`SERIAL` → `COM11:9600,8,Even,2`**) to the paired port.
+
+### Interactive Emulator Commands
+
+| Command | Effect |
+|---|---|
+| `heat <ev> <ht> [FIN\|PRE\|TIM]` | Sends `cmd 171` (selects heat in Auto-follow & requests `cmd 004` start list) |
+| `race <ev> <ht> [FIN\|PRE\|TIM] [dqLane]` | Generates timed results (2 splits, backup buttons B1–B3, reaction times, optional DQ on `dqLane`) for that heat |
+| `ping` | Sends `cmd 901` keepalive (expects `cmd 902` reply) |
+| `status` | Prints uploaded event count, received start lists, and stored heats |
+| `quit` | Stops the emulator and exits |
+
+### Automated Tests
+
+```powershell
+cd packages/meet-app
+npx vitest run tests/omnisport.test.ts
+```
+Runs unit tests for wire framing, checksums, builders/parsers, RS-232 stream reassembly, and a live localhost UDP integration test between `OmnisportBridge` and `OmnisportSimulator`.
+
