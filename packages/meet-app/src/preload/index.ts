@@ -49,6 +49,8 @@ const api = {
   quantum: {
     configure: (folder: string) =>
       ipcRenderer.invoke('quantum:configure', folder),
+    stop: () =>
+      ipcRenderer.invoke('quantum:stop'),
     activateHeat: (data: unknown) =>
       ipcRenderer.invoke('quantum:activate-heat', data),
     setSchedule: (events: unknown) =>
@@ -63,6 +65,51 @@ const api = {
       ipcRenderer.on('quantum:result', (_e, r) => cb(r)),
     onHeatStatus: (cb: (info: { eventId: string; heatId: string; status: string }) => void) =>
       ipcRenderer.on('quantum:heat-status', (_e, info) => cb(info)),
+    removeAllListeners: (channel: string) =>
+      ipcRenderer.removeAllListeners(channel),
+  },
+  omnisport: {
+    configure: (opts: { host: string; port?: number; listenPort?: number; meetFile?: string; uppercase?: boolean }) =>
+      ipcRenderer.invoke('omnisport:configure', opts),
+    stop: () =>
+      ipcRenderer.invoke('omnisport:stop'),
+    setMeetFile: (meetFile: string) =>
+      ipcRenderer.invoke('omnisport:set-meet-file', meetFile),
+    refreshMeetFiles: () =>
+      ipcRenderer.invoke('omnisport:refresh-meet-files'),
+    activateHeat: (data: unknown) =>
+      ipcRenderer.invoke('omnisport:activate-heat', data),
+    setSchedule: (events: unknown) =>
+      ipcRenderer.invoke('omnisport:set-schedule', events),
+    uploadSchedule: (events?: unknown) =>
+      ipcRenderer.invoke('omnisport:upload-schedule', events),
+    askResults: (eventId: number, heatId: number) =>
+      ipcRenderer.invoke('omnisport:ask-results', eventId, heatId),
+    onConnected: (cb: (title: string) => void) => {
+      const handler = (_e: unknown, title: string) => cb(title)
+      ipcRenderer.on('omnisport:connected', handler)
+      return () => { ipcRenderer.removeListener('omnisport:connected', handler) }
+    },
+    onMeetFiles: (cb: (files: Array<{ raw: string; label: string }>) => void) => {
+      const handler = (_e: unknown, files: Array<{ raw: string; label: string }>) => cb(files)
+      ipcRenderer.on('omnisport:meet-files', handler)
+      return () => { ipcRenderer.removeListener('omnisport:meet-files', handler) }
+    },
+    onResult: (cb: (result: unknown) => void) => {
+      const handler = (_e: unknown, r: unknown) => cb(r)
+      ipcRenderer.on('omnisport:result', handler)
+      return () => { ipcRenderer.removeListener('omnisport:result', handler) }
+    },
+    onResultsNotFound: (cb: (info: { heatId?: number; reason?: string }) => void) => {
+      const handler = (_e: unknown, info: { heatId?: number; reason?: string }) => cb(info)
+      ipcRenderer.on('omnisport:results-not-found', handler)
+      return () => { ipcRenderer.removeListener('omnisport:results-not-found', handler) }
+    },
+    onHeatStatus: (cb: (info: { eventId: string; heatId: string; status: string }) => void) => {
+      const handler = (_e: unknown, info: { eventId: string; heatId: string; status: string }) => cb(info)
+      ipcRenderer.on('omnisport:heat-status', handler)
+      return () => { ipcRenderer.removeListener('omnisport:heat-status', handler) }
+    },
     removeAllListeners: (channel: string) =>
       ipcRenderer.removeAllListeners(channel),
   },

@@ -17,6 +17,8 @@
     "test:watch": "npm rebuild better-sqlite3 && vitest",
     "rebuild": "node scripts/rebuild.js",
     "bench:ocr": "node scripts/benchmark-ocr.ts",
+    "sim:omnisport": "node scripts/omnisport-sim.ts",
+    "sim:omnisport:splash": "node scripts/omnisport-sim.ts --splash",
     "gen:results": "node ../../scripts/run-python.js scripts/generate_results.py",
     "postinstall": "node scripts/rebuild.js"
   },

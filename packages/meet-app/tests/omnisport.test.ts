@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Vincent Rouleau <https://github.com/vrouleau/sauvetagesportif>
+
+import { describe, it, expect, vi, afterEach } from 'vitest'
+
+vi.mock('electron', () => ({}))
+
+import {
+  calcChecksum,
+  encodeFrame,
+  decodeFrame,
+  buildEventKey,
+  buildScheduleBatches,
+  buildHeatStartList,
+  parseMeetFiles,
+  parseHeatRequest,
+  fromOmnisportTime,
+  OmnisportBridge,
+} from '../src/main/omnisport'
+import { OmnisportSimulator } from '../src/main/omnisportSim'
+import type { ScheduleEvent, QuantumResult } from '../src/main/quantum'
+
+describe('OmniSport 2000 wire framing & checksum', () => {
+  it('encodes cmd 902 to the exact SKORLED SWC - V1 wire bytes', () => {
+    const frame = encodeFrame('0', 902, '')
+    // 16 30 30 30 30 30 30 30 30 01 39 30 32 04 32 30 17
+    expect([...frame]).toEqual([
+      0x16, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30,
+      0x01, 0x39, 0x30, 0x32, 0x04, 0x32, 0x30, 0x17,
+    ])
+    expect(decodeFrame(frame)).toEqual({ dir: '0', cmd: 902, payload: '' })
+  })
+
+  it('round-trips Windows-1252 accented payloads and rejects bad checksums', () => {
+    const frame = encodeFrame('1', 206, 'Léa Fournier')
+    expect(decodeFrame(frame)).toEqual({ dir: '1', cmd: 206, payload: 'Léa Fournier' })
+
+    const corrupted = Buffer.from(frame)
+    corrupted[corrupted.length - 2] ^= 0x01 // flip checksum byte
+    expect(decodeFrame(corrupted)).toBeNull()
+    expect(decodeFrame(frame.subarray(1))).toBeNull() // missing SYN
+    expect(calcChecksum('00000000\x01902\x04')).toBe('20')
+  })
+})
+
+describe('OmniSport 2000 builders & parsers', () => {
+  it('builds 7-char event keys and batches >50 events into cmd 206 chunks', () => {
+    expect(buildEventKey(1, 'PRE', 2)).toBe('001 02P')
+    expect(buildEventKey(12, 'FIN', 1)).toBe('012F01F')
+    expect(buildEventKey(3, 'TIM', 5)).toBe('003 05 ')
+
+    const events: ScheduleEvent[] = Array.from({ length: 55 }, (_, i) => ({
+      eventId: i + 1,
+      eventNumber: i + 1,
+      gender: i % 2 === 0 ? 'M' : 'F',
+      distance: 100,
+      round: 'FIN',
+      heats: [],
+    }))
+    const batches = buildScheduleBatches(events)
+    expect(batches).toHaveLength(2)
+    expect(batches[0].slice(0, 6)).toBe('001050')
+    expect(batches[0].length).toBe(6 + 50 * 30)
+    expect(batches[1].slice(0, 6)).toBe('051005')
+    expect(batches[1].length).toBe(6 + 5 * 30)
+  })
+
+  it('builds cmd 004 heat start list with 10 lane slots and optional uppercase', () => {
+    const p = buildHeatStartList({
+      eventId: 10,
+      eventNumber: 4,
+      heatId: 40,
+      heatNumber: 2,
+      gender: 'F',
+      distance: 100,
+      round: 'PRE',
+      swimstyleName: '100m Obstacle',
+      entries: [
+        { lane: 4, athleteId: 1, lastName: 'Tremblay', firstName: 'Léa', nation: 'CAN', clubCode: 'CSQ', entryTime: '1:04.25' },
+      ],
+    }, 1, 8, true)
+
+    expect(p.startsWith('0100009\x02')).toBe(true)
+    expect(p).toContain('004 02')
+    expect(p).toContain('TREMBLAY, LÉA  CSQ   4   01:04.25   ')
+  })
+
+  it('parses cmd 170 meet files, cmd 171 heat requests, and OmniSport times', () => {
+    expect(parseMeetFiles('02CURRFILE  1224260930')).toEqual([
+      { raw: '1224260930', label: '2026-12-24 - 09:30' },
+    ])
+    expect(parseHeatRequest('005F02 1')).toEqual({ eventNumber: 5, heatNumber: 2, wantsStartList: true })
+    expect(parseHeatRequest('005 02 0')).toEqual({ eventNumber: 5, heatNumber: 2, wantsStartList: false })
+    expect(fromOmnisportTime('00:31.25')).toBe('00:00:31.25')
+    expect(fromOmnisportTime(' 1:05.42')).toBe('00:01:05.42')
+    expect(fromOmnisportTime('00:00.00')).toBe('')
+  })
+})
+
+describe('OmnisportBridge <-> OmnisportSimulator UDP integration', () => {
+  let bridge: OmnisportBridge | null = null
+  let sim: OmnisportSimulator | null = null
+
+  afterEach(() => {
+    bridge?.destroy()
+    bridge = null
+    sim?.stop()
+    sim = null
+  })
+
+  function makeMockWebContents() {
+    const events: Array<{ channel: string; payload: unknown }> = []
+    const waiters = new Map<string, Array<(payload: unknown) => void>>()
+    const webContents = {
+      send(channel: string, payload: unknown) {
+        events.push({ channel, payload })
+        const list = waiters.get(channel)
+        if (list?.length) {
+          waiters.delete(channel)
+          list.forEach((fn) => fn(payload))
+        }
+      },
+    }
+    const waitFor = <T = unknown>(channel: string, timeoutMs = 2000): Promise<T> => {
+      const existing = events.find((e) => e.channel === channel)
+      if (existing) return Promise.resolve(existing.payload as T)
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${channel}`)), timeoutMs)
+        const list = waiters.get(channel) ?? []
+        list.push((p) => { clearTimeout(timer); resolve(p as T) })
+        waiters.set(channel, list)
+      })
+    }
+    return { webContents, events, waitFor }
+  }
+
+  const schedule: ScheduleEvent[] = [{
+    eventId: 101,
+    eventNumber: 1,
+    gender: 'F',
+    distance: 100,
+    round: 'FIN',
+    swimstyleName: '100m Manikin Carry',
+    heats: [{
+      heatId: 501,
+      heatNumber: 1,
+      entries: [
+        { lane: 3, athleteId: 11, lastName: 'Roy', firstName: 'Chloé', nation: 'CAN', clubCode: 'CSQ', entryTime: '1:02.00' },
+        { lane: 4, athleteId: 12, lastName: 'Gagnon', firstName: 'Alice', nation: 'CAN', clubCode: 'MTL', entryTime: '1:01.50' },
+      ],
+    }],
+  }]
+
+  it('connects, fetches meet files, uploads schedule, handles heat request 171->004, and pulls full results', async () => {
+    const { webContents, waitFor } = makeMockWebContents()
+    sim = new OmnisportSimulator({ listenPort: 0 })
+    const { port: simPort } = await sim.start()
+
+    bridge = new OmnisportBridge(webContents as never)
+    const { listenPort } = await bridge.configure({
+      host: '127.0.0.1',
+      port: simPort,
+      listenPort: 0,
+      timeoutMs: 1500,
+    })
+    sim.setReplyTarget('127.0.0.1', listenPort)
+    bridge.setSchedule(schedule)
+
+    // Re-trigger probe now that simulator knows our ephemeral listenPort
+    ;(bridge as unknown as { send(d: '0' | '1', c: number, p?: string): void }).send('0', 200)
+
+    const title = await waitFor<string>('omnisport:connected')
+    expect(title).toBe('OMNISPORT 2000 SIMULATOR')
+
+    const files = await waitFor<Array<{ raw: string; label: string }>>('omnisport:meet-files')
+    expect(files).toHaveLength(2)
+    expect(files[0].raw).toBe('1224260900')
+
+    // Upload event schedule (cmd 206 -> 900 "00")
+    const upload = await bridge.uploadSchedule()
+    expect(upload).toEqual({ ok: true })
+    expect(sim.getStats().scheduleEventsUploaded).toBe(1)
+
+    // Console selects Event 1 Heat 1 (cmd 171) -> Auto-follow event + cmd 004 sent back
+    sim.sendHeatSelect(1, 1, true, 'F')
+    const status = await waitFor<{ eventId: string; heatId: string; status: string }>('omnisport:heat-status')
+    expect(status).toEqual({ eventId: '101', heatId: '501', status: 'READY' })
+
+    // Give cmd 004 a moment to arrive at simulator
+    await new Promise((r) => setTimeout(r, 50))
+    expect(sim.getReceivedStartLists().length).toBeGreaterThanOrEqual(1)
+
+    // Load deterministic results in simulator (2 splits, B1-B3 backups, reaction times, DQ on lane 3)
+    const eventKey = buildEventKey(1, 'FIN', 1)
+    sim.setHeatResults({
+      eventKey,
+      raceNumber: '0007',
+      laneCount: 8,
+      lanes: {
+        3: { splits: ['00:30.10', '01:02.45'], backups: ['01:02.40', '01:02.50'], reactionSecs: -0.03, dq: true },
+        4: { splits: ['00:29.80', '01:00.92'], backups: ['01:00.88', '01:00.95', '01:00.91'], reactionSecs: 0.65 },
+      },
+    })
+
+    // Pull results (202 -> 101..102 -> 204 -> 167..169 -> 209 -> 181)
+    bridge.askResults(101, 501)
+    const result = await waitFor<QuantumResult>('omnisport:result')
+    expect(result.heatId).toBe(501)
+    expect(result.results).toEqual([
+      {
+        lane: 3,
+        swimtime: '00:01:02.45',
+        reactiontime: -0.03,
+        backuptimes: ['00:01:02.40', '00:01:02.50', ''],
+        status: 'DSQ',
+        splits: [{ distance: 50, swimtime: '00:00:30.10' }],
+      },
+      {
+        lane: 4,
+        swimtime: '00:01:00.92',
+        reactiontime: 0.65,
+        backuptimes: ['00:01:00.88', '00:01:00.95', '00:01:00.91'],
+        status: '',
+        splits: [{ distance: 50, swimtime: '00:00:29.80' }],
+      },
+    ])
+  })
+
+  it('reports HEAT NOT FOUND on cmd 900 status 05 and replies 902 to ping 901', async () => {
+    const { webContents, waitFor } = makeMockWebContents()
+    sim = new OmnisportSimulator({ listenPort: 0 })
+    const { port: simPort } = await sim.start()
+
+    bridge = new OmnisportBridge(webContents as never)
+    const { listenPort } = await bridge.configure({
+      host: '127.0.0.1',
+      port: simPort,
+      listenPort: 0,
+      timeoutMs: 1500,
+    })
+    sim.setReplyTarget('127.0.0.1', listenPort)
+    bridge.setSchedule(schedule)
+
+    sim.sendPing()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(sim.getReceivedFrames().some((f) => f.cmd === 902)).toBe(true)
+
+    bridge.askResults(101, 501)
+    const notFound = await waitFor<{ heatId: number; reason: string }>('omnisport:results-not-found')
+    expect(notFound).toEqual({ heatId: 501, reason: 'HEAT NOT FOUND' })
+  })
+})
