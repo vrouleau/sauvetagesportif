@@ -367,7 +367,7 @@ export function assignLateBeachNumber(db: Database.Database, athleteId: number):
 
   // Step 6: Find the next sequence within this club+category block
   const maxSeqRow = db.prepare(`
-    SELECT MAX(CAST(SUBSTR(nameprefix, 3) AS INTEGER)) AS maxNum
+    SELECT MAX(CAST(SUBSTR(nameprefix, 3) AS INTEGER)) AS "maxNum"
     FROM athlete
     WHERE SUBSTR(nameprefix, 1, 2) = ?
   `).get(`${letter}${catCode}`) as { maxNum: number | null } | undefined

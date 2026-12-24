@@ -1023,7 +1023,7 @@ ipcMain.handle('db:set-relay-team-member', (_event, teamId: number, position: nu
     // Exactly N/2 men and N/2 women required (e.g., 2M+2F for 4-person relay)
     // SERC events (swimstyle 530) have NO gender/age restrictions
     const eventInfo = db.prepare(`
-      SELECT e.gender AS eventGender, ss.relaycount, e.swimstyleid
+      SELECT e.gender AS "eventGender", ss.relaycount, e.swimstyleid
       FROM swimevent e
       JOIN swimstyle ss ON e.swimstyleid = ss.swimstyleid
       WHERE e.swimeventid = ?

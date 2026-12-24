@@ -4501,8 +4501,8 @@ export function getBeachNumberReport(): Array<{
 }> {
   const db = getLocalDb()
   return db.prepare(`
-    SELECT c.name AS clubName, a.nameprefix AS beachNumber,
-           a.lastname AS lastName, a.firstname AS firstName
+    SELECT c.name AS "clubName", a.nameprefix AS "beachNumber",
+           a.lastname AS "lastName", a.firstname AS "firstName"
     FROM athlete a
     JOIN club c ON a.clubid = c.clubid
     WHERE a.nameprefix IS NOT NULL AND a.nameprefix != ''
@@ -4546,25 +4546,25 @@ export function getEntriesByEvent(selectedEventIds: number[]): EntryByEventRow[]
   if (individualEventIds.length > 0) {
     const { clause, params } = inClause(individualEventIds)
     const individualRows = db.prepare(`
-      SELECT e.swimeventid AS eventId,
-             e.eventnumber AS eventNumber,
-             ss.name AS eventName,
-             e.swimstyleid AS swimstyleId,
+      SELECT e.swimeventid AS "eventId",
+             e.eventnumber AS "eventNumber",
+             ss.name AS "eventName",
+             e.swimstyleid AS "swimstyleId",
              e.round,
              e.gender,
-             ag.agemin AS ageMin,
-             ag.agemax AS ageMax,
-             a.lastname AS lastName,
-             a.firstname AS firstName,
+             ag.agemin AS "ageMin",
+             ag.agemax AS "ageMax",
+             a.lastname AS "lastName",
+             a.firstname AS "firstName",
              a.birthdate,
              a.externalid,
-             COALESCE(c.name, c.code, '') AS clubName,
-             COALESCE(c.code, '') AS clubCode,
-             r.entrytime AS entryTime,
-             a.nameprefix AS beachNumber,
-             COALESCE(NULLIF(ag2.name, ''), CASE WHEN ag2.agemin IS NOT NULL THEN CASE WHEN ag2.agemin < 0 AND ag2.agemax IS NOT NULL AND ag2.agemax >= 0 AND ag2.agemax < 99 THEN CAST(ag2.agemax AS TEXT) || '-' WHEN ag2.agemax IS NULL OR ag2.agemax < 0 OR ag2.agemax >= 99 THEN CAST(ag2.agemin AS TEXT) || '+' ELSE CAST(ag2.agemin AS TEXT) || '-' || CAST(ag2.agemax AS TEXT) END END, '') AS ageGroupName,
-             ag2.agemin AS entryAgeMin,
-             0 AS isRelay
+             COALESCE(c.name, c.code, '') AS "clubName",
+             COALESCE(c.code, '') AS "clubCode",
+             r.entrytime AS "entryTime",
+             a.nameprefix AS "beachNumber",
+             COALESCE(NULLIF(ag2.name, ''), CASE WHEN ag2.agemin IS NOT NULL THEN CASE WHEN ag2.agemin < 0 AND ag2.agemax IS NOT NULL AND ag2.agemax >= 0 AND ag2.agemax < 99 THEN CAST(ag2.agemax AS TEXT) || '-' WHEN ag2.agemax IS NULL OR ag2.agemax < 0 OR ag2.agemax >= 99 THEN CAST(ag2.agemin AS TEXT) || '+' ELSE CAST(ag2.agemin AS TEXT) || '-' || CAST(ag2.agemax AS TEXT) END END, '') AS "ageGroupName",
+             ag2.agemin AS "entryAgeMin",
+             0 AS "isRelay"
       FROM swimresult r
       JOIN athlete a ON r.athleteid = a.athleteid
       JOIN swimevent e ON r.swimeventid = e.swimeventid
@@ -4599,20 +4599,20 @@ export function getEntriesByEvent(selectedEventIds: number[]): EntryByEventRow[]
   if (relayEventIds.length > 0) {
     const { clause, params } = inClause(relayEventIds)
     const relayRows = db.prepare(`
-      SELECT r.relayid AS relayId,
-             e.swimeventid AS eventId,
-             e.eventnumber AS eventNumber,
-             ss.name AS eventName,
-             e.swimstyleid AS swimstyleId,
+      SELECT r.relayid AS "relayId",
+             e.swimeventid AS "eventId",
+             e.eventnumber AS "eventNumber",
+             ss.name AS "eventName",
+             e.swimstyleid AS "swimstyleId",
              e.round,
              e.gender,
-             ag.agemin AS ageMin,
-             ag.agemax AS ageMax,
-             r.name AS teamName,
-             COALESCE(c.name, c.code, '') AS clubName,
-             COALESCE(c.code, '') AS clubCode,
-             r.entrytime AS entryTime,
-             COALESCE(NULLIF(ag2.name, ''), CASE WHEN ag2.agemin IS NOT NULL THEN CASE WHEN ag2.agemin < 0 AND ag2.agemax IS NOT NULL AND ag2.agemax >= 0 AND ag2.agemax < 99 THEN CAST(ag2.agemax AS TEXT) || '-' WHEN ag2.agemax IS NULL OR ag2.agemax < 0 OR ag2.agemax >= 99 THEN CAST(ag2.agemin AS TEXT) || '+' ELSE CAST(ag2.agemin AS TEXT) || '-' || CAST(ag2.agemax AS TEXT) END END, '') AS ageGroupName
+             ag.agemin AS "ageMin",
+             ag.agemax AS "ageMax",
+             r.name AS "teamName",
+             COALESCE(c.name, c.code, '') AS "clubName",
+             COALESCE(c.code, '') AS "clubCode",
+             r.entrytime AS "entryTime",
+             COALESCE(NULLIF(ag2.name, ''), CASE WHEN ag2.agemin IS NOT NULL THEN CASE WHEN ag2.agemin < 0 AND ag2.agemax IS NOT NULL AND ag2.agemax >= 0 AND ag2.agemax < 99 THEN CAST(ag2.agemax AS TEXT) || '-' WHEN ag2.agemax IS NULL OR ag2.agemax < 0 OR ag2.agemax >= 99 THEN CAST(ag2.agemin AS TEXT) || '+' ELSE CAST(ag2.agemin AS TEXT) || '-' || CAST(ag2.agemax AS TEXT) END END, '') AS "ageGroupName"
       FROM relay r
       JOIN swimevent e ON r.swimeventid = e.swimeventid
       LEFT JOIN swimstyle ss ON e.swimstyleid = ss.swimstyleid
@@ -4774,10 +4774,10 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
   if (individualEventIds.length > 0) {
     const { clause, params } = inClause(individualEventIds)
     const rows = db.prepare(`
-      SELECT r.swimresultid AS resultId, r.swimeventid AS eventId, r.agegroupid AS agegroupId,
-             ag.agemin AS ageMin, ag.agemax AS ageMax, ag.sortcode AS sortcode,
-             a.athleteid AS athleteId, a.lastname AS lastName, a.firstname AS firstName, a.birthdate,
-             COALESCE(c.shortname, c.code, c.name, '') AS clubName,
+      SELECT r.swimresultid AS "resultId", r.swimeventid AS "eventId", r.agegroupid AS "agegroupId",
+             ag.agemin AS "ageMin", ag.agemax AS "ageMax", ag.sortcode AS sortcode,
+             a.athleteid AS "athleteId", a.lastname AS "lastName", a.firstname AS "firstName", a.birthdate,
+             COALESCE(c.shortname, c.code, c.name, '') AS "clubName",
              r.swimtime, r.resultstatus AS resultstatus,
              COALESCE(
                r.qualcode,
@@ -4786,7 +4786,7 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
                 WHERE fe.preveventid = r.swimeventid AND fr.athleteid = r.athleteid AND fr.qualcode IS NOT NULL
                 LIMIT 1)
              ) AS qualcode,
-             d.code AS dsqCode, d.name AS dsqName, d.name_en AS dsqNameEn
+             d.code AS "dsqCode", d.name AS "dsqName", d.name_en AS "dsqNameEn"
       FROM swimresult r
       JOIN athlete a ON r.athleteid = a.athleteid
       JOIN heat h ON r.heatid = h.heatid
@@ -4813,7 +4813,7 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
     if (resultIds.length > 0) {
       const { clause: sClause, params: sParams } = inClause(resultIds)
       const splitRows = db.prepare(`
-        SELECT swimresultid AS resultId, distance, swimtime
+        SELECT swimresultid AS "resultId", distance, swimtime
         FROM split
         WHERE swimresultid IN (${sClause}) AND swimtime IS NOT NULL AND swimtime > 0
         ORDER BY swimresultid, distance
@@ -4846,13 +4846,13 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
   if (relayEventIds.length > 0) {
     const { clause, params } = inClause(relayEventIds)
     const rows = db.prepare(`
-      SELECT r.relayid AS relayId, r.swimeventid AS eventId, r.agegroupid AS agegroupId,
-             ag.agemin AS ageMin, ag.agemax AS ageMax, ag.sortcode AS sortcode,
-             r.name AS teamName,
-             COALESCE(c.shortname, c.code, c.name, '') AS clubName,
+      SELECT r.relayid AS "relayId", r.swimeventid AS "eventId", r.agegroupid AS "agegroupId",
+             ag.agemin AS "ageMin", ag.agemax AS "ageMax", ag.sortcode AS sortcode,
+             r.name AS "teamName",
+             COALESCE(c.shortname, c.code, c.name, '') AS "clubName",
              r.swimtime, r.resultstatus AS resultstatus, r.qualcode AS qualcode,
-             d.code AS dsqCode, d.name AS dsqName, d.name_en AS dsqNameEn,
-             ss.distance AS legDistance, ss.relaycount AS relayCount
+             d.code AS "dsqCode", d.name AS "dsqName", d.name_en AS "dsqNameEn",
+             ss.distance AS "legDistance", ss.relaycount AS "relayCount"
       FROM relay r
       JOIN heat h ON r.heatid = h.heatid
       JOIN swimevent e ON e.swimeventid = r.swimeventid
