@@ -27,7 +27,8 @@
     "productName": "SauvetageMeet",
     "asar": true,
     "asarUnpack": [
-      "node_modules/better-sqlite3/**/*"
+      "node_modules/better-sqlite3/**/*",
+      "node_modules/@serialport/**/*"
     ],
     "directories": {
       "buildResources": "resources"
@@ -113,14 +114,15 @@
     "better-sqlite3": "^13.2.0",
     "pg": "^8.23.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "serialport": "^13.0.0"
   },
   "devDependencies": {
     "@electron-toolkit/tsconfig": "^2.0.0",
     "@electron/rebuild": "^4.2.1",
+    "@tailwindcss/vite": "^4.3.3",
     "@types/better-sqlite3": "^9.6.0",
     "@types/pg": "^8.23.1",
-    "@tailwindcss/vite": "^4.3.3",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

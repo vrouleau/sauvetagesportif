@@ -330,6 +330,11 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     localStorage.getItem('timing-console-type') === 'daktronics' ? 'daktronics' : 'quantum',
   )
   const [quantumFolder, setQuantumFolder] = useState(() => localStorage.getItem('quantum-folder') || 'C:\\quantum')
+  const [omnisportTransport, setOmnisportTransport] = useState<'serial' | 'udp'>(() =>
+    localStorage.getItem('omnisport-transport') === 'udp' ? 'udp' : 'serial',
+  )
+  const [omnisportSerialPath, setOmnisportSerialPath] = useState(() => localStorage.getItem('omnisport-serial-path') || 'COM1')
+  const [serialPorts, setSerialPorts] = useState<Array<{ path: string; friendlyName?: string; manufacturer?: string }>>([])
   const [omnisportHost, setOmnisportHost] = useState(() => localStorage.getItem('omnisport-host') || '127.0.0.1:5002')
   const [omnisportMeetFiles, setOmnisportMeetFiles] = useState<Array<{ raw: string; label: string }>>([])
   const [omnisportMeetFile, setOmnisportMeetFile] = useState('')
@@ -599,6 +604,22 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       cleanups.forEach((fn) => fn())
     }
   }, [])
+
+  // Scan USB-to-serial COM ports when Daktronics Serial mode is active
+  const refreshSerialPorts = () => {
+    omnisportApi()?.listSerialPorts?.().then((ports: Array<{ path: string; friendlyName?: string; manufacturer?: string }>) => {
+      setSerialPorts(ports || [])
+      if (ports?.length && !ports.some((p) => p.path === omnisportSerialPath)) {
+        setOmnisportSerialPath(ports[0].path)
+      }
+    }).catch(() => {})
+  }
+
+  useEffect(() => {
+    if (timingConsole === 'daktronics' && omnisportTransport === 'serial') {
+      refreshSerialPorts()
+    }
+  }, [timingConsole, omnisportTransport])
 
   // ── Derived state ──────────────────────────────────────────────────────────
 
@@ -1255,17 +1276,26 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       api.setSchedule(schedule)
     } else {
       const api = omnisportApi()
-      if (!api || !omnisportHost.trim()) return
-      const spec = omnisportHost.trim()
-      localStorage.setItem('omnisport-host', spec)
-      const m = spec.match(/^([^:]+):(\d+)$/)
-      const host = m ? m[1] : spec
-      const port = m ? parseInt(m[2], 10) : 5001
+      if (!api) return
       setQuantumConnected(false)
       setQuantumVersion('')
-      const res = await api.configure({ host, port, listenPort: 5001, meetFile: omnisportMeetFile })
+      let res: { ok?: boolean; error?: string } | undefined
+      if (omnisportTransport === 'serial') {
+        const serialPath = omnisportSerialPath.trim()
+        if (!serialPath) return
+        localStorage.setItem('omnisport-serial-path', serialPath)
+        res = await api.configure({ transport: 'serial', serialPath, baudRate: 9600, meetFile: omnisportMeetFile })
+      } else {
+        const spec = omnisportHost.trim()
+        if (!spec) return
+        localStorage.setItem('omnisport-host', spec)
+        const m = spec.match(/^([^:]+):(\d+)$/)
+        const host = m ? m[1] : spec
+        const port = m ? parseInt(m[2], 10) : 5001
+        res = await api.configure({ transport: 'udp', host, port, listenPort: 5001, meetFile: omnisportMeetFile })
+      }
       if (res && res.ok === false) {
-        alert(`Daktronics : ${res.error ?? 'erreur de connexion UDP'}`)
+        alert(`Daktronics : ${res.error ?? 'erreur de connexion'}`)
         return
       }
       api.setSchedule(schedule)
@@ -1597,14 +1627,68 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
             onKeyDown={(e) => { if (e.key === 'Enter') handleConnectTimingConsole() }}
           />
         ) : (
-          <input
-            className="border border-blue-700 bg-blue-900 text-blue-100 placeholder-blue-500 px-1 py-0 text-xs w-40 font-mono"
-            value={omnisportHost}
-            onChange={(e) => setOmnisportHost(e.target.value)}
-            placeholder="192.168.1.50 or 127.0.0.1:5002"
-            title="Adresse IP de l'OmniSport 2000 (port UDP 5001 par défaut, ou IP:port pour le simulateur)"
-            onKeyDown={(e) => { if (e.key === 'Enter') handleConnectTimingConsole() }}
-          />
+          <>
+            <select
+              value={omnisportTransport}
+              onChange={(e) => {
+                const next = e.target.value as 'serial' | 'udp'
+                omnisportApi()?.stop?.()
+                setQuantumConnected(false)
+                setQuantumVersion('')
+                setOmnisportTransport(next)
+                localStorage.setItem('omnisport-transport', next)
+              }}
+              aria-label="Daktronics transport"
+              title="RS-232 / USB-série (9600, 8, Even, 2) ou UDP (port 5001)"
+              className="border border-blue-700 bg-blue-900 text-blue-200 font-mono text-2xs px-1 py-0 cursor-pointer"
+            >
+              <option value="serial">COM</option>
+              <option value="udp">UDP</option>
+            </select>
+            {omnisportTransport === 'serial' ? (
+              <>
+                {serialPorts.length > 0 ? (
+                  <select
+                    value={omnisportSerialPath}
+                    onChange={(e) => setOmnisportSerialPath(e.target.value)}
+                    title="Port série USB-RS232 (9600, 8, Even, 2)"
+                    className="border border-blue-700 bg-blue-900 text-blue-100 px-1 py-0 text-xs font-mono max-w-48"
+                  >
+                    {serialPorts.map((p) => (
+                      <option key={p.path} value={p.path}>
+                        {p.friendlyName ? `${p.path} — ${p.friendlyName}` : p.path}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    className="border border-blue-700 bg-blue-900 text-blue-100 placeholder-blue-500 px-1 py-0 text-xs w-24 font-mono"
+                    value={omnisportSerialPath}
+                    onChange={(e) => setOmnisportSerialPath(e.target.value)}
+                    placeholder="COM3"
+                    title="Port série (9600, 8, Even, 2)"
+                    onKeyDown={(e) => { if (e.key === 'Enter') handleConnectTimingConsole() }}
+                  />
+                )}
+                <button
+                  onClick={refreshSerialPorts}
+                  title="Actualiser la liste des ports COM"
+                  className="border border-blue-700 bg-blue-900 hover:bg-blue-800 px-1 py-0 text-xs"
+                >
+                  ↻
+                </button>
+              </>
+            ) : (
+              <input
+                className="border border-blue-700 bg-blue-900 text-blue-100 placeholder-blue-500 px-1 py-0 text-xs w-36 font-mono"
+                value={omnisportHost}
+                onChange={(e) => setOmnisportHost(e.target.value)}
+                placeholder="192.168.0.55"
+                title="Adresse IP de l'OmniSport 2000 (port UDP 5001 par défaut, ou IP:port pour le simulateur)"
+                onKeyDown={(e) => { if (e.key === 'Enter') handleConnectTimingConsole() }}
+              />
+            )}
+          </>
         )}
         <button
           onClick={handleConnectTimingConsole}

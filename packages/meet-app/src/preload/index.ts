@@ -69,7 +69,18 @@ const api = {
       ipcRenderer.removeAllListeners(channel),
   },
   omnisport: {
-    configure: (opts: { host: string; port?: number; listenPort?: number; meetFile?: string; uppercase?: boolean }) =>
+    listSerialPorts: () =>
+      ipcRenderer.invoke('omnisport:list-serial-ports'),
+    configure: (opts: {
+      transport?: 'serial' | 'udp'
+      serialPath?: string
+      baudRate?: number
+      host?: string
+      port?: number
+      listenPort?: number
+      meetFile?: string
+      uppercase?: boolean
+    }) =>
       ipcRenderer.invoke('omnisport:configure', opts),
     stop: () =>
       ipcRenderer.invoke('omnisport:stop'),

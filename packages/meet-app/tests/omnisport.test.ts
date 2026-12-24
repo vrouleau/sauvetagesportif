@@ -15,6 +15,7 @@ import {
   parseMeetFiles,
   parseHeatRequest,
   fromOmnisportTime,
+  OmnisportStreamFramer,
   OmnisportBridge,
 } from '../src/main/omnisport'
 import { OmnisportSimulator } from '../src/main/omnisportSim'
@@ -94,6 +95,62 @@ describe('OmniSport 2000 builders & parsers', () => {
     expect(fromOmnisportTime('00:31.25')).toBe('00:00:31.25')
     expect(fromOmnisportTime(' 1:05.42')).toBe('00:01:05.42')
     expect(fromOmnisportTime('00:00.00')).toBe('')
+  })
+})
+
+describe('OmnisportStreamFramer (RS-232 serial byte stream)', () => {
+  it('reassembles split chunks, coalesced frames, leading noise, and recovers from partial SYN', () => {
+    const f1 = encodeFrame('0', 902, '')
+    const f2 = encodeFrame('0', 100, '00OMNISPORT 2000')
+    const packets: Buffer[] = []
+    const framer = new OmnisportStreamFramer((p) => packets.push(p))
+
+    // Leading noise + partial frame aborted by a fresh SYN + f1 + f2 all glued together, fed 3 bytes at a time
+    const stream = Buffer.concat([
+      Buffer.from([0xff, 0x00, 0x41]), // leading noise
+      Buffer.from([0x16, 0x30, 0x30]), // aborted partial frame (no ETB)
+      f1,
+      f2,
+    ])
+    for (let i = 0; i < stream.length; i += 3) {
+      framer.push(stream.subarray(i, i + 3))
+    }
+
+    expect(packets).toHaveLength(2)
+    expect(decodeFrame(packets[0])).toEqual({ dir: '0', cmd: 902, payload: '' })
+    expect(decodeFrame(packets[1])).toEqual({ dir: '0', cmd: 100, payload: '00OMNISPORT 2000' })
+  })
+
+  it('drives OmnisportBridge over a chunked serial stream transport', async () => {
+    const sent: Buffer[] = []
+    let pushIncoming: ((chunk: Buffer) => void) | null = null
+    const events: Array<{ channel: string; payload: unknown }> = []
+    const webContents = { send: (channel: string, payload: unknown) => events.push({ channel, payload }) }
+
+    const bridge = new OmnisportBridge(webContents as never)
+    await bridge.configure({
+      transport: 'serial',
+      serialPath: 'COM3',
+      customTransport: (onPacket) => {
+        const framer = new OmnisportStreamFramer(onPacket)
+        pushIncoming = (chunk) => framer.push(chunk)
+        return { send: (frame) => sent.push(frame), close: () => framer.reset() }
+      },
+    })
+
+    // Bridge immediately sent cmd 200 on connect
+    expect(decodeFrame(sent[0])?.cmd).toBe(200)
+
+    // Feed cmd 100 response 1 byte at a time (simulating 9600 baud serial)
+    const reply100 = encodeFrame('0', 100, '00OMNISPORT 2000 SERIAL')
+    for (let i = 0; i < reply100.length; i++) {
+      pushIncoming!(reply100.subarray(i, i + 1))
+    }
+
+    expect(events.some((e) => e.channel === 'omnisport:connected' && e.payload === 'OMNISPORT 2000 SERIAL')).toBe(true)
+    // And bridge automatically followed up with cmd 207 (meet files)
+    expect(sent.some((f) => decodeFrame(f)?.cmd === 207)).toBe(true)
+    bridge.destroy()
   })
 })
 

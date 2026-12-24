@@ -17,7 +17,8 @@
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
 /**
- * Daktronics OmniSport 2000 ("SKORLED SWC - V1") protocol codec & UDP bridge.
+ * Daktronics OmniSport 2000 ("SKORLED SWC - V1") protocol codec & bridge
+ * supporting both RS-232 Serial (9600, 8, Even, 2) and UDP (port 5001).
  * Protocol spec: docs/DAKTRONICS_OMNISPORT_2000_PROTOCOL.md
  */
 
@@ -32,6 +33,7 @@ import {
 } from './quantum.ts'
 
 export const OMNISPORT_DEFAULT_PORT = 5001
+export const OMNISPORT_DEFAULT_BAUD = 9600
 
 const SYN = 0x16
 const SOH = 0x01
@@ -42,12 +44,31 @@ const FIXED_ADDR = '0000000'
 const CURRFILE = 'CURRFILE  ' // 10 chars
 const REQUEST_TIMEOUT_MS = 25_000
 const SCHEDULE_BATCH_SIZE = 50
+const MAX_STREAM_FRAME_BYTES = 8192
+
+export interface OmnisportTransport {
+  send(frame: Buffer): void
+  close(): void
+}
+
+export interface SerialPortInfo {
+  path: string
+  friendlyName?: string
+  manufacturer?: string
+}
 
 export interface OmnisportConfig {
-  host: string
+  /** 'serial' (RS-232 COM port, 9600/8/Even/2) or 'udp' (port 5001). Defaults to 'udp' if host is set, else 'serial'. */
+  transport?: 'serial' | 'udp'
+  /** Serial port path (e.g. 'COM3', '/dev/ttyUSB0') when transport === 'serial'. */
+  serialPath?: string
+  /** Serial baud rate (default 9600). */
+  baudRate?: number
+  /** Console IP/host when transport === 'udp'. */
+  host?: string
   /** Console UDP port (default 5001). */
   port?: number
-  /** Local UDP listen port (defaults to 5001, or port if host is not localhost). */
+  /** Local UDP listen port (defaults to 5001). */
   listenPort?: number
   /** 10-char meet filename from cmd 170, or empty / "CURRFILE  " for active file. */
   meetFile?: string
@@ -57,6 +78,66 @@ export interface OmnisportConfig {
   firstLane?: number
   /** Timeout for synchronous result/upload requests in ms (default 25000). */
   timeoutMs?: number
+  /** Optional injected transport factory for testing. */
+  customTransport?: (onPacket: (raw: Buffer) => void) => OmnisportTransport
+}
+
+/**
+ * Reassembles SYN (0x16) ... ETB (0x17) frames from a raw RS-232 byte stream.
+ * Handles arbitrary chunk splitting, coalesced frames, leading noise, and
+ * restarts cleanly if a new SYN arrives before ETB.
+ */
+export class OmnisportStreamFramer {
+  private buf: number[] = []
+  private inFrame = false
+  private onPacket: (raw: Buffer) => void
+
+  constructor(onPacket: (raw: Buffer) => void) {
+    this.onPacket = onPacket
+  }
+
+  push(chunk: Buffer | Uint8Array): void {
+    for (let i = 0; i < chunk.length; i++) {
+      const b = chunk[i]
+      if (b === SYN) {
+        this.buf = [SYN]
+        this.inFrame = true
+        continue
+      }
+      if (!this.inFrame) continue
+      this.buf.push(b)
+      if (b === ETB) {
+        const packet = Buffer.from(this.buf)
+        this.buf = []
+        this.inFrame = false
+        this.onPacket(packet)
+      } else if (this.buf.length >= MAX_STREAM_FRAME_BYTES) {
+        this.buf = []
+        this.inFrame = false
+      }
+    }
+  }
+
+  reset(): void {
+    this.buf = []
+    this.inFrame = false
+  }
+}
+
+/** List available RS-232 / USB-to-serial ports on this machine. */
+export async function listSerialPorts(): Promise<SerialPortInfo[]> {
+  try {
+    const { SerialPort } = await import('serialport')
+    const list = await SerialPort.list()
+    return list.map((p) => ({
+      path: p.path,
+      friendlyName: (p as { friendlyName?: string }).friendlyName || undefined,
+      manufacturer: p.manufacturer || undefined,
+    }))
+  } catch (err) {
+    console.error('[Omnisport] SerialPort.list failed:', err)
+    return []
+  }
 }
 
 export interface OmnisportFrame {
@@ -392,8 +473,19 @@ interface PendingResultPull {
 
 export class OmnisportBridge {
   private webContents: WebContents | null
-  private socket: dgram.Socket | null = null
-  private config: Required<OmnisportConfig> | null = null
+  private transport: OmnisportTransport | null = null
+  private config: {
+    transport: 'serial' | 'udp'
+    serialPath: string
+    baudRate: number
+    host: string
+    port: number
+    listenPort: number
+    meetFile: string
+    uppercase: boolean
+    firstLane: number
+    timeoutMs: number
+  } | null = null
   private activeHeat: ActiveHeat | null = null
   private schedule: ScheduleEvent[] = []
   private connected = false
@@ -416,11 +508,15 @@ export class OmnisportBridge {
 
   async configure(opts: OmnisportConfig): Promise<{ ok: boolean; listenPort: number; error?: string }> {
     this.stop()
+    const transportKind: 'serial' | 'udp' = opts.transport ?? (opts.serialPath ? 'serial' : 'udp')
     const port = opts.port ?? OMNISPORT_DEFAULT_PORT
     const listenPort = opts.listenPort ?? OMNISPORT_DEFAULT_PORT
     const meetFile = opts.meetFile && opts.meetFile.trim() ? opts.meetFile.padEnd(10, ' ').slice(0, 10) : CURRFILE
     this.config = {
-      host: opts.host,
+      transport: transportKind,
+      serialPath: opts.serialPath ?? '',
+      baudRate: opts.baudRate ?? OMNISPORT_DEFAULT_BAUD,
+      host: opts.host ?? '127.0.0.1',
       port,
       listenPort,
       meetFile,
@@ -431,35 +527,84 @@ export class OmnisportBridge {
     this.connected = false
     this.firstStatusSeen = false
 
-    const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
-    this.socket = sock
-
-    sock.on('message', (msg) => {
-      const frame = decodeFrame(msg)
+    const onPacket = (raw: Buffer) => {
+      const frame = decodeFrame(raw)
       if (!frame) return
       this.handleFrame(frame)
-    })
+    }
 
-    sock.on('error', (err) => {
-      console.error('[Omnisport] UDP socket error:', err.message)
-    })
-
-    await new Promise<void>((resolve, reject) => {
-      const onErr = (err: Error) => {
-        sock.off('listening', onListen)
-        reject(err)
+    let boundPort = 0
+    if (opts.customTransport) {
+      this.transport = opts.customTransport(onPacket)
+    } else if (transportKind === 'serial') {
+      if (!this.config.serialPath.trim()) {
+        return { ok: false, listenPort: 0, error: 'Port série requis (ex. COM3)' }
       }
-      const onListen = () => {
-        sock.off('error', onErr)
-        resolve()
-      }
-      sock.once('error', onErr)
-      sock.once('listening', onListen)
-      sock.bind(listenPort)
-    })
+      const { SerialPort } = await import('serialport')
+      const sp = new SerialPort({
+        path: this.config.serialPath.trim(),
+        baudRate: this.config.baudRate,
+        dataBits: 8,
+        parity: 'even',
+        stopBits: 2,
+        autoOpen: false,
+      })
+      const framer = new OmnisportStreamFramer(onPacket)
+      sp.on('data', (chunk: Buffer) => framer.push(chunk))
+      sp.on('error', (err: Error) => console.error('[Omnisport] Serial error:', err.message))
 
-    const boundPort = sock.address().port
-    this.config.listenPort = boundPort
+      await new Promise<void>((resolve, reject) => {
+        sp.open((err: Error | null) => (err ? reject(err) : resolve()))
+      })
+
+      this.transport = {
+        send: (frame: Buffer) => {
+          if (sp.isOpen) {
+            sp.write(frame, (err) => {
+              if (err) console.error('[Omnisport] Serial write error:', err.message)
+            })
+          }
+        },
+        close: () => {
+          framer.reset()
+          if (sp.isOpen) sp.close()
+        },
+      }
+    } else {
+      const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+      sock.on('message', (msg) => onPacket(msg))
+      sock.on('error', (err) => console.error('[Omnisport] UDP socket error:', err.message))
+
+      await new Promise<void>((resolve, reject) => {
+        const onErr = (err: Error) => {
+          sock.off('listening', onListen)
+          reject(err)
+        }
+        const onListen = () => {
+          sock.off('error', onErr)
+          resolve()
+        }
+        sock.once('error', onErr)
+        sock.once('listening', onListen)
+        sock.bind(listenPort)
+      })
+
+      boundPort = sock.address().port
+      this.config.listenPort = boundPort
+      const targetHost = this.config.host
+      const targetPort = this.config.port
+
+      this.transport = {
+        send: (frame: Buffer) => {
+          sock.send(frame, targetPort, targetHost, (err) => {
+            if (err) console.error('[Omnisport] UDP send error:', err.message)
+          })
+        },
+        close: () => {
+          try { sock.close() } catch { /* already closed */ }
+        },
+      }
+    }
 
     // Send initial cmd 200 (status query), retry every 3s until connected
     this.send('0', 200)
@@ -481,7 +626,7 @@ export class OmnisportBridge {
 
   setActiveHeat(heat: ActiveHeat): void {
     this.activeHeat = heat
-    if (this.socket && this.config) {
+    if (this.transport && this.config) {
       const payload = buildHeatStartList(heat, this.config.firstLane, 10, this.config.uppercase)
       this.send('0', 4, payload)
     }
@@ -490,7 +635,7 @@ export class OmnisportBridge {
   /** Upload full event schedule via cmd 206 batches (waits for cmd 900 ACK per batch). */
   async uploadSchedule(events?: ScheduleEvent[]): Promise<{ ok: boolean; error?: string }> {
     if (events) this.schedule = events
-    if (!this.socket || !this.config) return { ok: false, error: 'NOT CONNECTED' }
+    if (!this.transport || !this.config) return { ok: false, error: 'NOT CONNECTED' }
     const batches = buildScheduleBatches(this.schedule)
     for (const batch of batches) {
       const status = await this.sendAndWaitAck('1', 206, batch)
@@ -507,7 +652,7 @@ export class OmnisportBridge {
 
   /** Pull primary times/splits (202), backup buttons (204), and reaction times (209) for a heat. */
   askResults(eventId: number, heatId: number): void {
-    if (!this.socket || !this.config) return
+    if (!this.transport || !this.config) return
     const heat = this.findHeatById(eventId, heatId)
     if (!heat) {
       this.webContents?.send('omnisport:results-not-found', { heatId, reason: 'HEAT NOT FOUND' })
@@ -533,11 +678,9 @@ export class OmnisportBridge {
   // ── Internal helpers ────────────────────────────────────────────────────────
 
   private send(dir: '0' | '1', cmd: number, payload = ''): void {
-    if (!this.socket || !this.config) return
+    if (!this.transport || !this.config) return
     const frame = encodeFrame(dir, cmd, payload)
-    this.socket.send(frame, this.config.port, this.config.host, (err) => {
-      if (err) console.error('[Omnisport] UDP send error:', err.message)
-    })
+    this.transport.send(frame)
   }
 
   private sendAndWaitAck(dir: '0' | '1', cmd: number, payload: string): Promise<string> {
@@ -797,9 +940,9 @@ export class OmnisportBridge {
       this.uploadAckResolve('ABORT')
       this.uploadAckResolve = null
     }
-    if (this.socket) {
-      try { this.socket.close() } catch { /* already closed */ }
-      this.socket = null
+    if (this.transport) {
+      try { this.transport.close() } catch { /* already closed */ }
+      this.transport = null
     }
     this.connected = false
   }

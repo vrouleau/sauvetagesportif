@@ -25,7 +25,15 @@
  */
 
 import dgram from 'node:dgram'
-import { encodeFrame, decodeFrame, toOmnisportTime, type OmnisportFrame } from './omnisport.ts'
+import {
+  encodeFrame,
+  decodeFrame,
+  toOmnisportTime,
+  OmnisportStreamFramer,
+  OMNISPORT_DEFAULT_BAUD,
+  type OmnisportFrame,
+  type OmnisportTransport,
+} from './omnisport.ts'
 
 export interface SimLaneResult {
   /** Split times in order (last element is final time), formatted as "MM:SS.cc" or "SS.cc". */
@@ -48,11 +56,15 @@ export interface SimHeatData {
 }
 
 export interface OmnisportSimOptions {
-  /** Local IP to bind (default '127.0.0.1'; use '127.0.0.2' when running alongside Splash on port 5001). */
+  /** Optional RS-232 COM port path (e.g. 'COM10'); when set, runs over serial (9600, 8, Even, 2) instead of UDP. */
+  serialPath?: string
+  /** Serial baud rate (default 9600). */
+  baudRate?: number
+  /** Local IP to bind for UDP (default '127.0.0.1'; use '127.0.0.2' when running alongside Splash on port 5001). */
   listenHost?: string
   /** UDP port the simulator listens on (0 = ephemeral, default 5002 for local testing, 5001 for Splash). */
   listenPort?: number
-  /** Peer host to send replies/events to (defaults to last sender or 127.0.0.1). */
+  /** Peer host to send UDP replies/events to (defaults to last sender or 127.0.0.1). */
   replyHost?: string
   /** Peer UDP port to send replies/events to (defaults to 5001). */
   replyPort?: number
@@ -83,8 +95,8 @@ function formatReactionField(secs?: number | null): string {
 }
 
 export class OmnisportSimulator {
-  private socket: dgram.Socket | null = null
-  private opts: Required<Omit<OmnisportSimOptions, 'onLog'>> & { onLog?: (msg: string) => void }
+  private transport: OmnisportTransport | null = null
+  private opts: Required<Omit<OmnisportSimOptions, 'onLog' | 'serialPath'>> & { serialPath?: string; onLog?: (msg: string) => void }
   private lastPeer: { address: string; port: number } | null = null
   private heats = new Map<string, SimHeatData>()
   private receivedScheduleCount = 0
@@ -93,6 +105,8 @@ export class OmnisportSimulator {
 
   constructor(options: OmnisportSimOptions = {}) {
     this.opts = {
+      serialPath: options.serialPath,
+      baudRate: options.baudRate ?? OMNISPORT_DEFAULT_BAUD,
       listenHost: options.listenHost ?? '127.0.0.1',
       listenPort: options.listenPort ?? 5002,
       replyHost: options.replyHost ?? '127.0.0.1',
@@ -104,23 +118,56 @@ export class OmnisportSimulator {
     }
   }
 
-  async start(): Promise<{ port: number }> {
-    const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
-    this.socket = sock
-
-    sock.on('message', (msg, rinfo) => {
-      this.lastPeer = { address: rinfo.address, port: rinfo.port }
+  async start(): Promise<{ port: number; serialPath?: string }> {
+    const onRawPacket = (msg: Buffer, peerLabel: string) => {
       const frame = decodeFrame(msg)
       if (!frame) {
-        this.opts.onLog?.(`[RX invalid frame: ${msg.length}B]`)
+        this.opts.onLog?.(`[RX invalid frame from ${peerLabel}: ${msg.length}B]`)
         return
       }
       this.receivedFrames.push(frame)
       const preview = this.opts.verbose && frame.payload
         ? ` payload=${JSON.stringify(frame.payload.slice(0, 140))}${frame.payload.length > 140 ? '…' : ''}`
         : ''
-      this.opts.onLog?.(`[RX ${rinfo.address}:${rinfo.port}] dir=${frame.dir} cmd=${String(frame.cmd).padStart(3, '0')} len=${frame.payload.length}${preview}`)
+      this.opts.onLog?.(`[RX ${peerLabel}] dir=${frame.dir} cmd=${String(frame.cmd).padStart(3, '0')} len=${frame.payload.length}${preview}`)
       this.handleFrame(frame)
+    }
+
+    if (this.opts.serialPath) {
+      const { SerialPort } = await import('serialport')
+      const sp = new SerialPort({
+        path: this.opts.serialPath,
+        baudRate: this.opts.baudRate,
+        dataBits: 8,
+        parity: 'even',
+        stopBits: 2,
+        autoOpen: false,
+      })
+      const framer = new OmnisportStreamFramer((pkt) => onRawPacket(pkt, this.opts.serialPath!))
+      sp.on('data', (chunk: Buffer) => framer.push(chunk))
+      sp.on('error', (err: Error) => this.opts.onLog?.(`[Serial error] ${err.message}`))
+
+      await new Promise<void>((resolve, reject) => {
+        sp.open((err: Error | null) => (err ? reject(err) : resolve()))
+      })
+
+      this.transport = {
+        send: (frame: Buffer) => {
+          if (sp.isOpen) sp.write(frame)
+        },
+        close: () => {
+          framer.reset()
+          if (sp.isOpen) sp.close()
+        },
+      }
+      return { port: 0, serialPath: this.opts.serialPath }
+    }
+
+    const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+
+    sock.on('message', (msg, rinfo) => {
+      this.lastPeer = { address: rinfo.address, port: rinfo.port }
+      onRawPacket(msg, `${rinfo.address}:${rinfo.port}`)
     })
 
     await new Promise<void>((resolve, reject) => {
@@ -139,13 +186,23 @@ export class OmnisportSimulator {
 
     const port = sock.address().port
     this.opts.listenPort = port
+    this.transport = {
+      send: (frame: Buffer) => {
+        const host = this.opts.replyHost || this.lastPeer?.address || '127.0.0.1'
+        const replyPort = this.opts.replyPort || this.lastPeer?.port || 5001
+        sock.send(frame, replyPort, host)
+      },
+      close: () => {
+        try { sock.close() } catch { /* already closed */ }
+      },
+    }
     return { port }
   }
 
   stop(): void {
-    if (this.socket) {
-      try { this.socket.close() } catch { /* already closed */ }
-      this.socket = null
+    if (this.transport) {
+      try { this.transport.close() } catch { /* already closed */ }
+      this.transport = null
     }
   }
 
@@ -222,15 +279,16 @@ export class OmnisportSimulator {
   // ── Internal packet dispatch ────────────────────────────────────────────────
 
   private send(dir: '0' | '1', cmd: number, payload = ''): void {
-    if (!this.socket) return
-    const host = this.opts.replyHost || this.lastPeer?.address || '127.0.0.1'
-    const port = this.opts.replyPort || this.lastPeer?.port || 5001
+    if (!this.transport) return
+    const target = this.opts.serialPath
+      ? this.opts.serialPath
+      : `${this.opts.replyHost || this.lastPeer?.address || '127.0.0.1'}:${this.opts.replyPort || this.lastPeer?.port || 5001}`
     const frame = encodeFrame(dir, cmd, payload)
     const preview = this.opts.verbose && payload
       ? ` payload=${JSON.stringify(payload.slice(0, 140))}${payload.length > 140 ? '…' : ''}`
       : ''
-    this.opts.onLog?.(`[TX -> ${host}:${port}] dir=${dir} cmd=${String(cmd).padStart(3, '0')} len=${payload.length}${preview}`)
-    this.socket.send(frame, port, host)
+    this.opts.onLog?.(`[TX -> ${target}] dir=${dir} cmd=${String(cmd).padStart(3, '0')} len=${payload.length}${preview}`)
+    this.transport.send(frame)
   }
 
   private handleFrame(frame: OmnisportFrame): void {

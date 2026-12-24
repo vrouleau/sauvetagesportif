@@ -14,7 +14,10 @@
  *   # (binds 127.0.0.2:5001 so Splash can keep 0.0.0.0:5001; enter 127.0.0.2 in Splash's IP field!)
  *   npm run sim:omnisport:splash
  *
- *   # Custom flags:
+ *   # Against SauvetageMeet or Splash over RS-232 / com0com virtual COM pair (9600, 8, Even, 2):
+ *   npm run sim:omnisport -- --serial COM10
+ *
+ *   # Custom UDP flags:
  *   npm run sim:omnisport -- --host 127.0.0.2 --port 5001 --reply-host 127.0.0.1 --reply-port 5001 --verbose
  */
 
@@ -34,13 +37,15 @@ const numArg = (flag: string, fallback: number) => {
 }
 
 const splashMode = hasFlag('--splash')
+const serialPath = strArg('--serial', '')
 const listenHost = strArg('--host', splashMode ? '127.0.0.2' : '127.0.0.1')
 const listenPort = numArg('--port', splashMode ? 5001 : 5002)
 const replyHost = strArg('--reply-host', '127.0.0.1')
 const replyPort = numArg('--reply-port', 5001)
-const verbose = hasFlag('--verbose') || splashMode
+const verbose = hasFlag('--verbose') || splashMode || Boolean(serialPath)
 
 const sim = new OmnisportSimulator({
+  serialPath: serialPath || undefined,
   listenHost,
   listenPort,
   replyHost,
@@ -51,11 +56,16 @@ const sim = new OmnisportSimulator({
 
 async function main() {
   const { port } = await sim.start()
-  console.log(`OmniSport 2000 Emulator listening on UDP ${listenHost}:${port} (replies -> ${replyHost}:${replyPort})`)
-  if (splashMode) {
-    console.log('SPLASH MODE: In Splash Meet Manager -> Timing -> Daktronics OmniSport 2000 -> UDP -> IP = ' + listenHost)
+  if (serialPath) {
+    console.log(`OmniSport 2000 Emulator listening on SERIAL ${serialPath} (9600, 8, Even, 2)`)
+    console.log('Connect SauvetageMeet (DAKTRONICS -> COM) or Splash (SERIAL) to the paired COM port.')
   } else {
-    console.log(`In SauvetageMeet: choose DAKTRONICS, enter ${listenHost}:${port}, click Connect.`)
+    console.log(`OmniSport 2000 Emulator listening on UDP ${listenHost}:${port} (replies -> ${replyHost}:${replyPort})`)
+    if (splashMode) {
+      console.log('SPLASH MODE: In Splash Meet Manager -> Timing -> Daktronics OmniSport 2000 -> CUSTOM -> IP = ' + listenHost)
+    } else {
+      console.log(`In SauvetageMeet: choose DAKTRONICS -> UDP, enter ${listenHost}:${port}, click Connect.`)
+    }
   }
   console.log('Commands: heat <ev> <ht> [FIN|PRE|TIM] | race <ev> <ht> [FIN|PRE|TIM] [dqLane] | ping | status | quit')
 

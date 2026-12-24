@@ -31,7 +31,7 @@ import { tmpdir } from 'os'
 app.setName(app.isPackaged ? 'SauvetageMeet' : 'SauvetageMeet-Dev')
 
 import { QuantumBridge, type ActiveHeat, type ScheduleEvent } from './quantum'
-import { OmnisportBridge, type OmnisportConfig } from './omnisport'
+import { OmnisportBridge, listSerialPorts, type OmnisportConfig } from './omnisport'
 import { initSecretStore } from './secretStore'
 import { assignLateBeachNumber } from './beachNumber'
 import { resolveMatchingAge, getSeasonYear } from './ageGroupRules'
@@ -197,6 +197,10 @@ ipcMain.handle('quantum:ask-results', (_event, eventId: number, heatId: number) 
 })
 
 // ── Daktronics OmniSport 2000 IPC ─────────────────────────────────────────────
+
+ipcMain.handle('omnisport:list-serial-ports', async () => {
+  return await listSerialPorts()
+})
 
 ipcMain.handle('omnisport:configure', async (_event, opts: OmnisportConfig) => {
   quantum?.stop()
