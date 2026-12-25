@@ -565,14 +565,28 @@ export class OmnisportBridge {
       await new Promise<void>((resolve, reject) => {
         sp.open((err: Error | null) => (err ? reject(err) : resolve()))
       })
+      await new Promise<void>((resolve) => {
+        sp.set({ dtr: true, rts: true }, () => resolve())
+      })
 
+      const baudRate = this.config.baudRate
+      let writeChain = Promise.resolve()
       this.transport = {
         send: (frame: Buffer) => {
-          if (sp.isOpen) {
-            sp.write(frame, (err) => {
-              if (err) console.error('[Omnisport] Serial write error:', err.message)
-            })
-          }
+          writeChain = writeChain.then(
+            () =>
+              new Promise<void>((resolve) => {
+                if (!sp.isOpen) return resolve()
+                sp.write(frame, (err) => {
+                  if (err) {
+                    console.error('[Omnisport] Serial write error:', err.message)
+                    return resolve()
+                  }
+                  const txMs = Math.ceil((frame.length * 12_000) / baudRate) + 25
+                  setTimeout(resolve, txMs)
+                })
+              }),
+          )
         },
         close: () => {
           framer.reset()

@@ -339,10 +339,28 @@ export class OmnisportSimulator {
       await new Promise<void>((resolve, reject) => {
         sp.open((err: Error | null) => (err ? reject(err) : resolve()))
       })
+      await new Promise<void>((resolve) => {
+        sp.set({ dtr: true, rts: true }, () => resolve())
+      })
 
+      const baudRate = this.opts.baudRate
+      let writeChain = Promise.resolve()
       this.transport = {
         send: (frame: Buffer) => {
-          if (sp.isOpen) sp.write(frame)
+          writeChain = writeChain.then(
+            () =>
+              new Promise<void>((resolve) => {
+                if (!sp.isOpen) return resolve()
+                sp.write(frame, (err) => {
+                  if (err) {
+                    this.opts.onLog?.(`[Serial write error] ${err.message}`)
+                    return resolve()
+                  }
+                  const txMs = Math.ceil((frame.length * 12_000) / baudRate) + 25
+                  setTimeout(resolve, txMs)
+                })
+              }),
+          )
         },
         close: () => {
           framer.reset()
