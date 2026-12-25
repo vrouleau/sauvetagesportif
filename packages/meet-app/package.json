@@ -19,6 +19,7 @@
     "bench:ocr": "node scripts/benchmark-ocr.ts",
     "sim:omnisport": "node scripts/omnisport-sim.ts",
     "sim:omnisport:splash": "node scripts/omnisport-sim.ts --splash",
+    "sim:omnisport:ui": "node scripts/omnisport-sim-ui.ts",
     "gen:results": "node ../../scripts/run-python.js scripts/generate_results.py",
     "postinstall": "node scripts/rebuild.js"
   },
