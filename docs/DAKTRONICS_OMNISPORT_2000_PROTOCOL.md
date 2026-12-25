@@ -213,13 +213,16 @@ Splash reads the setting `Geologix` → `Omnisport2000LogFile` (`0x2402b74` / `0
 
 ## 8. Testing with the Built-in Emulator (No Hardware Needed)
 
-`packages/meet-app/scripts/omnisport-sim.ts` emulates an OmniSport 2000 console over **UDP** or **RS-232 Serial (`COM`)**. All commands below are run from `packages/meet-app/`.
+Two runners are included in `packages/meet-app/scripts/` (all commands run from `packages/meet-app/`):
+- **Web Console UI** (`npm run sim:omnisport:ui`) — OmniSport 2000e-style LCD & keypad UI at **http://localhost:5005** with **Lanes** (`Auto`/`6`/`8`/`10`), **Pool** (`50m`/`25m`), uploaded schedule chips, live lane table, and protocol log.
+- **Interactive CLI** (`npm run sim:omnisport`) — terminal interface with the same protocol engine.
 
 ### A. Test against SauvetageMeet (UDP — quickest, no extra driver)
 
-1. Start the emulator:
+1. Start the emulator (Web UI or CLI):
    ```powershell
-   npm run sim:omnisport
+   npm run sim:omnisport:ui   # opens http://localhost:5005
+   # or: npm run sim:omnisport
    ```
    *(Listens on `127.0.0.1:5002`, sends replies to `127.0.0.1:5001`.)*
 2. Start SauvetageMeet (`npm run rebuild; npm run dev`) and open **Séries / Chronométrage**.
@@ -228,33 +231,53 @@ Splash reads the setting `Geologix` → `Omnisport2000LogFile` (`0x2402b74` / `0
    - Enter **`127.0.0.1:5002`** and click **Connect**
    - The status dot turns green, `OMNISPORT 2000 SIMULATOR` appears, and the meet-file dropdown populates (`CURRFILE`, `2026-12-24 - 09:00`, …).
 4. Try the full workflow:
-   - Click **`↑ Prog.`** to upload the event schedule (`cmd 206` → `900 "00"`).
+   - Select a session in the tree and click **`↑ Prog.`** to upload that session's event schedule (`cmd 206` → `900 "00"`).
    - Select any seeded heat and click **`→ Daktronics`** (`cmd 004` — the emulator auto-generates realistic times, splits, backup buttons B1–B3, and reaction times for all occupied lanes).
    - Click **`← Daktronics`** (`202` → `204` → `209`) to pull the results into SauvetageMeet.
-   - Check **Auto-follow**, then type `heat 1 1 FIN` (or `PRE`) in the emulator terminal to jump SauvetageMeet to that heat (`cmd 171` → `004`).
+   - Check **Auto-follow**, then click **`STORE / SEND HEAT`** in the Web UI (or type `heat 1 1 FIN` in CLI) to jump SauvetageMeet to that heat (`cmd 171` → `004`).
 
 ### B. Test against real Splash Meet Manager (UDP on the same PC)
 
 1. Start the emulator in Splash mode:
    ```powershell
-   npm run sim:omnisport:splash
+   npm run sim:omnisport:ui -- --splash
+   # or: npm run sim:omnisport:splash
    ```
    *(Binds `127.0.0.2:5001` so Splash can keep `0.0.0.0:5001`, and logs every decoded packet.)*
 2. Open **Splash Meet Manager** → **Installation système de chronométrage** → **Daktronics Omnisport 2000**:
    - **Type de connexion:** `CUSTOM`
    - **IP:** `127.0.0.2`
    - Click the **plug icon** to connect (`200`→`100`, `207`→`170`).
-3. Send the event schedule from Splash (`cmd 206`), type `heat 1 1 PRE` (or `TIM` / `FIN`) to request a start list (`171`→`004`), then `race 1 1 PRE 3` and click **Get results** in Splash (`202`→`101..102`, `204`→`167..169`, `209`→`181`).
+3. Set **Pool** (`25m` or `50m`) in the emulator UI to match Splash's meet pool length so Splash receives the expected number of splits (`101..10N`) for **Temps final**.
+4. Send the event schedule from Splash (`cmd 206`), click **`STORE / SEND HEAT`** (or type `heat 1 1 PRE`) to request a start list (`171`→`004`), click **`GENERATE RESULTS`** (or `race 1 1 PRE 3`), and click **Get results** in Splash (`202`→`101..10N`, `204`→`167..169`, `209`→`181`).
 
 ### C. Test over RS-232 Serial (`COM`, `9600, 8, Even, 2`)
 
-Use either a free virtual null-modem pair on Windows (**`com0com`**, e.g. `COM10 ↔ COM11`) or two USB-to-serial adapters linked by a null-modem cable:
+#### Option 1: Tibbo VSP Manager (`COM` → `UDP`, recommended on Windows 11)
+
+**Tibbo VSP** (https://tibbo.com/support/downloads/vsp.html) is free, Windows 11-signed, and bridges a virtual `COM` port directly to our UDP emulator (which automatically reassembles Tibbo's 256-byte UDP chunks via `OmnisportStreamFramer`):
+
+1. Create a virtual port (e.g. `COM4`) in **Tibbo VSP Manager** with:
+   - **Transport protocol:** `UDP`
+   - **Routing mode:** `Server/Client` (or `Server`)
+   - **On-the-fly commands:** `Disabled`
+   - **Listening port:** `5001`
+   - **Destination IP-address:** `127.0.0.1` : `5002`
+2. Start the emulator in normal UDP mode:
+   ```powershell
+   npm run sim:omnisport:ui
+   ```
+3. Connect **SauvetageMeet** (`DAKTRONICS` → `COM` → `COM4`) or **Splash** (`SERIAL` → `COM4:9600,8,Even,2`).
+
+#### Option 2: Direct COM-to-COM pair (Eltima VSP / `com0com` / null-modem cable)
+
+Use a virtual null-modem pair (e.g. `COM2 ↔ COM3`) or two USB-to-serial adapters linked by a null-modem cable *(note: older `com0com` builds may hit Code 52 under Windows 11 Secure Boot)*:
 
 1. Start the emulator on one port:
    ```powershell
-   npm run sim:omnisport -- --serial COM10
+   npm run sim:omnisport:ui -- --serial COM3
    ```
-2. Connect SauvetageMeet (**`DAKTRONICS` → `COM` → `COM11` → Connect**) or Splash (**`SERIAL` → `COM11:9600,8,Even,2`**) to the paired port.
+2. Connect **SauvetageMeet** (`DAKTRONICS` → `COM` → `COM2` → Connect) or **Splash** (`SERIAL` → `COM2:9600,8,Even,2`) to the paired port.
 
 ### Interactive Emulator Commands
 
