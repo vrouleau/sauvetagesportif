@@ -168,6 +168,7 @@ src/renderer/src/
 | Splash columns encoding (rounds, courses, racestatus) | `splash-encoding` |
 | Splash crashes, shared Postgres, `.smb`, id allocation | `splash-interop` |
 | Quantum link (quantum.ts): test race, logs, fake replies, decompiling QuantumSW.exe, known traps | `quantum-link` |
+| Daktronics OmniSport 2000 (omnisport.ts): Serial COM / UDP bridge, Web UI emulator, Tibbo VSP, known traps | `daktronics-omnisport` |
 | Generate results / hand-filled timing sheets / fixtures (`npm run gen:results`) | `test-data-generators`, `roundtrip-test` (`generate-results.md`) |
 
 ## In-App Documentation
