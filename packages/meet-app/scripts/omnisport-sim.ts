@@ -14,9 +14,6 @@
  *   # (binds 127.0.0.2:5001 so Splash can keep 0.0.0.0:5001; enter 127.0.0.2 in Splash's IP field!)
  *   npm run sim:omnisport:splash
  *
- *   # Against SauvetageMeet or Splash over RS-232 / com0com virtual COM pair (9600, 8, Even, 2):
- *   npm run sim:omnisport -- --serial COM10
- *
  *   # Custom UDP flags (optional --lanes 6|8|10 fixes physical console lane count):
  *   npm run sim:omnisport -- --host 127.0.0.2 --port 5001 --reply-host 127.0.0.1 --reply-port 5001 --lanes 8 --verbose
  */
@@ -42,16 +39,14 @@ const optNumArg = (flag: string): number | undefined => {
 }
 
 const splashMode = hasFlag('--splash')
-const serialPath = strArg('--serial', '')
 const listenHost = strArg('--host', splashMode ? '127.0.0.2' : '127.0.0.1')
 const listenPort = numArg('--port', splashMode ? 5001 : 5002)
 const replyHost = strArg('--reply-host', '127.0.0.1')
 const replyPort = numArg('--reply-port', 5001)
 const laneCount = optNumArg('--lanes')
-const verbose = hasFlag('--verbose') || splashMode || Boolean(serialPath)
+const verbose = hasFlag('--verbose') || splashMode
 
 const sim = new OmnisportSimulator({
-  serialPath: serialPath || undefined,
   listenHost,
   listenPort,
   replyHost,
@@ -78,16 +73,11 @@ function roundSubFromArg(round?: string): string | undefined {
 async function main() {
   const { port } = await sim.start()
   const laneInfo = laneCount ? ` (${laneCount} physical lanes)` : ' (auto 8..10 lanes)'
-  if (serialPath) {
-    console.log(`OmniSport 2000 Emulator listening on SERIAL ${serialPath} (9600, 8, Even, 2)${laneInfo}`)
-    console.log('Connect SauvetageMeet (DAKTRONICS -> COM) or Splash (SERIAL) to the paired COM port.')
+  console.log(`OmniSport 2000 Emulator listening on UDP ${listenHost}:${port} (replies -> ${replyHost}:${replyPort})${laneInfo}`)
+  if (splashMode) {
+    console.log('SPLASH MODE: In Splash Meet Manager -> Timing -> Daktronics OmniSport 2000 -> CUSTOM -> IP = ' + listenHost)
   } else {
-    console.log(`OmniSport 2000 Emulator listening on UDP ${listenHost}:${port} (replies -> ${replyHost}:${replyPort})${laneInfo}`)
-    if (splashMode) {
-      console.log('SPLASH MODE: In Splash Meet Manager -> Timing -> Daktronics OmniSport 2000 -> CUSTOM -> IP = ' + listenHost)
-    } else {
-      console.log(`In SauvetageMeet: choose DAKTRONICS -> UDP, enter ${listenHost}:${port}, click Connect.`)
-    }
+    console.log(`In SauvetageMeet: choose DAKTRONICS -> UDP, enter ${listenHost}:${port}, click Connect.`)
   }
   console.log(HELP)
 

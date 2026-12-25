@@ -251,9 +251,7 @@ Two runners are included in `packages/meet-app/scripts/` (all commands run from 
 3. Set **Pool** (`25m` or `50m`) in the emulator UI to match Splash's meet pool length so Splash receives the expected number of splits (`101..10N`) for **Temps final**.
 4. Send the event schedule from Splash (`cmd 206`), click **`STORE / SEND HEAT`** (or type `heat 1 1 PRE`) to request a start list (`171`→`004`), click **`GENERATE RESULTS`** (or `race 1 1 PRE 3`), and click **Get results** in Splash (`202`→`101..10N`, `204`→`167..169`, `209`→`181`).
 
-### C. Test over RS-232 Serial (`COM`, `9600, 8, Even, 2`)
-
-#### Option 1: Tibbo VSP Manager (`COM` → `UDP`, recommended on Windows 11)
+### C. Test over RS-232 Serial (`COM`, `9600, 8, Even, 2`) via Tibbo VSP Manager
 
 **Tibbo VSP** (https://tibbo.com/support/downloads/vsp.html) is free, Windows 11-signed, and bridges a virtual `COM` port directly to our UDP emulator (which automatically reassembles Tibbo's 256-byte UDP chunks via `OmnisportStreamFramer`):
 
@@ -268,16 +266,6 @@ Two runners are included in `packages/meet-app/scripts/` (all commands run from 
    npm run sim:omnisport:ui
    ```
 3. Connect **SauvetageMeet** (`DAKTRONICS` → `COM` → `COM4`) or **Splash** (`SERIAL` → `COM4:9600,8,Even,2`).
-
-#### Option 2: Direct COM-to-COM pair (Eltima VSP / `com0com` / null-modem cable)
-
-Use a virtual null-modem pair (e.g. `COM2 ↔ COM3`) or two USB-to-serial adapters linked by a null-modem cable *(note: older `com0com` builds may hit Code 52 under Windows 11 Secure Boot)*:
-
-1. Start the emulator on one port:
-   ```powershell
-   npm run sim:omnisport:ui -- --serial COM3
-   ```
-2. Connect **SauvetageMeet** (`DAKTRONICS` → `COM` → `COM2` → Connect) or **Splash** (`SERIAL` → `COM2:9600,8,Even,2`) to the paired port.
 
 ### Interactive Emulator Commands
 

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Vincent Rouleau <https://github.com/vrouleau/sauvetagesportif>
 
 /**
- * Web UI for the Daktronics OmniSport 2000e UDP/Serial emulator.
+ * Web UI for the Daktronics OmniSport 2000e UDP emulator.
  *
  * Usage (from packages/meet-app):
  *   npm run sim:omnisport:ui
@@ -31,14 +31,13 @@ const optNumArg = (flag: string): number | undefined => {
 }
 
 const splashMode = hasFlag('--splash')
-const serialPath = strArg('--serial', '')
 const listenHost = strArg('--host', splashMode ? '127.0.0.2' : '127.0.0.1')
 const listenPort = numArg('--port', splashMode ? 5001 : 5002)
 const replyHost = strArg('--reply-host', '127.0.0.1')
 const replyPort = numArg('--reply-port', 5001)
 const laneCount = optNumArg('--lanes')
 const uiPort = numArg('--ui-port', 5005)
-const verbose = hasFlag('--verbose') || splashMode || Boolean(serialPath)
+const verbose = hasFlag('--verbose') || splashMode
 
 const logs: string[] = []
 const sseClients = new Set<http.ServerResponse>()
@@ -56,7 +55,6 @@ function broadcast(event: string, data: unknown) {
 }
 
 const sim = new OmnisportSimulator({
-  serialPath: serialPath || undefined,
   listenHost,
   listenPort,
   replyHost,
@@ -92,8 +90,8 @@ function getState() {
     schedule: sim.getSchedule(),
     startLists: sim.getStartLists(),
     connection: {
-      mode: serialPath ? `SERIAL ${serialPath}` : `UDP ${listenHost}:${listenPort}`,
-      reply: serialPath ? '' : `${replyHost}:${replyPort}`,
+      mode: `UDP ${listenHost}:${listenPort}`,
+      reply: `${replyHost}:${replyPort}`,
       splashMode,
     },
   }
@@ -756,7 +754,7 @@ async function main() {
   const { port } = await sim.start()
   server.listen(uiPort, '127.0.0.1', () => {
     console.log(`OmniSport 2000e Console UI: http://localhost:${uiPort}`)
-    console.log(`Simulator listening on ${serialPath ? `SERIAL ${serialPath}` : `UDP ${listenHost}:${port} -> ${replyHost}:${replyPort}`}`)
+    console.log(`Simulator listening on UDP ${listenHost}:${port} -> ${replyHost}:${replyPort}`)
   })
 }
 
