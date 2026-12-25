@@ -18,7 +18,11 @@ import {
   OmnisportStreamFramer,
   OmnisportBridge,
 } from '../src/main/omnisport'
-import { OmnisportSimulator } from '../src/main/omnisportSim'
+import {
+  OmnisportSimulator,
+  parseScheduleBatch,
+  parseHeatStartList,
+} from '../src/main/omnisportSim'
 import type { ScheduleEvent, QuantumResult } from '../src/main/quantum'
 
 describe('OmniSport 2000 wire framing & checksum', () => {
@@ -409,5 +413,181 @@ describe('OmnisportBridge <-> OmnisportSimulator UDP integration', () => {
       [1, '00:00:35.12'],
       [6, '00:00:36.45'],
     ])
+  })
+
+  it('emulator tracks uploaded schedule and sends results ONLY for occupied lanes (including auto-fetch via cmd 171)', async () => {
+    const { webContents, events, waitFor } = makeMockWebContents()
+    sim = new OmnisportSimulator({ listenPort: 0 })
+    const { port: simPort } = await sim.start()
+
+    const multiSchedule: ScheduleEvent[] = [
+      {
+        eventId: 201,
+        eventNumber: 1,
+        gender: 'M',
+        distance: 50,
+        round: 'PRE',
+        swimstyleName: '50m Manikin Carry',
+        heats: [{
+          heatId: 601,
+          heatNumber: 1,
+          entries: [
+            { lane: 3, athleteId: 1, lastName: 'Côté', firstName: 'Léo', nation: 'CAN', clubCode: 'CSQ', entryTime: '34.50' },
+          ],
+        }],
+      },
+      {
+        eventId: 202,
+        eventNumber: 2,
+        gender: 'F',
+        distance: 200,
+        round: 'FIN',
+        swimstyleName: '200m Obstacle',
+        heats: [{
+          heatId: 602,
+          heatNumber: 1,
+          entries: [
+            // Outer lanes 1 and 8 empty, plus lanes 3, 5, 6 empty -> ONLY lanes 2, 4, 7 occupied
+            { lane: 2, athleteId: 2, lastName: 'Bouchard', firstName: 'Léa', nation: 'CAN', clubCode: 'GAT', entryTime: '2:18.00' },
+            { lane: 4, athleteId: 4, lastName: 'Gagnon', firstName: 'Zoé', nation: 'CAN', clubCode: 'MTL', entryTime: '2:12.50' },
+            { lane: 7, athleteId: 7, lastName: 'Lavoie', firstName: 'Eva', nation: 'CAN', clubCode: 'QUE', entryTime: '2:21.30' },
+          ],
+        }],
+      },
+    ]
+
+    bridge = new OmnisportBridge(webContents as never)
+    const { listenPort } = await bridge.configure({
+      host: '127.0.0.1',
+      port: simPort,
+      listenPort: 0,
+      firstLane: 1,
+      timeoutMs: 1500,
+    })
+    sim.setReplyTarget('127.0.0.1', listenPort)
+    bridge.setSchedule(multiSchedule)
+
+    // Upload schedule (cmd 206) -> simulator parses event numbers, rounds, and distances
+    expect(await bridge.uploadSchedule()).toEqual({ ok: true })
+    expect(sim.getSchedule()).toMatchObject([
+      { eventNumber: 1, round: 'PRE', distance: 50 },
+      { eventNumber: 2, round: 'FIN', distance: 200 },
+    ])
+
+    // Run race on Event 2 Heat 1 WITHOUT specifying round or pushing cmd 004 first:
+    // simulator infers FIN from cmd 206, sends cmd 171, receives cmd 004, and generates results ONLY for lanes 2, 4, 7
+    const raceData = await sim.runRace(2, 1, { dqLane: 4 })
+    expect(Object.keys(raceData.lanes).map(Number).sort((a, b) => a - b)).toEqual([2, 4, 7])
+    expect(raceData.lanes[4].dq).toBe(true)
+    expect(raceData.lanes[2].splits).toHaveLength(4) // 200m -> 4 x 50m splits
+
+    events.length = 0
+    bridge.askResults(202, 602)
+    const result = await waitFor<QuantumResult>('omnisport:result')
+    expect(result.heatId).toBe(602)
+    expect(result.results.map((r) => r.lane)).toEqual([2, 4, 7])
+    expect(result.results.find((r) => r.lane === 4)?.status).toBe('DSQ')
+    expect(result.results.find((r) => r.lane === 2)?.splits.map((s) => s.distance)).toEqual([50, 100, 150])
+  })
+
+  it('emulator honors positional slots for 0-based pools, refreshes on updated cmd 004, and truncates beyond fixed laneCount', async () => {
+    const { webContents, events, waitFor } = makeMockWebContents()
+    sim = new OmnisportSimulator({ listenPort: 0 })
+    const { port: simPort } = await sim.start()
+
+    bridge = new OmnisportBridge(webContents as never)
+    const { listenPort } = await bridge.configure({
+      host: '127.0.0.1',
+      port: simPort,
+      listenPort: 0,
+      firstLane: 0,
+      timeoutMs: 1500,
+    })
+    sim.setReplyTarget('127.0.0.1', listenPort)
+
+    // 10-lane 0-based pool (0..9) with ONLY lanes 0 and 8 occupied (console slots 1 and 9)
+    bridge.setActiveHeat({
+      eventId: 301,
+      eventNumber: 3,
+      heatId: 701,
+      heatNumber: 1,
+      gender: 'M',
+      distance: 100,
+      round: 'FIN',
+      swimstyleName: '100m Obstacle',
+      entries: [
+        { lane: 0, athleteId: 10, lastName: 'Roy', firstName: 'Sam', nation: 'CAN', clubCode: 'CSQ', entryTime: '1:03.00' },
+        { lane: 8, athleteId: 18, lastName: 'Morin', firstName: 'Max', nation: 'CAN', clubCode: 'MTL', entryTime: '1:04.00' },
+      ],
+    })
+    await new Promise((r) => setTimeout(r, 50))
+
+    bridge.askResults(301, 701)
+    const res0 = await waitFor<QuantumResult>('omnisport:result')
+    expect(res0.results.map((r) => r.lane)).toEqual([0, 8])
+
+    // Re-send updated cmd 004 after lane 8 is scratched -> auto-generated results drop lane 8
+    events.length = 0
+    bridge.setActiveHeat({
+      eventId: 301,
+      eventNumber: 3,
+      heatId: 701,
+      heatNumber: 1,
+      gender: 'M',
+      distance: 100,
+      round: 'FIN',
+      swimstyleName: '100m Obstacle',
+      entries: [
+        { lane: 0, athleteId: 10, lastName: 'Roy', firstName: 'Sam', nation: 'CAN', clubCode: 'CSQ', entryTime: '1:03.00' },
+      ],
+    })
+    await new Promise((r) => setTimeout(r, 50))
+
+    bridge.askResults(301, 701)
+    const resScratch = await waitFor<QuantumResult>('omnisport:result')
+    expect(resScratch.results.map((r) => r.lane)).toEqual([0])
+  })
+})
+
+describe('OmnisportSimulator schedule & start-list parsers', () => {
+  it('parses cmd 206 schedule batches and cmd 004 positional slots with fixed laneCount truncation', () => {
+    const batches = buildScheduleBatches([
+      { eventId: 1, eventNumber: 5, gender: 'F', distance: 200, round: 'PRE', relayCount: 4, heats: [] },
+    ])
+    const parsedBatch = parseScheduleBatch(batches[0])
+    expect(parsedBatch.startIdx).toBe(1)
+    expect(parsedBatch.events).toEqual([
+      {
+        eventNumber: 5,
+        roundSub: ' ',
+        roundChar: 'P',
+        round: 'PRE',
+        distance: 200,
+        genderCode: '03',
+        strokeCode: '06',
+        isRelay: true,
+      },
+    ])
+
+    // 6-lane console ignores occupied slot 7 (matching real OmniSport 2000 hardware behavior)
+    const payload = buildHeatStartList({
+      eventId: 1,
+      eventNumber: 5,
+      heatId: 1,
+      heatNumber: 2,
+      gender: 'F',
+      distance: 100,
+      round: 'PRE',
+      swimstyleName: '100m Manikin',
+      entries: [
+        { lane: 2, athleteId: 2, lastName: 'Alpha', firstName: 'A', nation: 'CAN', clubCode: 'AAA', entryTime: '1:05.00' },
+        { lane: 7, athleteId: 7, lastName: 'Beta', firstName: 'B', nation: 'CAN', clubCode: 'BBB', entryTime: '1:06.00' },
+      ],
+    }, 1, 10, false)
+
+    const sl = parseHeatStartList(payload, 6)
+    expect(sl).not.toBeNull()
+    expect(sl!.occupiedSlots.map((s) => [s.consoleSlot, s.printedLane, s.seedTimeSecs])).toEqual([[2, 2, 65]])
+    expect(sl!.ignoredSlots.map((s) => [s.consoleSlot, s.printedLane])).toEqual([[7, 7]])
   })
 })

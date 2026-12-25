@@ -28,6 +28,7 @@ import dgram from 'node:dgram'
 import {
   encodeFrame,
   decodeFrame,
+  buildEventKey,
   toOmnisportTime,
   OmnisportStreamFramer,
   OMNISPORT_DEFAULT_BAUD,
@@ -51,8 +52,45 @@ export interface SimHeatData {
   raceNumber?: string
   /** Number of lanes in packet (default 8). */
   laneCount?: number
-  /** Lane number (1-based) -> simulated result. */
+  /** Physical console slot (1-based) -> simulated result. Empty slots are omitted. */
   lanes: Record<number, SimLaneResult>
+}
+
+export interface SimScheduleEvent {
+  eventNumber: number
+  roundSub: string
+  roundChar: string
+  round: 'PRE' | 'SEM' | 'FIN' | 'TIM'
+  distance: number
+  genderCode: string
+  strokeCode: string
+  isRelay: boolean
+}
+
+export interface SimStartListSlot {
+  /** 1-based physical slot on the OmniSport console (slot index + 1, 1..10). */
+  consoleSlot: number
+  /** Lane number printed in cmd 004 (may be 0-based or 1-based), or null if blank. */
+  printedLane: number | null
+  name: string
+  teamCode: string
+  seedTimeSecs: number | null
+}
+
+export interface SimStartList {
+  eventNumber: number
+  heatNumber: number
+  roundSub: string
+  roundChar: string
+  eventKey6: string
+  eventKey7: string
+  title: string
+  distance: number
+  /** Occupied console slots within the console's configured lane count. */
+  occupiedSlots: SimStartListSlot[]
+  /** Any occupied slots received beyond the console's configured lane count (ignored by real hardware). */
+  ignoredSlots: SimStartListSlot[]
+  raw: string
 }
 
 export interface OmnisportSimOptions {
@@ -68,6 +106,8 @@ export interface OmnisportSimOptions {
   replyHost?: string
   /** Peer UDP port to send replies/events to (defaults to 5001). */
   replyPort?: number
+  /** Fixed physical lane count configured on the simulated console (e.g. 6, 8, 10). When omitted, defaults to 8 and auto-expands up to 10 if start lists use slots 9–10. */
+  laneCount?: number
   /** Console title returned in cmd 100. */
   title?: string
   /** Meet files returned in cmd 170 (10-char MMddyyHHmm strings). */
@@ -76,6 +116,137 @@ export interface OmnisportSimOptions {
   verbose?: boolean
   /** Optional log callback for CLI display. */
   onLog?: (msg: string) => void
+}
+
+function parseSeedTimeSecs(raw: string): number | null {
+  const s = raw.trim()
+  if (!s || /^0*:?0*\.0*$/.test(s)) return null
+  const parts = s.split(':')
+  let secs = 0
+  if (parts.length === 2) {
+    const m = parseInt(parts[0], 10)
+    const r = parseFloat(parts[1])
+    if (!Number.isFinite(m) || !Number.isFinite(r)) return null
+    secs = m * 60 + r
+  } else {
+    secs = parseFloat(s)
+  }
+  return Number.isFinite(secs) && secs > 0 ? secs : null
+}
+
+function roundFromChar(roundChar: string): 'PRE' | 'SEM' | 'FIN' | 'TIM' {
+  switch (roundChar.toUpperCase()) {
+    case 'P': return 'PRE'
+    case 'S': return 'SEM'
+    case 'F': return 'FIN'
+    default:  return 'TIM'
+  }
+}
+
+function roundSubFor(round: string): string {
+  switch (round.toUpperCase()) {
+    case 'FIN': return 'F'
+    case 'SEM': return 'S'
+    default:    return ' '
+  }
+}
+
+/** Parse a cmd 206 event-schedule upload batch (`<startIdx:3><count:3><30-char recs...>`). */
+export function parseScheduleBatch(payload: string): {
+  startIdx: number
+  count: number
+  events: SimScheduleEvent[]
+} {
+  const startIdx = parseInt(payload.slice(0, 3), 10) || 1
+  const count = parseInt(payload.slice(3, 6), 10) || 0
+  const events: SimScheduleEvent[] = []
+  for (let i = 0; i < count; i++) {
+    const base = 6 + i * 30
+    if (base + 30 > payload.length) break
+    const rec = payload.slice(base, base + 30)
+    const eventNumber = parseInt(rec.slice(0, 3), 10)
+    if (!Number.isFinite(eventNumber)) continue
+    const roundSub = rec[3] ?? ' '
+    const roundChar = rec[4] ?? ' '
+    const distance = parseInt(rec.slice(5, 9), 10) || 0
+    const genderCode = rec.slice(9, 11)
+    const strokeCode = rec.slice(17, 19)
+    const isRelay = ['06', '07', '08', '09', '10'].includes(strokeCode)
+    events.push({
+      eventNumber,
+      roundSub,
+      roundChar,
+      round: roundFromChar(roundChar),
+      distance,
+      genderCode,
+      strokeCode,
+      isRelay,
+    })
+  }
+  return { startIdx, count, events }
+}
+
+/**
+ * Parse a cmd 004 heat start-list packet using positional console slots (slot 0 -> consoleSlot 1, ...),
+ * matching real OmniSport 2000 hardware behavior. Slots at or past `maxConsoleLanes` are recorded in `ignoredSlots`.
+ */
+export function parseHeatStartList(payload: string, maxConsoleLanes = 10): SimStartList | null {
+  const headerLen = 8 + 30 + 30 + 30 + 6 + 20 + 5 + 92 // 221 chars
+  if (payload.length < headerLen) return null
+
+  const title = payload.slice(8, 38).trim()
+  const title2 = payload.slice(38, 68).trim()
+  const eventKey6 = payload.slice(98, 104)
+  const eventNumber = parseInt(payload.slice(98, 101), 10)
+  const roundSub = payload[101] ?? ' '
+  const heatNumber = parseInt(payload.slice(102, 104), 10)
+  const roundChar = payload[124] ?? ' '
+  if (!Number.isFinite(eventNumber) || !Number.isFinite(heatNumber)) return null
+
+  const eventKey7 = `${eventKey6}${roundChar}`
+  const distMatch = title2.match(/(\d+)\s*m\b/i) ?? title.match(/(\d+)\s*m\b/i)
+  const distance = distMatch ? parseInt(distMatch[1], 10) : 0
+
+  const occupiedSlots: SimStartListSlot[] = []
+  const ignoredSlots: SimStartListSlot[] = []
+
+  for (let slot = 0; slot < 10; slot++) {
+    const base = headerLen + slot * 36
+    if (base + 34 > payload.length) break
+    const chunk = payload.slice(base, base + 36)
+    const name = chunk.slice(0, 15).trim()
+    if (!name) continue
+    const teamCode = chunk.slice(15, 20).trim()
+    const laneStr = chunk.slice(20, 22).trim()
+    const parsedLane = laneStr ? parseInt(laneStr, 10) : NaN
+    const seedTimeSecs = parseSeedTimeSecs(chunk.slice(25, 33))
+    const entry: SimStartListSlot = {
+      consoleSlot: slot + 1,
+      printedLane: Number.isFinite(parsedLane) ? parsedLane : null,
+      name,
+      teamCode,
+      seedTimeSecs,
+    }
+    if (slot < maxConsoleLanes) {
+      occupiedSlots.push(entry)
+    } else {
+      ignoredSlots.push(entry)
+    }
+  }
+
+  return {
+    eventNumber,
+    heatNumber,
+    roundSub,
+    roundChar,
+    eventKey6,
+    eventKey7,
+    title,
+    distance,
+    occupiedSlots,
+    ignoredSlots,
+    raw: payload,
+  }
 }
 
 function buildResultHeader(lastCmd: number, raceNumber: string, eventKey: string): string {
@@ -94,14 +265,31 @@ function formatReactionField(secs?: number | null): string {
   return `  ${sign}    ${abs} `
 }
 
+interface PendingRaceWaiter {
+  eventNumber: number
+  heatNumber: number
+  dqLane?: number
+  timer: ReturnType<typeof setTimeout>
+  resolve: (data: SimHeatData) => void
+}
+
 export class OmnisportSimulator {
   private transport: OmnisportTransport | null = null
-  private opts: Required<Omit<OmnisportSimOptions, 'onLog' | 'serialPath'>> & { serialPath?: string; onLog?: (msg: string) => void }
+  private opts: Required<Omit<OmnisportSimOptions, 'onLog' | 'serialPath' | 'laneCount'>> & {
+    serialPath?: string
+    laneCount?: number
+    onLog?: (msg: string) => void
+  }
   private lastPeer: { address: string; port: number } | null = null
   private heats = new Map<string, SimHeatData>()
+  private autoGeneratedHeats = new Set<string>()
+  private schedule = new Map<string, SimScheduleEvent>()
+  private startLists = new Map<string, SimStartList>()
   private receivedScheduleCount = 0
   private receivedStartLists: Array<{ eventKey6: string; raw: string }> = []
   private receivedFrames: OmnisportFrame[] = []
+  private pendingRaceWaiters: PendingRaceWaiter[] = []
+  private nextRaceNum = 1
 
   constructor(options: OmnisportSimOptions = {}) {
     this.opts = {
@@ -111,6 +299,7 @@ export class OmnisportSimulator {
       listenPort: options.listenPort ?? 5002,
       replyHost: options.replyHost ?? '127.0.0.1',
       replyPort: options.replyPort ?? 5001,
+      laneCount: options.laneCount,
       title: options.title ?? 'OMNISPORT 2000 SIMULATOR',
       meetFiles: options.meetFiles ?? ['CURRFILE  ', '1224260900', '1224261330'],
       verbose: options.verbose ?? false,
@@ -200,6 +389,10 @@ export class OmnisportSimulator {
   }
 
   stop(): void {
+    for (const w of this.pendingRaceWaiters) {
+      clearTimeout(w.timer)
+    }
+    this.pendingRaceWaiters = []
     if (this.transport) {
       try { this.transport.close() } catch { /* already closed */ }
       this.transport = null
@@ -211,47 +404,213 @@ export class OmnisportSimulator {
     this.opts.replyPort = port
   }
 
-  /** Store simulated results for a given 7-char eventKey (e.g. "001 01P" or "001F01F"). */
+  /** Set or clear the fixed physical lane count configured on the simulated console (e.g. 6, 8, 10). */
+  setLaneCount(laneCount?: number): void {
+    this.opts.laneCount = laneCount != null && Number.isFinite(laneCount) && laneCount > 0
+      ? Math.min(10, Math.floor(laneCount))
+      : undefined
+  }
+
+  /** Store explicit simulated results for a given 7-char eventKey (e.g. "001 01P" or "001F01F"). */
   setHeatResults(data: SimHeatData): void {
+    this.autoGeneratedHeats.delete(data.eventKey)
     this.heats.set(data.eventKey, data)
   }
 
-  /** Generate realistic timed results for a heat (optionally with 2 splits, backups, reaction times, and a DQ lane). */
+  /** Look up the round for an event from uploaded schedule (cmd 206) or stored start lists (cmd 004). */
+  resolveEventRound(eventNumber: number, explicitRound?: string): 'PRE' | 'SEM' | 'FIN' | 'TIM' {
+    if (explicitRound) {
+      const r = explicitRound.toUpperCase()
+      if (r === 'PRE' || r === 'SEM' || r === 'FIN' || r === 'TIM') return r
+    }
+    for (const sl of this.startLists.values()) {
+      if (sl.eventNumber === eventNumber) return roundFromChar(sl.roundChar)
+    }
+    for (const ev of this.schedule.values()) {
+      if (ev.eventNumber === eventNumber) return ev.round
+    }
+    return 'FIN'
+  }
+
+  /** Generate realistic timed results for ONLY the specified console slots (1-based). */
   generateHeatResults(
     eventKey: string,
     laneNumbers: number[],
-    opts: { baseSecs?: number; withSplits?: boolean; dqLane?: number } = {},
+    opts: {
+      baseSecs?: number
+      withSplits?: boolean
+      splitCount?: number
+      distance?: number
+      dqLane?: number
+      laneCount?: number
+      seedTimesBySlot?: Record<number, number>
+    } = {},
+    markAutoGenerated = false,
   ): SimHeatData {
-    const base = opts.baseSecs ?? 58.4
+    const distance = opts.distance ?? 0
+    const numSplits = opts.splitCount != null
+      ? Math.max(1, opts.splitCount)
+      : distance > 0
+        ? Math.max(1, Math.min(8, Math.round(distance / 50)))
+        : opts.withSplits
+          ? 2
+          : 1
+    const defaultBase = opts.baseSecs ?? (distance > 0 ? distance * 0.62 : 58.4)
     const lanes: Record<number, SimLaneResult> = {}
-    const maxLane = Math.max(8, ...laneNumbers)
-    for (const lane of laneNumbers) {
-      const finalSecs = base + ((lane * 1.37) % 6.5)
-      const fmt = (s: number) => {
-        const m = Math.floor(s / 60)
-        const r = (s - m * 60).toFixed(2).padStart(5, '0')
-        return `${String(m).padStart(2, '0')}:${r}`
+    const maxOccupied = laneNumbers.length > 0 ? Math.max(...laneNumbers) : 0
+    const laneCount = opts.laneCount ?? this.opts.laneCount ?? Math.max(8, maxOccupied)
+
+    const fmt = (s: number) => {
+      const clamped = Math.max(0.01, s)
+      const m = Math.floor(clamped / 60)
+      const r = (clamped - m * 60).toFixed(2).padStart(5, '0')
+      return `${String(m).padStart(2, '0')}:${r}`
+    }
+
+    for (const slot of laneNumbers) {
+      if (slot < 1 || slot > laneCount) continue
+      const seed = opts.seedTimesBySlot?.[slot]
+      const finalSecs = seed && seed > 0
+        ? Math.max(5, seed + (((slot * 7) % 5) - 2) * 0.18)
+        : defaultBase + ((slot * 1.37) % 6.5)
+
+      const splits: string[] = []
+      if (numSplits === 1) {
+        splits.push(fmt(finalSecs))
+      } else {
+        for (let s = 1; s < numSplits; s++) {
+          // Slightly faster opening splits, realistic cumulative progression
+          const ratio = (s / numSplits) * (0.96 + 0.04 * (s / numSplits))
+          splits.push(fmt(finalSecs * ratio))
+        }
+        splits.push(fmt(finalSecs))
       }
-      const splits = opts.withSplits ? [fmt(finalSecs * 0.48), fmt(finalSecs)] : [fmt(finalSecs)]
-      lanes[lane] = {
+
+      lanes[slot] = {
         splits,
         backups: [fmt(finalSecs - 0.04), fmt(finalSecs + 0.03), fmt(finalSecs - 0.01)],
-        reactionSecs: Number((0.62 + (lane % 4) * 0.05).toFixed(2)),
-        dq: opts.dqLane === lane,
+        reactionSecs: Number((0.62 + (slot % 4) * 0.05).toFixed(2)),
+        dq: opts.dqLane === slot,
       }
     }
-    const data: SimHeatData = { eventKey, raceNumber: '0001', laneCount: maxLane, lanes }
-    this.setHeatResults(data)
+
+    const existing = this.heats.get(eventKey)
+    const raceNumber = existing?.raceNumber ?? String(this.nextRaceNum++).padStart(4, '0')
+    const data: SimHeatData = { eventKey, raceNumber, laneCount, lanes }
+    this.heats.set(eventKey, data)
+    if (markAutoGenerated) {
+      this.autoGeneratedHeats.add(eventKey)
+    } else {
+      this.autoGeneratedHeats.delete(eventKey)
+    }
     return data
   }
 
+  /** Generate results strictly for the occupied console slots recorded in a parsed cmd 004 start list. */
+  generateHeatResultsFromStartList(
+    startList: SimStartList,
+    opts: { dqLane?: number; markAutoGenerated?: boolean } = {},
+  ): SimHeatData {
+    const occupiedConsoleSlots = startList.occupiedSlots.map((s) => s.consoleSlot)
+    const seedTimesBySlot: Record<number, number> = {}
+    for (const s of startList.occupiedSlots) {
+      if (s.seedTimeSecs != null) seedTimesBySlot[s.consoleSlot] = s.seedTimeSecs
+    }
+
+    // Match dqLane by printed lane number first (handles L0 pools cleanly), falling back to console slot
+    let dqConsoleSlot: number | undefined
+    if (opts.dqLane != null) {
+      const byPrinted = startList.occupiedSlots.find((s) => s.printedLane === opts.dqLane)
+      dqConsoleSlot = byPrinted ? byPrinted.consoleSlot : opts.dqLane
+    }
+
+    const maxOccupied = occupiedConsoleSlots.length > 0 ? Math.max(...occupiedConsoleSlots) : 0
+    const laneCount = this.opts.laneCount ?? Math.max(8, maxOccupied)
+
+    return this.generateHeatResults(
+      startList.eventKey7,
+      occupiedConsoleSlots,
+      {
+        distance: startList.distance,
+        withSplits: startList.distance === 0 ? true : undefined,
+        dqLane: dqConsoleSlot,
+        laneCount,
+        seedTimesBySlot,
+      },
+      opts.markAutoGenerated ?? false,
+    )
+  }
+
+  /**
+   * Simulate racing a heat using its actual occupied lanes from cmd 004.
+   * If no start list has been received for this heat yet and a transport is active,
+   * automatically sends cmd 171 to fetch cmd 004 from the meet software before generating results.
+   */
+  async runRace(
+    eventNumber: number,
+    heatNumber: number,
+    opts: { round?: string; dqLane?: number; fetchStartList?: boolean; fetchTimeoutMs?: number } = {},
+  ): Promise<SimHeatData> {
+    const round = this.resolveEventRound(eventNumber, opts.round)
+    const eventKey = buildEventKey(eventNumber, round, heatNumber)
+    const existingStartList = this.startLists.get(eventKey)
+      ?? [...this.startLists.values()].find((sl) => !opts.round && sl.eventNumber === eventNumber && sl.heatNumber === heatNumber)
+
+    if (existingStartList) {
+      return this.generateHeatResultsFromStartList(existingStartList, {
+        dqLane: opts.dqLane,
+        markAutoGenerated: false,
+      })
+    }
+
+    if (this.transport && opts.fetchStartList !== false) {
+      const timeoutMs = opts.fetchTimeoutMs ?? 600
+      return await new Promise<SimHeatData>((resolve) => {
+        const waiter: PendingRaceWaiter = {
+          eventNumber,
+          heatNumber,
+          dqLane: opts.dqLane,
+          resolve,
+          timer: setTimeout(() => {
+            this.pendingRaceWaiters = this.pendingRaceWaiters.filter((w) => w !== waiter)
+            const fallbackCount = this.opts.laneCount ?? 8
+            const fallbackLanes = Array.from({ length: fallbackCount }, (_, i) => i + 1)
+            const sched = this.findScheduleEvent(eventNumber, roundSubFor(round))
+            this.opts.onLog?.(`[Race ${eventKey}] No cmd 004 start list received; using fallback lanes 1..${fallbackCount}`)
+            resolve(
+              this.generateHeatResults(eventKey, fallbackLanes, {
+                distance: sched?.distance,
+                withSplits: true,
+                dqLane: opts.dqLane,
+                laneCount: fallbackCount,
+              }),
+            )
+          }, timeoutMs),
+        }
+        this.pendingRaceWaiters.push(waiter)
+        this.sendHeatSelect(eventNumber, heatNumber, true, roundSubFor(round))
+      })
+    }
+
+    const fallbackCount = this.opts.laneCount ?? 8
+    const fallbackLanes = Array.from({ length: fallbackCount }, (_, i) => i + 1)
+    const sched = this.findScheduleEvent(eventNumber, roundSubFor(round))
+    return this.generateHeatResults(eventKey, fallbackLanes, {
+      distance: sched?.distance,
+      withSplits: true,
+      dqLane: opts.dqLane,
+      laneCount: fallbackCount,
+    })
+  }
+
   /** Proactively send cmd 171 (console selected a heat and optionally requests start list). */
-  sendHeatSelect(eventNumber: number, heatNumber: number, requestStartList = true, roundSub = ' '): void {
+  sendHeatSelect(eventNumber: number, heatNumber: number, requestStartList = true, roundSub?: string): void {
     const ev = String(eventNumber).padStart(3, '0')
     const ht = String(heatNumber).padStart(2, '0')
     const flag = requestStartList ? '1' : '0'
+    const resolvedSub = roundSub ?? roundSubFor(this.resolveEventRound(eventNumber))
     // payload: [0..2]=ev, [3]=roundSub, [4..5]=heat, [6]=' ', [7]=status('1'|'0')
-    this.send('0', 171, `${ev}${roundSub}${ht} ${flag}`)
+    this.send('0', 171, `${ev}${resolvedSub}${ht} ${flag}`)
   }
 
   /** Send cmd 901 keepalive ping to the bridge. */
@@ -259,10 +618,30 @@ export class OmnisportSimulator {
     this.send('0', 901, '')
   }
 
+  getSchedule(): SimScheduleEvent[] {
+    return [...this.schedule.values()]
+  }
+
+  getStartList(eventKey7: string): SimStartList | undefined {
+    return this.startLists.get(eventKey7)
+  }
+
+  getStartLists(): SimStartList[] {
+    return [...this.startLists.values()]
+  }
+
   getStats() {
     return {
+      consoleLaneCount: this.opts.laneCount ?? 'auto (8..10)',
       scheduleEventsUploaded: this.receivedScheduleCount,
       startListsReceived: this.receivedStartLists.length,
+      startListsKnown: [...this.startLists.values()].map((sl) => ({
+        eventKey: sl.eventKey7,
+        title: sl.title,
+        distance: sl.distance,
+        occupiedSlots: sl.occupiedSlots.map((s) => s.consoleSlot),
+        printedLanes: sl.occupiedSlots.map((s) => s.printedLane),
+      })),
       heatsStored: [...this.heats.keys()],
       framesReceived: this.receivedFrames.length,
     }
@@ -277,6 +656,20 @@ export class OmnisportSimulator {
   }
 
   // ── Internal packet dispatch ────────────────────────────────────────────────
+
+  private findScheduleEvent(eventNumber: number, roundSub?: string, roundChar?: string): SimScheduleEvent | undefined {
+    if (roundSub != null && roundChar != null) {
+      const exact = this.schedule.get(`${eventNumber}:${roundSub}${roundChar}`)
+      if (exact) return exact
+    }
+    for (const ev of this.schedule.values()) {
+      if (ev.eventNumber === eventNumber && (roundSub == null || ev.roundSub === roundSub)) return ev
+    }
+    for (const ev of this.schedule.values()) {
+      if (ev.eventNumber === eventNumber) return ev
+    }
+    return undefined
+  }
 
   private send(dir: '0' | '1', cmd: number, payload = ''): void {
     if (!this.transport) return
@@ -309,30 +702,77 @@ export class OmnisportSimulator {
     }
 
     if (cmd === 206) {
-      // Event schedule upload batch: <startIdx:3><count:3><recs...>
-      const count = parseInt(payload.slice(3, 6), 10) || 0
-      this.receivedScheduleCount += count
+      // Event schedule upload batch: <startIdx:3><count:3><30-char recs...>
+      const batch = parseScheduleBatch(payload)
+      if (batch.startIdx === 1) {
+        this.schedule.clear()
+        this.receivedScheduleCount = 0
+      }
+      for (const ev of batch.events) {
+        this.schedule.set(`${ev.eventNumber}:${ev.roundSub}${ev.roundChar}`, ev)
+      }
+      this.receivedScheduleCount += batch.count
+      this.opts.onLog?.(`[Schedule] Received ${batch.events.length} event(s) (total: ${this.schedule.size})`)
       this.send('0', 900, '00')
       return
     }
 
     if (cmd === 4) {
-      // Heat start list received (004): extract 6-char event/heat key at offset 98 (8 + 30 + 30 + 30)
-      const eventKey6 = payload.slice(98, 104)
-      const roundChar = payload[124] ?? ' '
-      const eventKey7 = `${eventKey6}${roundChar}`
-      this.receivedStartLists.push({ eventKey6, raw: payload })
-      // Auto-populate simulated times if not already present, so "→ Daktronics" then "← Daktronics" works right away
-      if (!this.heats.has(eventKey7)) {
-        const occupiedLanes: number[] = []
-        for (let slot = 0; slot < 10; slot++) {
-          const base = 8 + 90 + 6 + 20 + 5 + 92 + slot * 36
-          const name = payload.slice(base, base + 15).trim()
-          const lane = parseInt(payload.slice(base + 20, base + 22).trim(), 10)
-          if (name && Number.isFinite(lane)) occupiedLanes.push(lane)
+      // Heat start list received (004): parse exact positional console slots
+      const maxSlots = this.opts.laneCount ?? 10
+      const parsed = parseHeatStartList(payload, maxSlots)
+      if (!parsed) return
+
+      // Enrich distance from uploaded cmd 206 schedule when available
+      const sched = this.findScheduleEvent(parsed.eventNumber, parsed.roundSub, parsed.roundChar)
+      if (sched && sched.distance > 0) {
+        parsed.distance = sched.distance
+      }
+
+      this.receivedStartLists.push({ eventKey6: parsed.eventKey6, raw: payload })
+      this.startLists.set(parsed.eventKey7, parsed)
+
+      const slotSummary = parsed.occupiedSlots.map((s) =>
+        s.printedLane != null && s.printedLane !== s.consoleSlot
+          ? `slot ${s.consoleSlot} (L${s.printedLane})`
+          : String(s.consoleSlot),
+      )
+      this.opts.onLog?.(
+        `[StartList ${parsed.eventKey7}] "${parsed.title || `Event ${parsed.eventNumber}`}"` +
+        `${parsed.distance > 0 ? ` (${parsed.distance}m)` : ''} — ` +
+        `${parsed.occupiedSlots.length} occupied lane(s): [${slotSummary.join(', ')}]`,
+      )
+      if (parsed.ignoredSlots.length > 0) {
+        this.opts.onLog?.(
+          `[WARN] Ignored ${parsed.ignoredSlots.length} occupied slot(s) beyond console laneCount=${maxSlots}: ` +
+          `[${parsed.ignoredSlots.map((s) => s.consoleSlot).join(', ')}]`,
+        )
+      }
+
+      // Fulfill any pending runRace() call waiting for this heat's start list
+      const matchingWaiters = this.pendingRaceWaiters.filter(
+        (w) => w.eventNumber === parsed.eventNumber && w.heatNumber === parsed.heatNumber,
+      )
+      if (matchingWaiters.length > 0) {
+        this.pendingRaceWaiters = this.pendingRaceWaiters.filter((w) => !matchingWaiters.includes(w))
+        for (const w of matchingWaiters) {
+          clearTimeout(w.timer)
+          const data = this.generateHeatResultsFromStartList(parsed, {
+            dqLane: w.dqLane,
+            markAutoGenerated: false,
+          })
+          w.resolve(data)
         }
-        if (occupiedLanes.length > 0) {
-          this.generateHeatResults(eventKey7, occupiedLanes, { withSplits: true })
+        return
+      }
+
+      // Auto-populate (or refresh auto-generated) results strictly for occupied slots
+      if (!this.heats.has(parsed.eventKey7) || this.autoGeneratedHeats.has(parsed.eventKey7)) {
+        if (parsed.occupiedSlots.length > 0) {
+          this.generateHeatResultsFromStartList(parsed, { markAutoGenerated: true })
+        } else {
+          this.heats.delete(parsed.eventKey7)
+          this.autoGeneratedHeats.delete(parsed.eventKey7)
         }
       }
       return
@@ -356,11 +796,14 @@ export class OmnisportSimulator {
         return
       }
 
-      const laneCount = heat.laneCount ?? 8
+      const laneCount = heat.laneCount ?? this.opts.laneCount ?? 8
       const race = heat.raceNumber ?? '0001'
 
       if (cmd === 201 || cmd === 202) {
-        const maxSplits = Math.max(1, ...Object.values(heat.lanes).map((l) => l.splits.length))
+        const laneResults = Object.values(heat.lanes)
+        const maxSplits = laneResults.length > 0
+          ? Math.max(1, ...laneResults.map((l) => l.splits.length))
+          : 1
         const lastCmd = 100 + maxSplits
         for (let s = 1; s <= maxSplits; s++) {
           let p = buildResultHeader(lastCmd, race, heat.eventKey)

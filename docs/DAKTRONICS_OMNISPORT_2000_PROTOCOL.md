@@ -258,12 +258,16 @@ Use either a free virtual null-modem pair on Windows (**`com0com`**, e.g. `COM10
 
 ### Interactive Emulator Commands
 
+The emulator parses uploaded `cmd 206` schedules (rounds & distances) and `cmd 004` start lists (positional console slots, names, and seed times), generating times **only for the lanes that are actually occupied**. Pass `--lanes <N>` (e.g. `npm run sim:omnisport -- --lanes 6`) to lock the simulated console's physical lane count (default auto `8..10`).
+
 | Command | Effect |
 |---|---|
-| `heat <ev> <ht> [FIN\|PRE\|TIM]` | Sends `cmd 171` (selects heat in Auto-follow & requests `cmd 004` start list) |
-| `race <ev> <ht> [FIN\|PRE\|TIM] [dqLane]` | Generates timed results (2 splits, backup buttons B1–B3, reaction times, optional DQ on `dqLane`) for that heat |
+| `heat <ev> <ht> [FIN\|PRE\|SEM\|TIM]` | Sends `cmd 171` (round inferred from uploaded `cmd 206` schedule when omitted; selects heat in Auto-follow & requests `cmd 004` start list) |
+| `race <ev> <ht> [FIN\|PRE\|SEM\|TIM] [dqLane]` | Generates realistic times (distance-based splits, seed-based times, backups B1–B3, reaction times, optional DQ on `dqLane`) **strictly for occupied lanes** — automatically sends `cmd 171` to fetch `cmd 004` if not yet received |
+| `events` | Lists uploaded schedule events (`cmd 206`) and received start lists (`cmd 004`) with their occupied lanes |
+| `lanes <1..10\|auto>` | Sets the simulated console's physical lane count on the fly (slots beyond `N` are ignored, matching real hardware) |
 | `ping` | Sends `cmd 901` keepalive (expects `cmd 902` reply) |
-| `status` | Prints uploaded event count, received start lists, and stored heats |
+| `status` | Prints console lane count, uploaded events, known start lists, and stored heats |
 | `quit` | Stops the emulator and exits |
 
 ### Automated Tests
