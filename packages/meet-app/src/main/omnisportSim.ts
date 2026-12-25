@@ -371,10 +371,14 @@ export class OmnisportSimulator {
     }
 
     const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+    const udpFramer = new OmnisportStreamFramer((pkt) => {
+      const peer = this.lastPeer ? `${this.lastPeer.address}:${this.lastPeer.port}` : 'udp'
+      onRawPacket(pkt, peer)
+    })
 
     sock.on('message', (msg, rinfo) => {
       this.lastPeer = { address: rinfo.address, port: rinfo.port }
-      onRawPacket(msg, `${rinfo.address}:${rinfo.port}`)
+      udpFramer.push(msg)
     })
 
     await new Promise<void>((resolve, reject) => {
