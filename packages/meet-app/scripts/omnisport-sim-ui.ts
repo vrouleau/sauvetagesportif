@@ -635,7 +635,10 @@ function render(s) {
       const laneLabel = slot.printedLane != null && slot.printedLane !== slot.consoleSlot
         ? \`Slot \${slot.consoleSlot} (L\${slot.printedLane})\`
         : \`Lane \${slot.consoleSlot}\`;
-      return \`<tr><td>\${laneLabel}</td><td>\${slot.name} <span style="color:#8b949e;">(\${slot.teamCode})</span></td><td>\${slot.seedTimeSecs ?? 'NT'}</td><td>\${resText}</td></tr>\`;
+      const seedText = slot.seedTimeSecs != null
+        ? \`\${String(Math.floor(slot.seedTimeSecs / 60)).padStart(2, '0')}:\${(slot.seedTimeSecs % 60).toFixed(2).padStart(5, '0')}\`
+        : 'NT';
+      return \`<tr><td>\${laneLabel}</td><td>\${slot.name} <span style="color:#8b949e;">(\${slot.teamCode})</span></td><td>\${seedText}</td><td>\${resText}</td></tr>\`;
     }).join('');
   }
 }
