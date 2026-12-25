@@ -200,8 +200,9 @@ const HTML = `<!DOCTYPE html>
   .lcd-lanes {
     display: grid;
     grid-template-columns: repeat(5, 1fr);
+    column-gap: 8px;
     text-align: center;
-    font-size: 15px;
+    font-size: 13px;
     line-height: 1.35;
   }
   .lcd-main {

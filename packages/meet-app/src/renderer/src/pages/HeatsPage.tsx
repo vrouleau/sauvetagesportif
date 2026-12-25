@@ -1225,8 +1225,11 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     return ev.scheduledTime || session?.time
   }
 
-  function buildTimingSchedule() {
-    return heatListEvents
+  function buildTimingSchedule(sessionId?: number | null) {
+    const targetEvents = sessionId != null
+      ? (sessions.find((s) => s.id === sessionId)?.events ?? [])
+      : heatListEvents
+    return targetEvents
       .filter((ev) => !ev.isAdmin)
       .map((ev, i) => ({
         eventId: ev.id,
@@ -1328,8 +1331,9 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   async function handleUploadOmnisportSchedule() {
     const api = omnisportApi()
     if (!api) return
+    const activeSessionId = selectedSessionId ?? selectedSession?.id ?? sessions[0]?.id ?? null
     setUploadScheduleState('uploading')
-    const res = await api.uploadSchedule(buildTimingSchedule())
+    const res = await api.uploadSchedule(buildTimingSchedule(activeSessionId))
     setUploadScheduleState(res?.ok ? 'ok' : 'err')
     if (!res?.ok) alert(`Daktronics : échec de l'envoi du programme (${res?.error ?? 'erreur'})`)
     setTimeout(() => setUploadScheduleState('idle'), 2500)
