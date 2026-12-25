@@ -488,6 +488,12 @@ const HTML = `<!DOCTYPE html>
             <option value="10">10</option>
           </select>
         </label>
+        <label>Pool
+          <select id="pool-select" onchange="setPool(this.value)">
+            <option value="50">50m</option>
+            <option value="25">25m</option>
+          </select>
+        </label>
       </div>
     </div>
 
@@ -568,6 +574,7 @@ function runRace() {
 function sendPing() { api('/api/ping'); }
 function resetDisplay() { api('/api/reset'); }
 function setLanes(val) { api('/api/lanes', { lanes: val }); }
+function setPool(val) { api('/api/pool', { poolLength: Number(val) }); }
 function pickEvent(ev, round) {
   document.getElementById('round-select').value = round || 'FIN';
   api('/api/select', { event: ev, heat: 1, round: round || 'FIN' });
@@ -578,6 +585,7 @@ function render(s) {
   document.getElementById('ev-input').value = s.currentEvent;
   document.getElementById('ht-input').value = s.currentHeat;
   document.getElementById('round-select').value = s.currentRound;
+  document.getElementById('pool-select').value = String(s.stats?.poolLength || 50);
   document.getElementById('conn-badge').textContent = s.connection.mode + (s.connection.reply ? ' -> ' + s.connection.reply : '');
 
   const evStr = String(s.currentEvent).padStart(3, '0');
@@ -721,6 +729,16 @@ const server = http.createServer(async (req, res) => {
     const body = await readJsonBody(req)
     const val = String(body.lanes || 'auto')
     sim.setLaneCount(val === 'auto' ? undefined : parseInt(val, 10))
+    broadcastState()
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ ok: true }))
+    return
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/pool') {
+    const body = await readJsonBody(req)
+    const len = Number(body.poolLength) === 25 ? 25 : 50
+    sim.setPoolLength(len)
     broadcastState()
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ ok: true }))
