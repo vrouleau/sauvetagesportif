@@ -547,12 +547,72 @@ describe('OmnisportBridge <-> OmnisportSimulator UDP integration', () => {
     const resScratch = await waitFor<QuantumResult>('omnisport:result')
     expect(resScratch.results.map((r) => r.lane)).toEqual([0])
   })
+
+  it('scales relay per-leg distance by relayCount (4x50m -> 200m) across schedule, start list, and 4 splits', async () => {
+    const { webContents, waitFor } = makeMockWebContents()
+    sim = new OmnisportSimulator({ listenPort: 0, poolLength: 50 })
+    const { port: simPort } = await sim.start()
+
+    const relaySchedule: ScheduleEvent[] = [{
+      eventId: 37,
+      eventNumber: 37,
+      gender: 'F',
+      distance: 50,
+      relayCount: 4,
+      round: 'FIN',
+      swimstyleName: '4x50m Obstacle Relay',
+      heats: [{
+        heatId: 3701,
+        heatNumber: 1,
+        entries: [
+          { lane: 1, athleteId: 101, lastName: 'Bouchard/Bélanger/Caron/Roy', firstName: '', nation: 'CAN', clubCode: 'SOR', entryTime: '2:05.00' },
+        ],
+      }],
+    }]
+
+    bridge = new OmnisportBridge(webContents as never)
+    const { listenPort } = await bridge.configure({
+      host: '127.0.0.1',
+      port: simPort,
+      listenPort: 0,
+      timeoutMs: 1500,
+    })
+    sim.setReplyTarget('127.0.0.1', listenPort)
+    bridge.setSchedule(relaySchedule)
+
+    const upload = await bridge.uploadSchedule()
+    expect(upload).toEqual({ ok: true })
+    expect(sim.getSchedule()[0].distance).toBe(200)
+
+    bridge.setActiveHeat({
+      eventId: 37,
+      eventNumber: 37,
+      heatId: 3701,
+      heatNumber: 1,
+      gender: 'F',
+      distance: 50,
+      relayCount: 4,
+      round: 'FIN',
+      swimstyleName: '4x50m Obstacle Relay',
+      entries: relaySchedule[0].heats[0].entries,
+    })
+    await new Promise((r) => setTimeout(r, 50))
+
+    const sl = sim.getStartList(buildEventKey(37, 'FIN', 1))
+    expect(sl?.distance).toBe(200)
+
+    await sim.runRace(37, 1, { round: 'FIN' })
+    bridge.askResults(37, 3701)
+    const res = await waitFor<QuantumResult>('omnisport:result')
+    expect(res.results).toHaveLength(1)
+    expect(res.results[0].splits.map((s) => s.distance)).toEqual([50, 100, 150])
+  })
 })
 
 describe('OmnisportSimulator schedule & start-list parsers', () => {
   it('parses cmd 206 schedule batches and cmd 004 positional slots with fixed laneCount truncation', () => {
     const batches = buildScheduleBatches([
-      { eventId: 1, eventNumber: 5, gender: 'F', distance: 200, round: 'PRE', relayCount: 4, heats: [] },
+      { eventId: 1, eventNumber: 5, gender: 'F', distance: 50, round: 'PRE', relayCount: 4, heats: [] },
     ])
     const parsedBatch = parseScheduleBatch(batches[0])
     expect(parsedBatch.startIdx).toBe(1)

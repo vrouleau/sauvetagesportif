@@ -181,6 +181,11 @@ function strokeCode(relayCount?: number): string {
   return (relayCount ?? 1) > 1 ? '06' : '01'
 }
 
+/** swimstyle.distance is per leg on relays (e.g. 4x50m = 50 with relayCount 4), whereas OmniSport expects total distance. */
+function totalEventDistance(distance: number, relayCount?: number): number {
+  return distance > 0 ? distance * Math.max(1, relayCount ?? 1) : 0
+}
+
 // ── Pure framing & checksum codec ────────────────────────────────────────────
 
 /** Sum of bytes modulo 256 as 2 uppercase hex ASCII characters. */
@@ -297,7 +302,7 @@ export function buildScheduleBatches(events: ScheduleEvent[]): string[] {
     const recs = slice.map((ev) => {
       const { sub, char } = roundCodes(ev.round)
       const evNum = String(Math.max(0, Math.min(999, ev.eventNumber))).padStart(3, '0')
-      const dist = String(Math.max(0, Math.min(9999, ev.distance || 0))).padStart(4, '0')
+      const dist = String(Math.max(0, Math.min(9999, totalEventDistance(ev.distance, ev.relayCount)))).padStart(4, '0')
       const gen = genderCode(ev.gender)
       const age = '03    ' // Open (6 chars)
       const stroke = strokeCode(ev.relayCount)
@@ -325,9 +330,10 @@ export function buildHeatStartList(
   uppercase = false,
 ): string {
   const { sub, char } = roundCodes(heat.round)
+  const totalDist = totalEventDistance(heat.distance, heat.relayCount)
   const title1 = padField(heat.swimstyleName || `Event ${heat.eventNumber}`, 30, uppercase)
-  const title2 = padField(`${heat.distance}m`, 30, uppercase)
-  const title3 = padField(`${heat.gender}, ${heat.distance}m, ${heat.swimstyleName || ''}`, 30, uppercase)
+  const title2 = padField(`${totalDist}m`, 30, uppercase)
+  const title3 = padField(`${heat.gender}, ${totalDist}m, ${heat.swimstyleName || ''}`, 30, uppercase)
   const evNum = String(Math.max(0, Math.min(999, heat.eventNumber))).padStart(3, '0')
   const htNum = String(Math.max(0, Math.min(99, heat.heatNumber))).padStart(2, '0')
   const heatLabel = padField(`Heat ${heat.heatNumber}`, 20, uppercase)
@@ -691,7 +697,7 @@ export class OmnisportBridge {
     const eventKey = buildEventKey(heat.eventNumber, heat.round, heat.heatNumber)
     const pull: PendingResultPull = {
       heatId: heat.heatId,
-      eventDistance: heat.distance,
+      eventDistance: totalEventDistance(heat.distance, heat.relayCount),
       eventKey,
       stage: 'primary',
       splitsByLane: new Map(),
