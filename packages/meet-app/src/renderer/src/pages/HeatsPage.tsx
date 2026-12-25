@@ -44,6 +44,8 @@ interface QuantumResultEntry {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const quantumApi = () => (window as any).api?.quantum
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+const omnisportApi = () => (window as any).api?.omnisport
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const dbApi = () => (window as any).api?.db
 
 // A relay row shares swimresultId=0 across every team, so lane-diffing code
@@ -323,8 +325,23 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   const [dsqOverrideLane, setDsqOverrideLane] = useState<number | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // Quantum state
-  const [quantumFolder, setQuantumFolder] = useState('C:\\quantum')
+  // Timing console state (Swiss Timing Quantum or Daktronics OmniSport 2000)
+  const [timingConsole, setTimingConsole] = useState<'quantum' | 'daktronics'>(() =>
+    localStorage.getItem('timing-console-type') === 'daktronics' ? 'daktronics' : 'quantum',
+  )
+  const [quantumFolder, setQuantumFolder] = useState(() => localStorage.getItem('quantum-folder') || 'C:\\quantum')
+  const [omnisportTransport, setOmnisportTransport] = useState<'serial' | 'udp'>(() =>
+    localStorage.getItem('omnisport-transport') === 'udp' ? 'udp' : 'serial',
+  )
+  const [omnisportSerialPath, setOmnisportSerialPath] = useState(() => localStorage.getItem('omnisport-serial-path') || 'COM1')
+  const [serialPorts, setSerialPorts] = useState<Array<{ path: string; friendlyName?: string; manufacturer?: string }>>([])
+  const [omnisportHost, setOmnisportHost] = useState(() => localStorage.getItem('omnisport-host') || '127.0.0.1:5002')
+  const [omnisportMeetFiles, setOmnisportMeetFiles] = useState<Array<{ raw: string; label: string }>>([])
+  const [omnisportMeetFile, setOmnisportMeetFile] = useState('')
+  const [omnisportFirstLane, setOmnisportFirstLane] = useState<0 | 1>(() =>
+    localStorage.getItem('omnisport-first-lane') === '0' ? 0 : 1,
+  )
+  const [uploadScheduleState, setUploadScheduleState] = useState<'idle' | 'uploading' | 'ok' | 'err'>('idle')
   const [quantumConnected, setQuantumConnected] = useState(false)
   const [quantumVersion, setQuantumVersion] = useState('')
   const [sendQuantumState, setSendQuantumState] = useState<'idle' | 'sent'>('idle')
@@ -465,18 +482,13 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     validatedHeatIdsRef.current = ids
   }, [sessions])
 
-  // ── Quantum events ─────────────────────────────────────────────────────────
+  // ── Timing console events (Quantum & Daktronics OmniSport 2000) ───────────
 
   useEffect(() => {
-    const api = quantumApi()
-    if (!api) return
+    const qApi = quantumApi()
+    const oApi = omnisportApi()
 
-    api.onConnected((version: string) => {
-      setQuantumConnected(true)
-      setQuantumVersion(version.replace('VERSION;', ''))
-    })
-
-    api.onResult((result: { heatId: number; results: QuantumResultEntry[] }) => {
+    const applyTimingResult = (result: { heatId: number; results: QuantumResultEntry[] }) => {
       const hid = result.heatId || selectedHeatIdRef.current
       if (!hid) return
       if (validatedHeatIdsRef.current.has(hid)) {
@@ -491,7 +503,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         const lanes = (prev[hid] ?? []).map((e) => {
           const r = result.results.find((x) => x.lane === e.lane)
           if (!r) return e
-          // Quantum sends HH:MM:SS.cc ("00:00:31.25") → our M:SS.cc / SS.cc
+          // Console sends HH:MM:SS.cc ("00:00:31.25") → our M:SS.cc / SS.cc
           const fmt = (t: string) => msToDisplay(displayToMs(t) ?? 0)
           const splitTimes: Record<number, string> = {}
           r.splits.forEach((s) => { const v = fmt(s.swimtime); if (v) splitTimes[s.distance] = v })
@@ -503,7 +515,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
             status: (r.status || null) as LaneEntry['status'],
             splitTimes,
             backupTimes: backupTimes.some(Boolean) ? backupTimes : undefined,
-            reactionTime: r.reactiontime ? Math.round(r.reactiontime * 1000) : undefined,
+            reactionTime: r.reactiontime != null ? Math.round(r.reactiontime * 1000) : undefined,
           }
           if (
             updated.finalTime !== e.finalTime ||
@@ -531,19 +543,19 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         }
         return { ...prev, [hid]: lanes }
       })
-    })
+    }
 
-    api.onResultsNotFound?.(() => {
+    const applyResultsNotFound = (label: string, reason?: string) => {
       if (fetchPendingRef.current) {
         fetchPendingRef.current = false
         setFetchQuantumState('none')
         if (quantumFeedbackTimerRef.current) clearTimeout(quantumFeedbackTimerRef.current)
         quantumFeedbackTimerRef.current = setTimeout(() => setFetchQuantumState('idle'), 2500)
       }
-      alert('Quantum : aucun résultat pour cette série (pas encore chronométrée ?).')
-    })
+      alert(`${label} : aucun résultat pour cette série${reason ? ` (${reason})` : ' (pas encore chronométrée ?)'}.`)
+    }
 
-    api.onHeatStatus?.(({ heatId }: { eventId: string; heatId: string; status: string }) => {
+    const applyHeatStatus = ({ heatId }: { eventId: string; heatId: string; status: string }) => {
       if (!autoFollowQuantumRef.current) return
       const hid = Number(heatId)
       if (hid > 0 && hid !== selectedHeatIdRef.current) {
@@ -557,15 +569,60 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         setSelectedSessionId(null)
         setEditingLane(null)
       }
-    })
+    }
+
+    if (qApi) {
+      qApi.onConnected((version: string) => {
+        setQuantumConnected(true)
+        setQuantumVersion(version.replace('VERSION;', ''))
+      })
+      qApi.onResult(applyTimingResult)
+      qApi.onResultsNotFound?.(() => applyResultsNotFound('Quantum'))
+      qApi.onHeatStatus?.(applyHeatStatus)
+    }
+
+    const cleanups: Array<() => void> = []
+    if (oApi) {
+      cleanups.push(
+        oApi.onConnected((title: string) => {
+          setQuantumConnected(true)
+          setQuantumVersion(title)
+        }),
+        oApi.onMeetFiles((files: Array<{ raw: string; label: string }>) => {
+          setOmnisportMeetFiles(files)
+        }),
+        oApi.onResult(applyTimingResult),
+        oApi.onResultsNotFound((info: { reason?: string }) => applyResultsNotFound('Daktronics', info?.reason)),
+        oApi.onHeatStatus(applyHeatStatus),
+      )
+    }
 
     return () => {
-      api.removeAllListeners('quantum:connected')
-      api.removeAllListeners('quantum:result')
-      api.removeAllListeners('quantum:results-not-found')
-      api.removeAllListeners('quantum:heat-status')
+      if (qApi) {
+        qApi.removeAllListeners('quantum:connected')
+        qApi.removeAllListeners('quantum:result')
+        qApi.removeAllListeners('quantum:results-not-found')
+        qApi.removeAllListeners('quantum:heat-status')
+      }
+      cleanups.forEach((fn) => fn())
     }
   }, [])
+
+  // Scan USB-to-serial COM ports when Daktronics Serial mode is active
+  const refreshSerialPorts = () => {
+    omnisportApi()?.listSerialPorts?.().then((ports: Array<{ path: string; friendlyName?: string; manufacturer?: string }>) => {
+      setSerialPorts(ports || [])
+      if (ports?.length && !ports.some((p) => p.path === omnisportSerialPath)) {
+        setOmnisportSerialPath(ports[0].path)
+      }
+    }).catch(() => {})
+  }
+
+  useEffect(() => {
+    if (timingConsole === 'daktronics' && omnisportTransport === 'serial') {
+      refreshSerialPorts()
+    }
+  }, [timingConsole, omnisportTransport])
 
   // ── Derived state ──────────────────────────────────────────────────────────
 
@@ -578,8 +635,15 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   const selectedSession = selectedPair?.session
   const entries = selectedHeatId !== null ? (heatData[selectedHeatId] ?? []) : []
 
-  // Build full lane list (laneMin to laneMax) with entries or empty slots
-  const laneMin = isBeach ? 1 : (selectedSession?.laneMin ?? 1)
+  // Build full lane list (laneMin to laneMax) with entries or empty slots.
+  // Always expand to include any seeded entries so narrowing session laneMin/laneMax
+  // (or moving an entry to an outer lane) never silently hides a swimmer.
+  const entryLanes = entries.map((e) => e.lane).filter((l) => Number.isFinite(l) && l >= 0)
+  const sessionLaneMin = selectedSession?.laneMin ?? 1
+  const sessionLaneMax = selectedSession?.laneMax ?? 8
+  const laneMin = isBeach
+    ? 1
+    : (entryLanes.length > 0 ? Math.min(sessionLaneMin, ...entryLanes) : sessionLaneMin)
   // Beach: one row per placeholder number — at least the position limit, and every entry even
   // when a heat holds more than that (the overflow is DNS, but must stay visible to toggle)
   const positionLimit = isBeach ? (selectedEvent?.positionLimit ?? 0) : 0
@@ -588,8 +652,8 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     .flatMap((h) => heatData[h.id] ?? [])
     .filter((e) => e.status !== 'DNS' && e.status !== 'WDR').length
   const laneMax = isBeach
-    ? Math.max(positionLimit, ...entries.map((e) => e.lane), 0)
-    : (selectedSession?.laneMax ?? 8)
+    ? Math.max(positionLimit, ...entryLanes, 0)
+    : (entryLanes.length > 0 ? Math.max(sessionLaneMax, ...entryLanes) : sessionLaneMax)
   const allLanes: Array<{ lane: number; entry: LaneEntry | null }> = []
   for (let l = laneMin; l <= laneMax; l++) {
     const entry = entries.find((e) => e.lane === l) ?? null
@@ -1153,19 +1217,19 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
 
   // Position sheets (beach) are a report too: Rapports tab → "Fiches positions"
 
-  // ── Quantum handlers ───────────────────────────────────────────────────────
+  // ── Timing console handlers (Quantum / Daktronics OmniSport 2000) ──────────
 
-  /** Start time of an event for Quantum's start list (event time, else session time). */
+  /** Start time of an event for the timing console start list (event time, else session time). */
   function quantumDaytime(ev: HeatListEvent): string | undefined {
     const session = sessions.find((s) => s.events.some((e) => e.id === ev.id))
     return ev.scheduledTime || session?.time
   }
 
-  function handleConnectQuantum() {
-    const api = quantumApi()
-    if (!api || !quantumFolder.trim()) return
-    api.configure(quantumFolder.trim())
-    const schedule = heatListEvents
+  function buildTimingSchedule(sessionId?: number | null) {
+    const targetEvents = sessionId != null
+      ? (sessions.find((s) => s.id === sessionId)?.events ?? [])
+      : heatListEvents
+    return targetEvents
       .filter((ev) => !ev.isAdmin)
       .map((ev, i) => ({
         eventId: ev.id,
@@ -1200,12 +1264,84 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           })),
         })),
       }))
-    api.setSchedule(schedule)
+  }
+
+  function handleSelectTimingConsole(next: 'quantum' | 'daktronics') {
+    if (next === timingConsole) return
+    quantumApi()?.stop?.()
+    omnisportApi()?.stop?.()
+    setQuantumConnected(false)
+    setQuantumVersion('')
+    setOmnisportMeetFiles([])
+    setOmnisportMeetFile('')
+    setTimingConsole(next)
+    localStorage.setItem('timing-console-type', next)
+  }
+
+  async function handleConnectTimingConsole() {
+    const schedule = buildTimingSchedule()
+    if (timingConsole === 'quantum') {
+      const api = quantumApi()
+      if (!api || !quantumFolder.trim()) return
+      localStorage.setItem('quantum-folder', quantumFolder.trim())
+      setQuantumConnected(false)
+      api.configure(quantumFolder.trim())
+      api.setSchedule(schedule)
+    } else {
+      const api = omnisportApi()
+      if (!api) return
+      setQuantumConnected(false)
+      setQuantumVersion('')
+      let res: { ok?: boolean; error?: string } | undefined
+      if (omnisportTransport === 'serial') {
+        const serialPath = omnisportSerialPath.trim()
+        if (!serialPath) return
+        localStorage.setItem('omnisport-serial-path', serialPath)
+        res = await api.configure({
+          transport: 'serial',
+          serialPath,
+          baudRate: 9600,
+          meetFile: omnisportMeetFile,
+          firstLane: omnisportFirstLane,
+        })
+      } else {
+        const spec = omnisportHost.trim()
+        if (!spec) return
+        localStorage.setItem('omnisport-host', spec)
+        const m = spec.match(/^([^:]+):(\d+)$/)
+        const host = m ? m[1] : spec
+        const port = m ? parseInt(m[2], 10) : 5001
+        res = await api.configure({
+          transport: 'udp',
+          host,
+          port,
+          listenPort: 5001,
+          meetFile: omnisportMeetFile,
+          firstLane: omnisportFirstLane,
+        })
+      }
+      if (res && res.ok === false) {
+        alert(`Daktronics : ${res.error ?? 'erreur de connexion'}`)
+        return
+      }
+      api.setSchedule(schedule)
+    }
+  }
+
+  async function handleUploadOmnisportSchedule() {
+    const api = omnisportApi()
+    if (!api) return
+    const activeSessionId = selectedSessionId ?? selectedSession?.id ?? sessions[0]?.id ?? null
+    setUploadScheduleState('uploading')
+    const res = await api.uploadSchedule(buildTimingSchedule(activeSessionId))
+    setUploadScheduleState(res?.ok ? 'ok' : 'err')
+    if (!res?.ok) alert(`Daktronics : échec de l'envoi du programme (${res?.error ?? 'erreur'})`)
+    setTimeout(() => setUploadScheduleState('idle'), 2500)
   }
 
   function handleSendToQuantum() {
     if (!selectedPair || !selectedEvent) return
-    const api = quantumApi()
+    const api = timingConsole === 'daktronics' ? omnisportApi() : quantumApi()
     if (!api) return
     const currentEntries = (heatData[selectedHeatId!] ?? []).map((e) => ({
       lane: e.lane,
@@ -1243,7 +1379,8 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     if (!selectedPair || !selectedEvent) return
     fetchPendingRef.current = true
     setFetchQuantumState('pending')
-    quantumApi()?.askResults(selectedEvent.id, selectedPair.heat.id)
+    const api = timingConsole === 'daktronics' ? omnisportApi() : quantumApi()
+    api?.askResults(selectedEvent.id, selectedPair.heat.id)
   }
 
   const heatStatus = () => {
@@ -1493,43 +1630,167 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         </div>
       </div>
 
-      {/* ── Quantum toolbar ── */}
+      {/* ── Timing console toolbar (Quantum / Daktronics OmniSport 2000) ── */}
       <div className="flex items-center h-7 bg-blue-950 border-b border-blue-900 px-2 gap-2 shrink-0 text-blue-100">
-        <span className="text-blue-300 font-mono text-2xs tracking-wider">QUANTUM</span>
+        <select
+          value={timingConsole}
+          onChange={(e) => handleSelectTimingConsole(e.target.value as 'quantum' | 'daktronics')}
+          aria-label="Timing console"
+          className="border border-blue-700 bg-blue-900 text-blue-200 font-mono text-2xs tracking-wider px-1 py-0 uppercase cursor-pointer"
+        >
+          <option value="quantum">QUANTUM</option>
+          <option value="daktronics">DAKTRONICS</option>
+        </select>
         <span
           title={quantumConnected ? quantumVersion : 'Disconnected'}
           className={`w-2 h-2 rounded-full shrink-0 ${quantumConnected ? 'bg-green-400' : 'bg-gray-500'}`}
         />
-        <input
-          className="border border-blue-700 bg-blue-900 text-blue-100 placeholder-blue-500 px-1 py-0 text-xs w-52 font-mono"
-          value={quantumFolder}
-          onChange={(e) => setQuantumFolder(e.target.value)}
-          placeholder="Quantum folder path…"
-          onKeyDown={(e) => { if (e.key === 'Enter') handleConnectQuantum() }}
-        />
+        {timingConsole === 'quantum' ? (
+          <input
+            className="border border-blue-700 bg-blue-900 text-blue-100 placeholder-blue-500 px-1 py-0 text-xs w-52 font-mono"
+            value={quantumFolder}
+            onChange={(e) => setQuantumFolder(e.target.value)}
+            placeholder="Quantum folder path…"
+            onKeyDown={(e) => { if (e.key === 'Enter') handleConnectTimingConsole() }}
+          />
+        ) : (
+          <>
+            <select
+              value={omnisportTransport}
+              onChange={(e) => {
+                const next = e.target.value as 'serial' | 'udp'
+                omnisportApi()?.stop?.()
+                setQuantumConnected(false)
+                setQuantumVersion('')
+                setOmnisportTransport(next)
+                localStorage.setItem('omnisport-transport', next)
+              }}
+              aria-label="Daktronics transport"
+              title="RS-232 / USB-série (9600, 8, Even, 2) ou UDP (port 5001)"
+              className="border border-blue-700 bg-blue-900 text-blue-200 font-mono text-2xs px-1 py-0 cursor-pointer"
+            >
+              <option value="serial">COM</option>
+              <option value="udp">UDP</option>
+            </select>
+            {omnisportTransport === 'serial' ? (
+              <>
+                {serialPorts.length > 0 ? (
+                  <select
+                    value={omnisportSerialPath}
+                    onChange={(e) => setOmnisportSerialPath(e.target.value)}
+                    title="Port série USB-RS232 (9600, 8, Even, 2)"
+                    className="border border-blue-700 bg-blue-900 text-blue-100 px-1 py-0 text-xs font-mono max-w-48"
+                  >
+                    {serialPorts.map((p) => (
+                      <option key={p.path} value={p.path}>
+                        {p.friendlyName ? `${p.path} — ${p.friendlyName}` : p.path}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    className="border border-blue-700 bg-blue-900 text-blue-100 placeholder-blue-500 px-1 py-0 text-xs w-24 font-mono"
+                    value={omnisportSerialPath}
+                    onChange={(e) => setOmnisportSerialPath(e.target.value)}
+                    placeholder="COM3"
+                    title="Port série (9600, 8, Even, 2)"
+                    onKeyDown={(e) => { if (e.key === 'Enter') handleConnectTimingConsole() }}
+                  />
+                )}
+                <button
+                  onClick={refreshSerialPorts}
+                  title="Actualiser la liste des ports COM"
+                  className="border border-blue-700 bg-blue-900 hover:bg-blue-800 px-1 py-0 text-xs"
+                >
+                  ↻
+                </button>
+              </>
+            ) : (
+              <input
+                className="border border-blue-700 bg-blue-900 text-blue-100 placeholder-blue-500 px-1 py-0 text-xs w-36 font-mono"
+                value={omnisportHost}
+                onChange={(e) => setOmnisportHost(e.target.value)}
+                placeholder="192.168.0.55"
+                title="Adresse IP de l'OmniSport 2000 (port UDP 5001 par défaut, ou IP:port pour le simulateur)"
+                onKeyDown={(e) => { if (e.key === 'Enter') handleConnectTimingConsole() }}
+              />
+            )}
+            <select
+              value={omnisportFirstLane}
+              onChange={(e) => {
+                const next: 0 | 1 = e.target.value === '0' ? 0 : 1
+                setOmnisportFirstLane(next)
+                localStorage.setItem('omnisport-first-lane', String(next))
+                omnisportApi()?.setFirstLane?.(next)
+              }}
+              aria-label="Daktronics first lane"
+              title="1er couloir physique de la console OmniSport (L1 = bassin 1–8 / 1–10, L0 = bassin 0–9). Indépendant des couloirs utilisés pour générer les séries (ex. 2–7)."
+              className="border border-blue-700 bg-blue-900 text-blue-200 font-mono text-2xs px-1 py-0 cursor-pointer"
+            >
+              <option value={1}>L1</option>
+              <option value={0}>L0</option>
+            </select>
+          </>
+        )}
         <button
-          onClick={handleConnectQuantum}
+          onClick={handleConnectTimingConsole}
           className="border border-blue-600 bg-blue-800 hover:bg-blue-700 px-2 py-0 text-xs"
         >
           Connect
         </button>
+        {timingConsole === 'daktronics' && omnisportMeetFiles.length > 0 && (
+          <select
+            value={omnisportMeetFile}
+            onChange={(e) => {
+              setOmnisportMeetFile(e.target.value)
+              omnisportApi()?.setMeetFile(e.target.value)
+            }}
+            title="Fichier de compétition actif sur l'OmniSport 2000"
+            className="border border-blue-700 bg-blue-900 text-blue-100 px-1 py-0 text-xs font-mono"
+          >
+            <option value="">CURRFILE</option>
+            {omnisportMeetFiles.map((f) => (
+              <option key={f.raw} value={f.raw}>{f.label}</option>
+            ))}
+          </select>
+        )}
         <div className="w-px h-4 bg-blue-700 mx-1" />
+        {timingConsole === 'daktronics' && (
+          <button
+            onClick={handleUploadOmnisportSchedule}
+            disabled={!quantumConnected || uploadScheduleState === 'uploading'}
+            title="Envoyer la liste complète des épreuves à l'OmniSport 2000 (cmd 206)"
+            className={`border px-2 py-0 text-xs font-medium disabled:opacity-40 disabled:cursor-default transition-colors ${
+              uploadScheduleState === 'ok'
+                ? 'border-green-500 bg-green-700 text-white'
+                : uploadScheduleState === 'err'
+                  ? 'border-red-500 bg-red-700 text-white'
+                  : 'border-blue-600 bg-blue-800 hover:bg-blue-700'
+            }`}
+          >
+            {uploadScheduleState === 'uploading' ? '…' : '↑ Prog.'}
+          </button>
+        )}
         <button
           onClick={handleSendToQuantum}
           disabled={!selectedPair || !quantumConnected || isSelectedHeatValidated}
-          title="Envoyer/activer cette série dans Quantum (utile après avoir modifié les couloirs/athlètes ou pour sauter directement à cette série)"
+          title={timingConsole === 'daktronics'
+            ? "Envoyer la liste de départ de cette série à l'OmniSport 2000 (cmd 004)"
+            : "Envoyer/activer cette série dans Quantum (utile après avoir modifié les couloirs/athlètes ou pour sauter directement à cette série)"}
           className={`border px-2 py-0 text-xs font-medium disabled:opacity-40 disabled:cursor-default transition-colors ${
             sendQuantumState === 'sent'
               ? 'border-green-500 bg-green-700 text-white'
               : 'border-blue-600 bg-blue-800 hover:bg-blue-700'
           }`}
         >
-          → Quantum
+          → {timingConsole === 'daktronics' ? 'Daktronics' : 'Quantum'}
         </button>
         <button
           onClick={handleFetchFromQuantum}
           disabled={!selectedPair || !quantumConnected || isSelectedHeatValidated}
-          title="Récupérer les résultats de cette série dans Quantum (aussi automatique quand la série devient officielle dans Quantum)"
+          title={timingConsole === 'daktronics'
+            ? "Récupérer les temps, temps de passage, doublages et réactions de cette série depuis l'OmniSport 2000"
+            : "Récupérer les résultats de cette série dans Quantum (aussi automatique quand la série devient officielle dans Quantum)"}
           className={`border px-2 py-0 text-xs font-medium disabled:opacity-40 disabled:cursor-default transition-colors ${
             fetchQuantumState === 'changed'
               ? 'border-green-500 bg-green-700 text-white'
@@ -1542,11 +1803,13 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                     : 'border-blue-600 bg-blue-800 hover:bg-blue-700'
           }`}
         >
-          ← Quantum
+          ← {timingConsole === 'daktronics' ? 'Daktronics' : 'Quantum'}
         </button>
         <label
           className="flex items-center gap-1 text-xs text-blue-200 cursor-pointer select-none ml-1"
-          title="Ouvrir automatiquement la série chargée dans Quantum"
+          title={timingConsole === 'daktronics'
+            ? "Ouvrir automatiquement la série sélectionnée sur l'OmniSport 2000 (cmd 171)"
+            : "Ouvrir automatiquement la série chargée dans Quantum"}
         >
           <input
             type="checkbox"

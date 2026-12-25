@@ -31,6 +31,7 @@ import { tmpdir } from 'os'
 app.setName(app.isPackaged ? 'SauvetageMeet' : 'SauvetageMeet-Dev')
 
 import { QuantumBridge, type ActiveHeat, type ScheduleEvent } from './quantum'
+import { OmnisportBridge, listSerialPorts, type OmnisportConfig } from './omnisport'
 import { initSecretStore } from './secretStore'
 import { assignLateBeachNumber } from './beachNumber'
 import { resolveMatchingAge, getSeasonYear } from './ageGroupRules'
@@ -108,6 +109,7 @@ import { livePush } from './livePush'
 import { isAgeCodeAllowedOnTeam, wouldMissNativeAnchor, requiredNativeCount } from '@shared/logic/relayRules'
 
 let quantum: QuantumBridge | null = null
+let omnisport: OmnisportBridge | null = null
 
 // ── DSQ code seeding ──────────────────────────────────────────────────────────
 
@@ -169,7 +171,13 @@ function seedDsqCodes(db: ReturnType<typeof getLocalDb>, meetType: string, lang:
 // ── Quantum IPC ───────────────────────────────────────────────────────────────
 
 ipcMain.handle('quantum:configure', (_event, folder: string) => {
+  omnisport?.stop()
   quantum?.configure(folder)
+  return { ok: true }
+})
+
+ipcMain.handle('quantum:stop', () => {
+  quantum?.stop()
   return { ok: true }
 })
 
@@ -185,6 +193,62 @@ ipcMain.handle('quantum:set-schedule', (_event, events: ScheduleEvent[]) => {
 
 ipcMain.handle('quantum:ask-results', (_event, eventId: number, heatId: number) => {
   quantum?.askResults(eventId, heatId)
+  return { ok: true }
+})
+
+// ── Daktronics OmniSport 2000 IPC ─────────────────────────────────────────────
+
+ipcMain.handle('omnisport:list-serial-ports', async () => {
+  return await listSerialPorts()
+})
+
+ipcMain.handle('omnisport:configure', async (_event, opts: OmnisportConfig) => {
+  quantum?.stop()
+  if (!omnisport) return { ok: false, error: 'Bridge not ready' }
+  try {
+    return await omnisport.configure(opts)
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+})
+
+ipcMain.handle('omnisport:stop', () => {
+  omnisport?.stop()
+  return { ok: true }
+})
+
+ipcMain.handle('omnisport:set-meet-file', (_event, meetFile: string) => {
+  omnisport?.setMeetFile(meetFile)
+  return { ok: true }
+})
+
+ipcMain.handle('omnisport:set-first-lane', (_event, firstLane: number) => {
+  omnisport?.setFirstLane(firstLane)
+  return { ok: true }
+})
+
+ipcMain.handle('omnisport:refresh-meet-files', () => {
+  omnisport?.refreshMeetFiles()
+  return { ok: true }
+})
+
+ipcMain.handle('omnisport:activate-heat', (_event, data: ActiveHeat) => {
+  omnisport?.setActiveHeat(data)
+  return { ok: true }
+})
+
+ipcMain.handle('omnisport:set-schedule', (_event, events: ScheduleEvent[]) => {
+  omnisport?.setSchedule(events)
+  return { ok: true }
+})
+
+ipcMain.handle('omnisport:upload-schedule', async (_event, events?: ScheduleEvent[]) => {
+  if (!omnisport) return { ok: false, error: 'Bridge not ready' }
+  return await omnisport.uploadSchedule(events)
+})
+
+ipcMain.handle('omnisport:ask-results', (_event, eventId: number, heatId: number) => {
+  omnisport?.askResults(eventId, heatId)
   return { ok: true }
 })
 
@@ -2318,6 +2382,7 @@ function createWindow(): void {
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
     quantum = new QuantumBridge(mainWindow.webContents)
+    omnisport = new OmnisportBridge(mainWindow.webContents)
   })
 
   // On Windows, a focus() called right after show() can lose a race against
@@ -2450,6 +2515,8 @@ function createWindow(): void {
   mainWindow.on('closed', () => {
     quantum?.destroy()
     quantum = null
+    omnisport?.destroy()
+    omnisport = null
   })
 
   // F12 opens/closes dev tools in development
