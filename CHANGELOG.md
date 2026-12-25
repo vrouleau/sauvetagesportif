@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.8.0] - 2026-12-25
+
+### 🐛 Bug Fixes
+
+- quote camelCase SQL aliases for PostgreSQL compatibility (`0382e51`)
+- preserve Splash bsglobal keys on SMB restore (`cd3b03c`)
+
+### Other
+
+- Add Daktronics OmniSport 2000 bridge (Serial COM & UDP), emulator, and UI selector (#230) (`f152775`)
+- Block editing or clearing effective time once event is official (`dccbb80`)
+- Migrate Podman systemd setup to Quadlets and add GCP upload script (`5a70c57`)
+
 ## [0.7.11] - 2026-12-22
 
 ### 🐛 Bug Fixes
