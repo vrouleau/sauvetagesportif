@@ -107,10 +107,9 @@ buttons); command handling read from QuantumSW.exe (`LSTSplashRead.AddOneElem`).
   hobbyists have published "decoding" writeups to work out the actual wire
   format, implying the public docs cover configuration but not a complete
   low-level spec.
-- **Reverse-engineered spec**: The full wire protocol (`SKORLED SWC - V1`,
+- **Protocol spec**: The wire protocol (`SKORLED SWC - V1`,
   both RS-232 `9600,8,Even,2` and UDP port `5001`, framing, checksum, and
-  all commands `004`/`100..184`/`200..209`/`900..902`) has been disassembled
-  from Splash `Meet.exe` and documented in
+  all commands `004`/`100..184`/`200..209`/`900..902`) is documented in
   `docs/DAKTRONICS_OMNISPORT_2000_PROTOCOL.md` (pending live console verification).
 - Conclusion: more tractable than Quantum if ever needed, but still not a
   clean public API — same "not worth building against" call for now.

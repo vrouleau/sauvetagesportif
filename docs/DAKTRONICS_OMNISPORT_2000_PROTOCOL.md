@@ -1,10 +1,9 @@
 # Daktronics OmniSport 2000 Protocol Specification
 
-Reverse-engineered from Splash Meet Manager (`Meet.exe`, Delphi unit `timingSystemDaktronics`, `VA 0x240020c–0x2404fb0`).
-Daktronics' internal identifier for this protocol is **`SKORLED SWC - V1`** (Swimming Controller V1).
+Wire protocol specification for the Daktronics OmniSport 2000 timing console (`SKORLED SWC - V1`, Swimming Controller V1).
 
 > [!NOTE]
-> Derived statically from `Meet.exe` disassembly (`TTOmnisport2000Messages`, `TTOmnisport2000MessagesCom`, `TTOmnisport2000MessagesUdp`, `TTimingSystemOmnisport2000`) and **verified end-to-end against real Splash Meet Manager** over UDP using `npm run sim:omnisport:splash` (`200`→`100`, `207`→`170`, `206`→`900`, `171`→`004`, `202`→`101..102`, `204`→`167..169`, `209`→`181`). Not yet tested against a physical OmniSport 2000 console.
+> **Verified end-to-end against Splash Meet Manager** over UDP using `npm run sim:omnisport:splash` (`200`→`100`, `207`→`170`, `206`→`900`, `171`→`004`, `202`→`101..102`, `204`→`167..169`, `209`→`181`). Not yet tested against a physical OmniSport 2000 console.
 
 ---
 
@@ -12,14 +11,14 @@ Daktronics' internal identifier for this protocol is **`SKORLED SWC - V1`** (Swi
 
 Both transports carry the **exact same framed packet** (`0x16` … `0x17`).
 
-| Transport | Class in Splash | Configuration |
-|---|---|---|
-| **RS-232 Serial (COM)** | `TTOmnisport2000MessagesCom` | Default **`9600, 8, Even, 2`** (`COM1:9600,8,Even,2`). Frame read timeout: **600 ms** (`0x258`). |
-| **UDP** | `TTOmnisport2000MessagesUdp` | Destination IP = console IP, destination port = **UDP `5001`** (`0x1389`), local listen port = **UDP `5001`**. One complete `SYN`…`ETB` frame per datagram. |
+| Transport | Configuration |
+|---|---|
+| **RS-232 Serial (COM)** | Default **`9600, 8, Even, 2`** (`COM1:9600,8,Even,2`). Frame read timeout: **600 ms**. |
+| **UDP** | Destination IP = console IP, destination port = **UDP `5001`**, local listen port = **UDP `5001`**. One complete `SYN`…`ETB` frame per datagram. |
 
-Polling / queue flush loop (`TTOmnisport2000Messages`):
-- Background worker runs every **200 ms** (`0xc8`): flushes all queued outbound packets, then checks for incoming packets (every **200 ms** while receiving, backing off to **1000 ms** when idle).
-- Synchronous request timeout (`WaitForResponse` at `0x240484c`): **25 seconds** (`0x19`).
+Polling / queue flush timing:
+- Background worker runs every **200 ms**: flushes all queued outbound packets, then checks for incoming packets (every **200 ms** while receiving, backing off to **1000 ms** when idle).
+- Synchronous request timeout: **25 seconds**.
 
 ---
 
@@ -46,10 +45,10 @@ Every packet in both directions uses single-byte ASCII/Windows-1252 encoding:
 | `checksum` | 2 | `(sum of all bytes from dir through EOT, inclusive) & 0xFF`, formatted as **2 uppercase ASCII hex digits** (e.g. `"A3"`). |
 | `ETB` | 1 | `0x17` — frame end delimiter |
 
-Validation on receive (`0x2401564`):
+Validation on receive:
 1. Strip leading `SYN` (`0x16`) and trailing `ETB` (`0x17`).
 2. Require length ≥ 15 bytes and `buf[8] == 0x01` (`SOH`).
-3. Verify last 2 bytes equal `CalcChecksum(buf[0..len-2])`; drop frame on mismatch.
+3. Verify last 2 bytes equal the 2-digit uppercase hex checksum of `buf[0..len-2]`; drop frame on mismatch.
 4. Remove `buf[1..8]` (`"0000000\x01"`) and trailing `0x04` (`EOT`), leaving `<dir:1><cmd:3><payload>`.
 
 ### Example: Ping Reply (`cmd = 902`, empty payload)
@@ -64,7 +63,7 @@ Validation on receive (`0x2401564`):
 | `dir` | `cmd` | Payload | Purpose |
 |---|---|---|---|
 | `'0'` | **`004`** | Heat start-list packet (§5.2) | Send active heat header & 10 lane entries (sent when console sends `171` with status `'1'`) |
-| `'0'` | **`200`** | *(empty)* | Initial query on connect (`DoOpen`); console replies with `100` |
+| `'0'` | **`200`** | *(empty)* | Initial query on connect; console replies with `100` |
 | `'0'` | **`201`** | `<file:10><race:4>` | Request **primary times / splits / DQ** by 4-digit race number (`%.4d`) |
 | `'0'` | **`202`** | `<file:10><eventKey:7>` | Request **primary times / splits / DQ** by event/heat key (`%.3d%s%.2d%s`) |
 | `'0'` | **`203`** | `<file:10><race:4>` | Request **backup button times (B1–B3)** by race number |
@@ -80,8 +79,8 @@ Validation on receive (`0x2401564`):
 - **`<file:10>`**: Either a 10-char filename returned by `170` (format `MMddyyHHmm`), or `"CURRFILE  "` (10 chars with 2 trailing spaces) for the active meet file.
 - **`<eventKey:7>`**: `Format('%.3d%s%.2d%s', [eventNum, roundSub, clamp(heatNum, 0, 99), roundChar])` (see lookup tables in §6).
 
-### Result Fetch Sequence (`GetResults` at `0x2402bf0`)
-When pulling results for a heat (or race number), Splash executes three sequential request/wait cycles (25 s timeout each), stopping early on error/timeout:
+### Result Fetch Sequence
+When pulling results for a heat (or race number), the meet manager executes three sequential request/wait cycles (25 s timeout each), stopping early on error/timeout:
 1. Send **`201`** (race) or **`202`** (event/heat) → wait for `101..166` packets (or `900` error `"04"` / `"05"`).
 2. Send **`203`** (race) or **`204`** (event/heat) → wait for `167..169` packets.
 3. Send **`208`** (race) or **`209`** (event/heat) → wait for `181..184` packets.
@@ -94,7 +93,7 @@ All character positions below are **1-based** into `payload` (after stripping `<
 
 | `cmd` | Meaning | Payload Layout |
 |---|---|---|
-| **`100`** | Console status / active meet | `payload[3..42]` (40 chars, trimmed). On first receipt after connect, Splash sends `207` to fetch meet filenames. |
+| **`100`** | Console status / active meet | `payload[3..42]` (40 chars, trimmed). On first receipt after connect, the meet manager sends `207` to fetch meet filenames. |
 | **`101..166`** | **Primary touchpad / split times & DQ** (`splitIdx = cmd - 100`, 1..66) | **24-char header** + `N` × **10-char lane records** (`N = (len - 24) / 10`):<br>• `payload[1..3]`: final `cmd` number in this series (when `int(payload[1..3]) == cmd`, transfer is complete → `"OK"`).<br>• `payload[14..17]` (4 chars): race number.<br>• `payload[18..24]` (7 chars): event/heat key.<br>• Lane `i = 1..N` starts at `15 + 10*i` (lane 1 at char 25):<br>  – `[0..7]` (8 chars): time (`MM:SS.cc` / `SS.cc`)<br>  – `[8]` (1 char): separator/unused<br>  – `[9]` (1 char, pos `24 + 10*i`): `'D'` = DQ, anything else = normal. |
 | **`167..169`** | **Backup button times** (`btnIdx = cmd - 166`, 1..3 = B1..B3) | **24-char header** (same completion/race/eventKey fields as `101..166`) + `N` × **9-char lane records** (`N = (len - 24) / 9`):<br>• Lane `i = 1..N` starts at `16 + 9*i` (lane 1 at char 25):<br>  – `[0..7]` (8 chars): backup time<br>  – `[8]` (1 char): separator/unused. |
 | **`170`** | **Meet filename list** (reply to `207`) | `payload[1..2]`: 2-digit file count `N`.<br>Followed by `N` × **10-char filenames** at `payload[10*i - 7 .. 10*i + 2]` (`i = 1..N`).<br>Filenames are `MMddyyHHmm` (displayed as `YYYY-MM-DD - HH:MM`); `"CURRFILE"` is ignored. |
@@ -107,9 +106,9 @@ All character positions below are **1-based** into `payload` (after stripping `<
 
 ## 5. Outbound Payload Formats
 
-### 5.1 Event Schedule Upload — Command `206` (`0x2403ac0`, `0x24037b4`)
+### 5.1 Event Schedule Upload — Command `206`
 
-Sent with `dir = '1'`, `cmd = 206` in batches of up to **50 events** (`0x32`):
+Sent with `dir = '1'`, `cmd = 206` in batches of up to **50 events**:
 ```text
 <firstEventIndex:3 (1-based)><batchCount:3><eventRec_1><eventRec_2>...
 ```
@@ -129,7 +128,7 @@ Each event record is **30 chars** (`"%.3d%s%s%.4d%s%s%s00%s0"`):
 | 21 | 8 | `"MM:SS.cc"` | Record time (default `"00:00.00"`) |
 | 29 | 1 | `"0"` | Literal `"0"` |
 
-### 5.2 Heat Start List — Command `004` (`0x2404174`)
+### 5.2 Heat Start List — Command `004`
 
 Sent with `dir = '0'`, `cmd = 004` in response to inbound `171` (`payload[8] == '1'`). All text fields are right-padded/truncated with ASCII spaces (and optionally uppercased).
 
@@ -163,11 +162,11 @@ At the Gatineau competition running Splash Meet Manager with an OmniSport 2000 i
 
 ---
 
-## 6. Code Lookup Tables (from `Meet.exe` `.data`)
+## 6. Code Lookup Tables
 
-### 6.1 Round Codes (`0x2c1da2c` & `0x2c1da78`)
+### 6.1 Round Codes
 
-| Splash Round Index | `roundSub` (1 char) | `roundChar` (1 char) | Typical Meaning |
+| Round Index | `roundSub` (1 char) | `roundChar` (1 char) | Typical Meaning |
 |---|---|---|---|
 | 0, 1 | `' '` | `' '` | Timed final / none |
 | 2 | `' '` | `'P'` | Prelim |
@@ -182,18 +181,18 @@ At the Gatineau competition running Splash Meet Manager with an OmniSport 2000 i
 | 11 | `'B'` | `' '` | Final B |
 | 12..18 | `' '` | `' '` | Other |
 
-### 6.2 Gender Codes (`0x2c1dac4`)
+### 6.2 Gender Codes
 
-| Splash Gender | Code |
+| Gender | Code |
 |---|---|
 | 0 (All / Unknown) | `"00"` |
 | 1 (Male) | `"04"` |
 | 2 (Female) | `"03"` |
 | 3 (Mixed) | `"05"` |
 
-### 6.3 Stroke / Relay Codes (`0x2c1dad4`)
+### 6.3 Stroke / Relay Codes
 
-| Splash Stroke | Individual (`relay=0`) | Relay (`relay=1`) |
+| Stroke | Individual (`relay=0`) | Relay (`relay=1`) |
 |---|---|---|
 | 0 (Unknown) | `"00"` | `"00"` |
 | 1 (Freestyle) | `"01"` | `"06"` |
@@ -207,7 +206,7 @@ At the Gatineau competition running Splash Meet Manager with an OmniSport 2000 i
 
 ## 7. Splash Built-in Debug Log
 
-Splash reads the setting `Geologix` → `Omnisport2000LogFile` (`0x2402b74` / `0x2402b94`) and logs every exchanged message (stripped of `SYN`/`0000000`/`SOH`/`EOT`/checksum/`ETB`) prefixed with `"OS2000 %s"` (inbound) and `"SPLASH %s"` (outbound). This can be used at a meet with a real OmniSport 2000 console to capture ground-truth traces against this spec.
+Splash supports a `Geologix` → `Omnisport2000LogFile` setting that logs every exchanged message (stripped of `SYN`/`0000000`/`SOH`/`EOT`/checksum/`ETB`) prefixed with `"OS2000 %s"` (inbound) and `"SPLASH %s"` (outbound). This can be used at a meet with a real OmniSport 2000 console to capture ground-truth traces against this spec.
 
 ---
 

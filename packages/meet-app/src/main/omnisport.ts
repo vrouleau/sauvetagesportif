@@ -72,7 +72,7 @@ export interface OmnisportConfig {
   listenPort?: number
   /** 10-char meet filename from cmd 170, or empty / "CURRFILE  " for active file. */
   meetFile?: string
-  /** Convert start-list text to uppercase (Splash ChkOs2000AllUpperCase). */
+  /** Convert start-list text to uppercase. */
   uppercase?: boolean
   /**
    * Physical first lane number wired to slot 1 on the OmniSport console (1 for 1–8 / 1–10 pools, 0 for 0–9 pools).
@@ -155,7 +155,7 @@ export interface OmnisportMeetFile {
   label: string
 }
 
-// ── Lookup tables (from Meet.exe timingSystemDaktronics .data) ───────────────
+// ── Protocol code lookup tables ──────────────────────────────────────────────
 
 function roundCodes(round?: string): { sub: string; char: string } {
   switch ((round ?? '').toUpperCase()) {
