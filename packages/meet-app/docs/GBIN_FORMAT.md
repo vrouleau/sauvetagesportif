@@ -7,7 +7,7 @@ The GBIN format is the binary serialization used inside Splash Meet Manager `.sm
 - `geologix.ini` — metadata (app version, record counts, meet GUID)
 - `TABLENAME-0001.gbin` — one file per database table with binary-encoded rows
 
-This document describes the GBIN binary encoding as reverse-engineered from Splash Meet Manager 11.x backups.
+This document describes the GBIN binary encoding used in Splash Meet Manager 11.x backup files.
 
 ---
 
@@ -319,5 +319,5 @@ Common values:
 
 ## Version History
 
-- **2026-05-20**: Initial reverse-engineering from Splash Meet Manager 11.84272 backups. Discovered null disambiguation flag mechanism for I, D, F types.
+- **2026-05-20**: Initial format specification from Splash Meet Manager 11.84272 backups. Documented null disambiguation flag mechanism for I, D, F types.
 - **2026-11-20**: Splash Meet Manager 11.85709 — new `G;36` GUID type; new `SYNCMODIFIED;I;32`/`ISDIRTY;S;1` on the sync-tracked tables, `STARTTIMEEFF`/`OFFICIALAT`/`REVISED` (`D;32`) on `SWIMEVENT`. Header `Version=11.85709`, `BSDB_DDL_VERSION_APPLICATION=20260901`.
