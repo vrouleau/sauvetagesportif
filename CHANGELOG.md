@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.8.1] - 2026-12-28
+
+### 🐛 Bug Fixes
+
+- scale relay distance by relayCount in OmniSport bridge (`27e2cd8`)
+
+### 📝 Documentation
+
+- remove Splash reverse-engineering and Delphi unit references (#231) (`08a5e28`)
+
+### 🔧 Chores
+
+- Bump the pip-minor-patch group (#235) (`b1b1cd7`)
+- Bump the npm-minor-patch group with 2 updates (#234) (`cb76f37`)
+- Update hypothesis requirement (#233) (`8295380`)
+- Bump the frontend-minor-patch group (#232) (`99c9ff4`)
+
 ## [0.8.0] - 2026-12-25
 
 ### 🐛 Bug Fixes
