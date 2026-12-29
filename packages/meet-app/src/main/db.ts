@@ -1647,8 +1647,8 @@ export async function saveBackupTimes(
   kind: 'swimresult' | 'relay',
   id: number,
   times: Array<string | null | undefined>,
-  padTime?: string | null,
   injectedDb?: ReturnType<typeof getLocalDb>,
+  padTime?: string | null,
 ): Promise<void> {
   const db = injectedDb ?? getLocalDb()
   if (kind === 'relay') assertRelayNotValidated(db, id)

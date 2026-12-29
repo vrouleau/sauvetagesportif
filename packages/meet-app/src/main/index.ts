@@ -298,7 +298,7 @@ ipcMain.handle('db:save-backup-times', (
   id: number,
   times: Array<string | null | undefined>,
   padTime?: string | null,
-) => saveBackupTimes(kind, id, times, padTime))
+) => saveBackupTimes(kind, id, times, undefined, padTime))
 
 ipcMain.handle('db:save-relay-result', (
   _event,
