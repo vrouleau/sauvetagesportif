@@ -109,6 +109,10 @@ export interface OmnisportSimOptions {
   title?: string
   /** Meet files returned in cmd 170 (10-char MMddyyHHmm strings). */
   meetFiles?: string[]
+  /** Probability (0..1) of simulating a ~3s late touchpad per lane (default 0.05). */
+  latePadRate?: number
+  /** Probability (0..1) of simulating a closed/DNS lane per occupied lane (default 0.05). */
+  dnsRate?: number
   /** Log raw packet payloads for protocol inspection. */
   verbose?: boolean
   /** Optional log callback for CLI display. */
@@ -298,6 +302,8 @@ export class OmnisportSimulator {
       poolLength: options.poolLength === 25 ? 25 : 50,
       title: options.title ?? 'OMNISPORT 2000 SIMULATOR',
       meetFiles: options.meetFiles ?? ['CURRFILE  ', '1224260900', '1224261330'],
+      latePadRate: options.latePadRate ?? 0.05,
+      dnsRate: options.dnsRate ?? 0.05,
       verbose: options.verbose ?? false,
       onLog: options.onLog,
     }
@@ -444,21 +450,35 @@ export class OmnisportSimulator {
 
     for (const slot of laneNumbers) {
       if (slot < 1 || slot > laneCount) continue
+      // Simulate a closed lane (DNS on console) 5% of the time: omit all times/splits/backups
+      if (opts.dqLane !== slot && this.opts.dnsRate > 0 && Math.random() < this.opts.dnsRate) {
+        this.opts.onLog?.(`[Sim] Closed lane (DNS) on ${eventKey} lane ${slot}`)
+        continue
+      }
       const seed = opts.seedTimesBySlot?.[slot]
       const finalSecs = seed && seed > 0
         ? Math.max(5, seed + (((slot * 7) % 5) - 2) * 0.18)
         : defaultBase + ((slot * 1.37) % 6.5)
 
+      // Simulate a late touchpad (~3s late, 5% of the time) while backup buttons record the true finish
+      const latePadDelay = this.opts.latePadRate > 0 && Math.random() < this.opts.latePadRate
+        ? 2.5 + Math.random() * 1.0
+        : 0
+      const padSecs = finalSecs + latePadDelay
+      if (latePadDelay > 0) {
+        this.opts.onLog?.(`[Sim] Late touchpad on ${eventKey} lane ${slot}: pad=${fmt(padSecs)} vs true=${fmt(finalSecs)} (+${latePadDelay.toFixed(2)}s)`)
+      }
+
       const splits: string[] = []
       if (numSplits === 1) {
-        splits.push(fmt(finalSecs))
+        splits.push(fmt(padSecs))
       } else {
         for (let s = 1; s < numSplits; s++) {
           // Slightly faster opening splits, realistic cumulative progression
           const ratio = (s / numSplits) * (0.96 + 0.04 * (s / numSplits))
           splits.push(fmt(finalSecs * ratio))
         }
-        splits.push(fmt(finalSecs))
+        splits.push(fmt(padSecs))
       }
 
       lanes[slot] = {

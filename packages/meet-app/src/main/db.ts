@@ -1647,6 +1647,7 @@ export async function saveBackupTimes(
   kind: 'swimresult' | 'relay',
   id: number,
   times: Array<string | null | undefined>,
+  padTime?: string | null,
   injectedDb?: ReturnType<typeof getLocalDb>,
 ): Promise<void> {
   const db = injectedDb ?? getLocalDb()
@@ -1654,9 +1655,16 @@ export async function saveBackupTimes(
   else assertHeatNotValidated(db, id)
   const ms = [0, 1, 2].map((i) => displayToMs(times[i] ?? null) || null)
   const table = kind === 'relay' ? 'relay' : 'swimresult'
-  db.prepare(
-    `UPDATE ${table} SET backuptime1=?, backuptime2=?, backuptime3=? WHERE ${table}id=?`
-  ).run(ms[0], ms[1], ms[2], id)
+  if (padTime !== undefined) {
+    const padMs = displayToMs(padTime ?? null) || null
+    db.prepare(
+      `UPDATE ${table} SET backuptime1=?, backuptime2=?, backuptime3=?, padtime=? WHERE ${table}id=?`
+    ).run(ms[0], ms[1], ms[2], padMs, id)
+  } else {
+    db.prepare(
+      `UPDATE ${table} SET backuptime1=?, backuptime2=?, backuptime3=? WHERE ${table}id=?`
+    ).run(ms[0], ms[1], ms[2], id)
+  }
 }
 
 export async function saveRelayResult(

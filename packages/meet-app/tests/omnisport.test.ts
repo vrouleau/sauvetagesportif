@@ -269,7 +269,7 @@ describe('OmnisportBridge <-> OmnisportSimulator UDP integration', () => {
 
   it('connects, fetches meet files, uploads schedule, handles heat request 171->004, and pulls full results', async () => {
     const { webContents, waitFor } = makeMockWebContents()
-    sim = new OmnisportSimulator({ listenPort: 0 })
+    sim = new OmnisportSimulator({ listenPort: 0, dnsRate: 0, latePadRate: 0 })
     const { port: simPort } = await sim.start()
 
     bridge = new OmnisportBridge(webContents as never)
@@ -344,7 +344,7 @@ describe('OmnisportBridge <-> OmnisportSimulator UDP integration', () => {
 
   it('reports HEAT NOT FOUND on cmd 900 status 05 and replies 902 to ping 901', async () => {
     const { webContents, waitFor } = makeMockWebContents()
-    sim = new OmnisportSimulator({ listenPort: 0 })
+    sim = new OmnisportSimulator({ listenPort: 0, dnsRate: 0, latePadRate: 0 })
     const { port: simPort } = await sim.start()
 
     bridge = new OmnisportBridge(webContents as never)
@@ -368,7 +368,7 @@ describe('OmnisportBridge <-> OmnisportSimulator UDP integration', () => {
 
   it('maps results accurately with outer lanes empty (lanes 2..7) and supports live setFirstLane(0)', async () => {
     const { webContents, events, waitFor } = makeMockWebContents()
-    sim = new OmnisportSimulator({ listenPort: 0 })
+    sim = new OmnisportSimulator({ listenPort: 0, dnsRate: 0, latePadRate: 0 })
     const { port: simPort } = await sim.start()
 
     bridge = new OmnisportBridge(webContents as never)
@@ -417,7 +417,7 @@ describe('OmnisportBridge <-> OmnisportSimulator UDP integration', () => {
 
   it('emulator tracks uploaded schedule and sends results ONLY for occupied lanes (including auto-fetch via cmd 171)', async () => {
     const { webContents, events, waitFor } = makeMockWebContents()
-    sim = new OmnisportSimulator({ listenPort: 0 })
+    sim = new OmnisportSimulator({ listenPort: 0, dnsRate: 0, latePadRate: 0 })
     const { port: simPort } = await sim.start()
 
     const multiSchedule: ScheduleEvent[] = [
@@ -492,7 +492,7 @@ describe('OmnisportBridge <-> OmnisportSimulator UDP integration', () => {
 
   it('emulator honors positional slots for 0-based pools, refreshes on updated cmd 004, and truncates beyond fixed laneCount', async () => {
     const { webContents, events, waitFor } = makeMockWebContents()
-    sim = new OmnisportSimulator({ listenPort: 0 })
+    sim = new OmnisportSimulator({ listenPort: 0, dnsRate: 0, latePadRate: 0 })
     const { port: simPort } = await sim.start()
 
     bridge = new OmnisportBridge(webContents as never)
@@ -550,7 +550,7 @@ describe('OmnisportBridge <-> OmnisportSimulator UDP integration', () => {
 
   it('scales relay per-leg distance by relayCount (4x50m -> 200m) across schedule, start list, and 4 splits', async () => {
     const { webContents, waitFor } = makeMockWebContents()
-    sim = new OmnisportSimulator({ listenPort: 0, poolLength: 50 })
+    sim = new OmnisportSimulator({ listenPort: 0, poolLength: 50, dnsRate: 0, latePadRate: 0 })
     const { port: simPort } = await sim.start()
 
     const relaySchedule: ScheduleEvent[] = [{

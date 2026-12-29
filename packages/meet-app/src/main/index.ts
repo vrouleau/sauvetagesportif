@@ -297,7 +297,8 @@ ipcMain.handle('db:save-backup-times', (
   kind: 'swimresult' | 'relay',
   id: number,
   times: Array<string | null | undefined>,
-) => saveBackupTimes(kind, id, times))
+  padTime?: string | null,
+) => saveBackupTimes(kind, id, times, padTime))
 
 ipcMain.handle('db:save-relay-result', (
   _event,

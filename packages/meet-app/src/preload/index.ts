@@ -150,8 +150,8 @@ const api = {
       splits: Record<number, string> | undefined,
       dsqItemId?: number | null,
     ) => ipcRenderer.invoke('db:save-relay-result', relayId, finalTime, reactionTimeSecs, status, splits, dsqItemId),
-    saveBackupTimes: (kind: 'swimresult' | 'relay', id: number, times: Array<string | null | undefined>) =>
-      ipcRenderer.invoke('db:save-backup-times', kind, id, times),
+    saveBackupTimes: (kind: 'swimresult' | 'relay', id: number, times: Array<string | null | undefined>, padTime?: string | null) =>
+      ipcRenderer.invoke('db:save-backup-times', kind, id, times, padTime),
     createSession: (name: string, number: number) =>
       ipcRenderer.invoke('db:create-session', name, number),
     updateSession: (sessionId: number, data: unknown) =>

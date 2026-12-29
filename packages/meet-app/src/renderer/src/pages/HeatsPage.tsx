@@ -65,6 +65,21 @@ function heatDisplayName(
   return `${word} ${heat.finalCode}${heat.ageGroupName ? `, ${heat.ageGroupName}` : ''}`
 }
 
+// Splash Meet Manager BACKUPMAXDELTA default (300 ms = 0.30 s)
+const BACKUP_MAX_DELTA_MS = 300
+
+function isBackupDeltaExceeded(finalMs: number | null, backupTime?: string): boolean {
+  if (finalMs == null || finalMs <= 0) return false
+  const backupMs = displayToMs(backupTime)
+  return backupMs != null && backupMs > 0 && Math.abs(backupMs - finalMs) > BACKUP_MAX_DELTA_MS
+}
+
+function hasBackupTimeGap(finalTime?: string, backupTimes?: (string | undefined)[]): boolean {
+  const finalMs = displayToMs(finalTime)
+  if (finalMs == null || finalMs <= 0 || !backupTimes?.length) return false
+  return backupTimes.some((b) => isBackupDeltaExceeded(finalMs, b))
+}
+
 /** Rows of the split table: each interim split, then the final time at the event distance. */
 function buildSplitRows(
   entry: LaneEntry | undefined,
@@ -507,11 +522,13 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           const fmt = (t: string) => msToDisplay(displayToMs(t) ?? 0)
           const splitTimes: Record<number, string> = {}
           r.splits.forEach((s) => { const v = fmt(s.swimtime); if (v) splitTimes[s.distance] = v })
-          // Backup buttons 1-3 → "Tps doublage"
+          // Backup buttons 1-3 → "Tps doublage"; original console swimtime → "Temps de plaque"
+          const padTime = fmt(r.swimtime) || undefined
           const backupTimes = (r.backuptimes ?? ['', '', '']).map((t) => (t ? fmt(t) : undefined))
           const updated: LaneEntry = {
             ...e,
-            finalTime: fmt(r.swimtime) || undefined,
+            finalTime: padTime,
+            padTime,
             status: (r.status || null) as LaneEntry['status'],
             splitTimes,
             backupTimes: backupTimes.some(Boolean) ? backupTimes : undefined,
@@ -519,6 +536,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           }
           if (
             updated.finalTime !== e.finalTime ||
+            updated.padTime !== e.padTime ||
             updated.status !== e.status ||
             updated.reactionTime !== e.reactionTime ||
             JSON.stringify(updated.splitTimes) !== JSON.stringify(e.splitTimes ?? {}) ||
@@ -530,8 +548,8 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           saveEntryResult(e, updated.finalTime, r.reactiontime, updated.status ?? null, updated.splitTimes, undefined, () => stampEffectiveTimeForHeat(hid))
           const db = dbApi()
           if (db?.saveBackupTimes) {
-            if (e.relayId) db.saveBackupTimes('relay', e.relayId, backupTimes).catch(console.error)
-            else if (e.swimresultId) db.saveBackupTimes('swimresult', e.swimresultId, backupTimes).catch(console.error)
+            if (e.relayId) db.saveBackupTimes('relay', e.relayId, backupTimes, padTime ?? null).catch(console.error)
+            else if (e.swimresultId) db.saveBackupTimes('swimresult', e.swimresultId, backupTimes, padTime ?? null).catch(console.error)
           }
           return updated
         })
@@ -2148,6 +2166,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                     const isDns = entry.status === 'DNS' || entry.status === 'WDR'
                     const isDnf = entry.status === 'DNF'
                     const hasTime = !!entry.finalTime && !entry.status
+                    const hasBackupGap = !isBeach && hasTime && hasBackupTimeGap(entry.finalTime, entry.backupTimes)
                     const rank = rankOf(lane)
 
                     const isExtra = extraLanes.has(lane)
@@ -2224,7 +2243,14 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                         )}
                         {/* Final time / Position — editable */}
                         <td
-                          className={`px-1 text-center font-mono border-r border-gray-200 ${isSelected && !isEditing ? 'bg-blue-200' : 'bg-blue-50'}`}
+                          className={`px-1 text-center font-mono border-r border-gray-200 ${
+                            hasBackupGap && !isEditing
+                              ? 'bg-red-200 ring-1 ring-inset ring-red-400'
+                              : isSelected && !isEditing
+                              ? 'bg-blue-200'
+                              : 'bg-blue-50'
+                          }`}
+                          title={hasBackupGap ? `${t.heats.backupTimes}: Δ > 0.30s` : undefined}
                           onClick={(e) => { e.stopPropagation(); startEdit(lane) }}
                         >
                           {isEditing ? (
@@ -2240,7 +2266,9 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                           ) : (
                             <span
                               className={
-                                hasTime
+                                hasBackupGap
+                                  ? 'text-red-900 font-semibold'
+                                  : hasTime
                                   ? 'text-green-700 font-semibold'
                                   : isDsq
                                   ? 'text-red-600 font-semibold'
@@ -2362,13 +2390,24 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                       const d = ms - finalMs
                       return `${d > 0 ? '+' : '-'}${(Math.abs(d) / 1000).toFixed(2)}`
                     }
-                    const row = (label: string, value?: string) => (
-                      <div key={label} className="flex items-center gap-2 py-0.5">
-                        <span className="text-gray-600 w-20 shrink-0">{label}</span>
-                        <span className="w-14 text-right tabular-nums">{value ?? '—'}</span>
-                        <span className="text-gray-400 tabular-nums">{diff(value)}</span>
-                      </div>
-                    )
+                    const row = (label: string, value?: string, highlightDiscrepancy = false) => {
+                      const discrepant = highlightDiscrepancy && isBackupDeltaExceeded(finalMs, value)
+                      return (
+                        <div key={label} className="flex items-center gap-2 py-0.5">
+                          <span className="text-gray-600 w-20 shrink-0">{label}</span>
+                          <span
+                            className={`w-14 text-right tabular-nums px-1 rounded ${
+                              discrepant ? 'bg-red-200 text-red-900 font-semibold ring-1 ring-inset ring-red-400' : ''
+                            }`}
+                          >
+                            {value ?? '—'}
+                          </span>
+                          <span className={`tabular-nums ${discrepant ? 'text-red-600 font-semibold' : 'text-gray-400'}`}>
+                            {diff(value)}
+                          </span>
+                        </div>
+                      )
+                    }
                     const rt = selectedEntry?.reactionTime
                     return (
                       <>
@@ -2384,7 +2423,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                         </div>
                         {row(t.heats.padTime, selectedEntry?.padTime)}
                         <div className="text-gray-600 font-medium pt-1">{t.heats.backupTimes}</div>
-                        {[0, 1, 2].map((i) => row(`${i + 1}:`, selectedEntry?.backupTimes?.[i]))}
+                        {[0, 1, 2].map((i) => row(`${i + 1}:`, selectedEntry?.backupTimes?.[i], true))}
                       </>
                     )
                   })()}
