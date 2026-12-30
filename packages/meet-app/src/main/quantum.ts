@@ -21,6 +21,8 @@ import { join } from 'path'
 import net from 'net'
 import dgram from 'dgram'
 import type { WebContents } from 'electron'
+import { buildQuantumRecordListsXml } from './records'
+import { getLocalDb } from './db'
 
 // ── Configuration ─────────────────────────────────────────────────────────────
 
@@ -726,7 +728,13 @@ export class QuantumBridge {
     if (/^<ASKRECORDS\b/i.test(xml)) {
       // Quantum's SplashReadtcp.ProcessXmlInfo checks xml.IndexOf("<RECORDLISTS>"),
       // so self-closing <RECORDLISTS /> throws ArgumentOutOfRangeException.
-      this.sendTcp('<RECORDLISTS></RECORDLISTS>')
+      let reply = '<RECORDLISTS></RECORDLISTS>'
+      try {
+        reply = buildQuantumRecordListsXml(getLocalDb())
+      } catch (e) {
+        console.error('[Quantum TCP] buildQuantumRecordListsXml failed:', e)
+      }
+      this.sendTcp(reply)
       return
     }
 

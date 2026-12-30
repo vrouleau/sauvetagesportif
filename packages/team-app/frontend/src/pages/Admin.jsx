@@ -24,6 +24,7 @@ import { notResultsFileMessage, beachResultsMessage } from '../lxfImportGuards'
 import { BUILD_TIMESTAMP } from '../buildInfo'
 import { newSwimstylesDetail, confirmNewSwimstyles } from '../newSwimstylesConfirm'
 import { getNationOptions, getRegionOptions } from '@shared/data/nationsRegions'
+import RecordListsSection from '../components/RecordListsSection'
 
 export default function Admin() {
   const [status, setStatus] = useState(null)
@@ -277,6 +278,8 @@ export default function Admin() {
         <OpenMeetsSection />
 
         {/* Database Backup */}
+        <RecordListsSection />
+
         <BackupSection />
 
         {/* Historical Meets */}

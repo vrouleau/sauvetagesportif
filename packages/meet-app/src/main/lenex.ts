@@ -1043,7 +1043,168 @@ export function importLenex(filePath: string, db: Database.Database): ImportSumm
     fillHeatAgeGroups(db, swimeventid)
   }
 
+  // ── Record lists (<RECORDLISTS>) ──────────────────────────────────────────
+  const recordListsElem = child(lenex, 'RECORDLISTS')
+  if (recordListsElem) {
+    importRecordLists(db, recordListsElem)
+  }
+
   return summary
+}
+
+function importRecordLists(db: ReturnType<typeof getLocalDb>, recordListsElem: XmlNode): void {
+  db.exec(`DELETE FROM recordposition`)
+  db.exec(`DELETE FROM record`)
+  db.exec(`DELETE FROM recordlistagegroup`)
+  db.exec(`DELETE FROM recordlist`)
+  db.exec(`DELETE FROM recordagegroup`)
+
+  const styles = db.prepare(`SELECT swimstyleid, distance, relaycount, stroke FROM swimstyle`).all() as Array<{
+    swimstyleid: number; distance: number; relaycount: number; stroke: number
+  }>
+  const styleById = new Set(styles.map(s => s.swimstyleid))
+  const styleByKey = new Map<string, number>()
+  for (const s of styles) {
+    if (s.swimstyleid < 600) {
+      styleByKey.set(`${s.distance}:${s.relaycount || 1}:${s.stroke}`, s.swimstyleid)
+    }
+  }
+
+  const listByKey = new Map<string, number>()
+  const ageGroupByKey = new Map<string, number>()
+  let nextListId = 1
+  let nextAgId = 1
+  let nextRecId = 1
+
+  const insList = db.prepare(
+    `INSERT INTO recordlist (recordlistid, code, lenexcode, name, nationregion, shortname, sortcode, updatemode)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+  const insAg = db.prepare(
+    `INSERT INTO recordagegroup (recordagegroupid, agemin, agemax, agetype) VALUES (?, ?, ?, 0)`
+  )
+  const insListAg = db.prepare(
+    `INSERT INTO recordlistagegroup (recordlistid, recordagegroupid) VALUES (?, ?)`
+  )
+  const insRec = db.prepare(
+    `INSERT INTO record (recordid, recordlistid, recordagegroupid, birthdate, clubcode, clubname, clubnation,
+       course, firstname, gender, lastname, meetcity, meetdate, meetname, swimstyleid, swimtime)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+  const insPos = db.prepare(
+    `INSERT INTO recordposition (recordid, relaynumber, firstname, lastname, gender, birthdate)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  )
+
+  for (const rl of children(recordListsElem, 'RECORDLIST')) {
+    const name = rl.attrs.name || rl.attrs.code || 'Records'
+    const code = rl.attrs.code || name.slice(0, 8)
+    const lenexcode = rl.attrs.type || 'CR'
+    const course = encodeCourse(rl.attrs.course || 'LCM')
+    const gender = encodeGender(rl.attrs.gender || 'M')
+    const updatemode = rl.attrs.updatemode !== undefined ? parseInt(rl.attrs.updatemode, 10) : 1
+
+    const listKey = `${name}|${code}|${lenexcode}`
+    let listId = listByKey.get(listKey)
+    if (!listId) {
+      listId = nextListId++
+      listByKey.set(listKey, listId)
+      insList.run(
+        listId,
+        code,
+        lenexcode,
+        name,
+        rl.attrs.nation || null,
+        rl.attrs.shortname || null,
+        listId,
+        Number.isNaN(updatemode) ? 1 : updatemode,
+      )
+    }
+
+    const agNode = child(rl, 'AGEGROUP')
+    let agId: number | null = null
+    if (agNode) {
+      const agemin = agNode.attrs.agemin !== undefined && agNode.attrs.agemin !== '' ? parseInt(agNode.attrs.agemin, 10) : -1
+      const agemax = agNode.attrs.agemax !== undefined && agNode.attrs.agemax !== '' ? parseInt(agNode.attrs.agemax, 10) : -1
+      if (agemin >= 0 || agemax >= 0) {
+        const agKey = `${agemin}:${agemax}`
+        agId = ageGroupByKey.get(agKey) ?? null
+        if (!agId) {
+          agId = nextAgId++
+          ageGroupByKey.set(agKey, agId)
+          insAg.run(agId, agemin, agemax)
+        }
+        const exists = db.prepare(
+          `SELECT 1 FROM recordlistagegroup WHERE recordlistid = ? AND recordagegroupid = ?`
+        ).get(listId, agId)
+        if (!exists) insListAg.run(listId, agId)
+      }
+    }
+
+    const recsNode = child(rl, 'RECORDS')
+    if (!recsNode) continue
+    for (const rec of children(recsNode, 'RECORD')) {
+      const swimtime = lenexTimeToMs(rec.attrs.swimtime)
+      if (!swimtime || swimtime <= 0) continue
+      const ss = child(rec, 'SWIMSTYLE')
+      if (!ss) continue
+      let swimstyleId: number | undefined
+      if (ss.attrs.swimstyleid) {
+        const parsedId = parseInt(ss.attrs.swimstyleid, 10)
+        if (styleById.has(parsedId) && parsedId < 600) swimstyleId = parsedId
+      }
+      if (!swimstyleId) {
+        const dist = parseInt(ss.attrs.distance || '0', 10)
+        const rc = parseInt(ss.attrs.relaycount || '1', 10)
+        const st = encodeStroke(ss.attrs.stroke, rc)
+        swimstyleId = styleByKey.get(`${dist}:${rc}:${st}`)
+      }
+      if (!swimstyleId) continue
+
+      const ath = child(rec, 'ATHLETE')
+      const rel = child(rec, 'RELAY')
+      const club = (ath ? child(ath, 'CLUB') : undefined) ?? (rel ? child(rel, 'CLUB') : undefined)
+      const mi = child(rec, 'MEETINFO')
+
+      const recId = nextRecId++
+      insRec.run(
+        recId,
+        listId,
+        agId,
+        ath?.attrs.birthdate || null,
+        club?.attrs.code || null,
+        club?.attrs.name || null,
+        club?.attrs.nation || null,
+        course,
+        ath?.attrs.firstname || null,
+        gender,
+        ath?.attrs.lastname || rel?.attrs.name || null,
+        mi?.attrs.city || null,
+        mi?.attrs.date || null,
+        mi?.attrs.name || null,
+        swimstyleId,
+        swimtime,
+      )
+
+      if (rel) {
+        const rps = child(rel, 'RELAYPOSITIONS')
+        if (rps) {
+          let legNum = 1
+          for (const rp of children(rps, 'RELAYPOSITION')) {
+            insPos.run(
+              recId,
+              rp.attrs.number ? parseInt(rp.attrs.number, 10) : legNum,
+              rp.attrs.firstname || null,
+              rp.attrs.lastname || null,
+              encodeGender(rp.attrs.gender || 'M'),
+              rp.attrs.birthdate || null,
+            )
+            legNum++
+          }
+        }
+      }
+    }
+  }
 }
 
 // ══════════════════════════════════════════════════════════════════════════════

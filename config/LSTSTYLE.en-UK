@@ -1,9 +1,9 @@
-idStyle;Style;StyleAbr√©v
+idStyle;Style;StyleAbrÈv
 0; "Freestyle   "  ;"FR"
 1; "Backstroke  "  ;"BA"
 2; "Breaststroke"  ;"BR"
 3; "Butterfly   "  ;"BU"
-4;  "Sauv. Combin√©/Rescue Medley     " ; "MED"
+4;  "Sauv. CombinÈ/Rescue Medley     " ; "MED"
 5;  "Sauveteur Acier/Superlifesaver  " ; "SUP"
 6;  "Obstacle                        " ; "OBS"
 7;  "Relais Obstacle/Obstacle Relay  " ; "ROBS"
@@ -13,4 +13,4 @@ idStyle;Style;StyleAbr√©v
 11; "Relais Portage/Manikin Relay    " ; "RCAR"
 12; "Relais Medley/Medley Relay      " ; "RMED"
 13; "Portage Mannequin/Manikin Carry " ; "CAR"
-14; "Lancer Pr√©cis/Precision Throw   " ; "PT"
+14; "Lancer PrÈcis/Precision Throw   " ; "PT"

@@ -655,6 +655,20 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   const selectedPair = allHeats.find((p) => p.heat.id === selectedHeatId)
   const selectedEvent = selectedPair?.event
   const selectedSession = selectedPair?.session
+  const [brokenRecords, setBrokenRecords] = useState<
+    Record<number, Array<{ code: string; listName: string; previousTime: number; holderName: string; meetDate: string | null }>>
+  >({})
+  useEffect(() => {
+    const evId = selectedEvent?.id ?? selectedEventId
+    if (!evId || isBeach) {
+      setBrokenRecords({})
+      return
+    }
+    const timer = setTimeout(() => {
+      dbApi()?.getBrokenRecords?.(evId).then((m) => setBrokenRecords(m ?? {})).catch(() => {})
+    }, 150)
+    return () => clearTimeout(timer)
+  }, [selectedEvent?.id, selectedEventId, isBeach, heatData])
   const entries = selectedHeatId !== null ? (heatData[selectedHeatId] ?? []) : []
 
   // Build full lane list (laneMin to laneMax) with entries or empty slots.
@@ -2310,21 +2324,37 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
                               placeholder={isBeach ? '#' : 'M:SS.hh'}
                             />
                           ) : (
-                            <span
-                              className={
-                                hasBackupGap
-                                  ? 'text-red-900 font-semibold'
-                                  : hasTime
-                                  ? 'text-green-700 font-semibold'
-                                  : isDsq
-                                  ? 'text-red-600 font-semibold'
-                                  : isDns || isDnf
-                                  ? 'text-gray-500'
-                                  : ''
-                              }
-                            >
-                              {formatTimeDisplay(entry.finalTime, entry.status) || (isSelected ? '|' : '')}
-                            </span>
+                            <>
+                              <span
+                                className={
+                                  hasBackupGap
+                                    ? 'text-red-900 font-semibold'
+                                    : hasTime
+                                    ? 'text-green-700 font-semibold'
+                                    : isDsq
+                                    ? 'text-red-600 font-semibold'
+                                    : isDns || isDnf
+                                    ? 'text-gray-500'
+                                    : ''
+                                }
+                              >
+                                {formatTimeDisplay(entry.finalTime, entry.status) || (isSelected ? '|' : '')}
+                              </span>
+                              {(() => {
+                                const recKey = entry.relayId ?? entry.swimresultId
+                                const badges = recKey ? brokenRecords[recKey] : undefined
+                                if (!badges || badges.length === 0) return null
+                                return badges.map((b, idx) => (
+                                  <span
+                                    key={`${b.code}-${idx}`}
+                                    title={`${b.listName}: ${msToDisplay(b.previousTime)}${b.holderName ? ` (${b.holderName})` : ''}`}
+                                    className="ml-1 inline-block px-1 py-0 bg-amber-100 text-amber-900 border border-amber-300 rounded text-[10px] font-bold leading-tight"
+                                  >
+                                    {b.code}
+                                  </span>
+                                ))
+                              })()}
+                            </>
                           )}
                         </td>
                         {!isBeach && (

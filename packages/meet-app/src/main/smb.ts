@@ -313,7 +313,7 @@ const SMB_TABLES: { name: string; cols: ColDef[]; stub?: boolean }[] = [
   // Real column defs captured from a populated Splash mdb via GetSchema("Columns") —
   // we have no records-tracking feature, so these always export 0 rows (see `stub` comment above SMB_TABLES).
   {
-    name: 'RECORDLIST', stub: true, cols: [
+    name: 'RECORDLIST', cols: [
       { name: 'RECORDLISTID', type: 'I', size: 32 },
       { name: 'CODE', type: 'S', size: 20 },
       { name: 'LENEXCODE', type: 'S', size: 20 },
@@ -328,7 +328,7 @@ const SMB_TABLES: { name: string; cols: ColDef[]; stub?: boolean }[] = [
     ]
   },
   {
-    name: 'RECORDAGEGROUP', stub: true, cols: [
+    name: 'RECORDAGEGROUP', cols: [
       { name: 'RECORDAGEGROUPID', type: 'I', size: 32 },
       { name: 'AGEMIN', type: 'I', size: 16 },
       { name: 'AGEMAX', type: 'I', size: 16 },
@@ -336,13 +336,13 @@ const SMB_TABLES: { name: string; cols: ColDef[]; stub?: boolean }[] = [
     ]
   },
   {
-    name: 'RECORDLISTAGEGROUP', stub: true, cols: [
+    name: 'RECORDLISTAGEGROUP', cols: [
       { name: 'RECORDLISTID', type: 'I', size: 32 },
       { name: 'RECORDAGEGROUPID', type: 'I', size: 32 },
     ]
   },
   {
-    name: 'RECORD', stub: true, cols: [
+    name: 'RECORD', cols: [
       { name: 'RECORDID', type: 'I', size: 32 },
       { name: 'RECORDLISTID', type: 'I', size: 32 },
       { name: 'RECORDAGEGROUPID', type: 'I', size: 32 },
@@ -375,7 +375,7 @@ const SMB_TABLES: { name: string; cols: ColDef[]; stub?: boolean }[] = [
     ]
   },
   {
-    name: 'RECORDPOSITION', stub: true, cols: [
+    name: 'RECORDPOSITION', cols: [
       { name: 'RECORDID', type: 'I', size: 32 },
       { name: 'RELAYNUMBER', type: 'I', size: 16 },
       { name: 'FIRSTNAME', type: 'S', size: 30 },
@@ -971,7 +971,7 @@ export function saveSMB(filePath: string, db: DbBackend): { tables: number; rows
     // records: every real, populated Splash database sampled had exactly one row
     // {recordagegroupid:0, agemax:-1, agemin:-1, agetype:0} — a default/no-restriction sentinel
     // entry, not just "table present but genuinely empty" like the other five RECORD* stubs.
-    if (tableName === 'recordagegroup') {
+    if (tableName === 'recordagegroup' && rows.length === 0) {
       rows = [{ recordagegroupid: 0, agemax: -1, agemin: -1, agetype: 0 }]
     }
 

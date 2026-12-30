@@ -1028,7 +1028,117 @@ def build_lxf(gen: EntriesGenerator, meet_name: str, lanes: int = DEFAULT_LANES,
                         "number": str(pos), "athleteid": str(member.athleteid),
                     })
 
+    if gen.meet_type == "POOL":
+        _append_synthetic_recordlists(lenex, gen)
+
     return lenex
+
+
+def build_synthetic_record_lists(gen: EntriesGenerator) -> list[dict]:
+    """Build deterministic 'Canadien' and 'Provincial' pool record lists.
+    Canadian record is always faster than or equal to the Provincial record.
+    """
+    if gen.meet_type != "POOL":
+        return []
+    rng = random.Random(f"records-{gen.season_year}-{gen.rng.random()}")
+    can_records: list[dict] = []
+    prov_records: list[dict] = []
+    for _, _, _, style_id, name, distance, relaycount in POOL_EVENTS:
+        brackets = POOL_EVENT_BRACKETS.get(style_id, ["Open"])
+        for bracket in brackets:
+            lo, hi = BRACKET_RANGE[bracket]
+            agemin = lo
+            agemax = None if bracket == "Open" else hi
+            for gender in (1, 2):  # 1=M, 2=F
+                prov_ms = max(6000, int(max(distance * (relaycount or 1), 10) * rng.uniform(0.95, 1.15) * 1000))
+                can_ms = min(prov_ms, max(5500, int(prov_ms * rng.uniform(0.92, 0.99))))
+                fn = rng.choice(FIRST_NAMES_M if gender == 1 else FIRST_NAMES_F)
+                ln = rng.choice(LAST_NAMES)
+                fn_c = rng.choice(FIRST_NAMES_M if gender == 1 else FIRST_NAMES_F)
+                ln_c = rng.choice(LAST_NAMES)
+                common = {
+                    "swimstyleid": style_id,
+                    "distance": distance,
+                    "relaycount": relaycount,
+                    "gender": gender,
+                    "agemin": agemin,
+                    "agemax": agemax,
+                    "agegroup_name": bracket,
+                }
+                prov_records.append({
+                    **common,
+                    "swimtime": prov_ms,
+                    "firstname": fn,
+                    "lastname": ln,
+                    "clubcode": "QC",
+                    "meetcity": "Montréal",
+                    "meetdate": f"{gen.season_year - 1}-03-15",
+                })
+                can_records.append({
+                    **common,
+                    "swimtime": can_ms,
+                    "firstname": fn_c,
+                    "lastname": ln_c,
+                    "clubcode": "CAN",
+                    "meetcity": "Toronto",
+                    "meetdate": f"{gen.season_year - 1}-05-20",
+                })
+    return [
+        {"name": "Canadien", "code": "CAN", "lenexcode": "NR", "course": 3, "updatemode": 1, "records": can_records},
+        {"name": "Provincial", "code": "QC", "lenexcode": "CR", "course": 3, "updatemode": 1, "records": prov_records},
+    ]
+
+
+def _append_synthetic_recordlists(lenex: Element, gen: EntriesGenerator) -> None:
+    lists = build_synthetic_record_lists(gen)
+    if not lists:
+        return
+    rls_el = SubElement(lenex, "RECORDLISTS")
+    for rl in lists:
+        grouped: dict[tuple, list[dict]] = {}
+        for r in rl["records"]:
+            grouped.setdefault((r["gender"], r["agemin"], r["agemax"], r["agegroup_name"]), []).append(r)
+        for (gender, agemin, agemax, ag_name), recs in grouped.items():
+            rl_el = SubElement(rls_el, "RECORDLIST", {
+                "name": rl["name"],
+                "code": rl["code"],
+                "type": rl["lenexcode"],
+                "course": MEET_COURSE["POOL"],
+                "gender": "M" if gender == 1 else "F",
+                "updatemode": str(rl["updatemode"]),
+            })
+            if agemin is not None or agemax is not None:
+                ag_attrs = {}
+                if agemin is not None:
+                    ag_attrs["agemin"] = str(agemin)
+                if agemax is not None:
+                    ag_attrs["agemax"] = str(agemax)
+                if ag_name:
+                    ag_attrs["name"] = ag_name
+                SubElement(rl_el, "AGEGROUP", ag_attrs)
+            recs_el = SubElement(rl_el, "RECORDS")
+            for r in recs:
+                rec_el = SubElement(recs_el, "RECORD", {
+                    "swimtime": ms_to_lenex_time(r["swimtime"]) or "00:01:00.00",
+                    "status": "APPROVED",
+                })
+                SubElement(rec_el, "SWIMSTYLE", {
+                    "swimstyleid": str(r["swimstyleid"]),
+                    "distance": str(r["distance"]),
+                    "relaycount": str(r["relaycount"]),
+                    "stroke": "FREE",
+                })
+                if r["relaycount"] > 1:
+                    rel_el = SubElement(rec_el, "RELAY", {"name": r["lastname"]})
+                    SubElement(rel_el, "CLUB", {"code": r["clubcode"], "nation": "CAN"})
+                else:
+                    ath_el = SubElement(rec_el, "ATHLETE", {
+                        "firstname": r["firstname"],
+                        "lastname": r["lastname"],
+                        "gender": "M" if gender == 1 else "F",
+                    })
+                    SubElement(ath_el, "CLUB", {"code": r["clubcode"], "nation": "CAN"})
+                SubElement(rec_el, "MEETINFO", {"city": r["meetcity"], "date": r["meetdate"]})
 
 
 def round_summary(gen: EntriesGenerator) -> str:

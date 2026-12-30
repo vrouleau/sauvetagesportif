@@ -97,7 +97,7 @@ try:
     from sqlalchemy.orm import sessionmaker
 
     import generate_entries_lxf as gel
-    from app.models import Base, AgeGroup, SwimEvent, SwimResult, LENEX_GENDER, ROUND_FIN
+    from app.models import Base, AgeGroup, SwimEvent, SwimResult, RecordList, Record, LENEX_GENDER, ROUND_FIN
     from app import models_team, models_live, models_serc  # noqa: F401 -- register every table
     from app.models_team import Member, Meet, Relay, RelayPos, TeamClub
     from app.models_serc import SercDisqualification, SercDrawOrder, SercScore
@@ -488,6 +488,33 @@ def generate(clubs: int, athletes: int, meet_type: str, output: Path, *, seed: i
             add_clubs_and_members(db, gen, rng)
             add_individual_entries(db, gen, meetsid, plan)
             stats["relay_teams"] = add_relays(db, gen, meetsid, plan, serc != "none")
+            if meet_type == "POOL":
+                for sort_idx, rl_data in enumerate(gel.build_synthetic_record_lists(gen)):
+                    rl = RecordList(
+                        name=rl_data["name"],
+                        code=rl_data["code"],
+                        lenexcode=rl_data["lenexcode"],
+                        course=rl_data["course"],
+                        updatemode=rl_data["updatemode"],
+                        sortcode=sort_idx,
+                    )
+                    db.add(rl)
+                    db.flush()
+                    for r in rl_data["records"]:
+                        db.add(Record(
+                            recordlistid=rl.recordlistid,
+                            swimstyleid=r["swimstyleid"],
+                            gender=r["gender"],
+                            agemin=r["agemin"],
+                            agemax=r["agemax"],
+                            agegroup_name=r["agegroup_name"],
+                            swimtime=r["swimtime"],
+                            firstname=r["firstname"],
+                            lastname=r["lastname"],
+                            clubcode=r["clubcode"],
+                            meetcity=r["meetcity"],
+                            meetdate=r["meetdate"],
+                        ))
             if serc != "none":
                 stats.update(add_serc(db, scored=(serc == "scored"), rng=random.Random(f"serc-{seed}")))
             db.commit()

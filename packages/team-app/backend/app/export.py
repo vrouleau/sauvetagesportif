@@ -29,7 +29,8 @@ from xml.etree import ElementTree as ET
 from sqlalchemy.orm import Session, joinedload
 from .models import (
     SwimEvent, SwimStyle, SwimResult, AgeGroup, BsGlobal,
-    SwimSession, gender_to_str, fee_dollars_to_cents,
+    SwimSession, RecordList, Record, COURSE_SCM,
+    gender_to_str, fee_dollars_to_cents,
 )
 from .models_team import TeamClub, Member, Relay, RelayPos
 from .models_team import gender_to_str as relay_gender_to_str
@@ -686,6 +687,10 @@ def generate_lxf(db: Session, meetsid: int | None = None, *, include_paid_gemini
             _write_relay(relays_xml, relay, positions_by_relay.get(relay.relaysid, []),
                          custom_names.get(relay.relaysid), meet_struct, db)
 
+    if (meet_type or "POOL").upper() != "BEACH":
+        meet_course_int = COURSE_TO_INT.get((meet_struct.course or "LCM").upper(), 1)
+        _append_recordlists(root, db, meet_course_int)
+
     xml_bytes = ET.tostring(root, encoding="unicode", xml_declaration=True).encode("utf-8")
 
     buf = BytesIO()
@@ -728,6 +733,139 @@ _STROKE_MAP = {1: "FREE", 2: "BACK", 3: "BREAST", 4: "FLY", 5: "MEDLEY", 6: "FRE
 # Mixed) is no longer written, only accepted on import (lxf_to_team.py, historical_import.py).
 _GENDER_MAP = {0: "ALL", 1: "M", 2: "F", 3: "MIXED"}
 _ROUND_MAP = {1: "PRE", 2: "SEM", 4: "FIN", 5: "TIM"}
+
+
+def _append_recordlists(root: ET.Element, db: Session, course_int: int) -> None:
+    """Append LENEX <RECORDLISTS> for pool record lists matching the meet's course."""
+    rls = (
+        db.query(RecordList)
+        .filter(RecordList.course == course_int)
+        .order_by(RecordList.sortcode, RecordList.recordlistid)
+        .all()
+    )
+    if not rls:
+        return
+
+    styles_by_id = {s.swimstyleid: s for s in db.query(SwimStyle).all()}
+    course_str = "SCM" if course_int == COURSE_SCM else "LCM"
+    rls_xml: ET.Element | None = None
+
+    for rl in rls:
+        recs = (
+            db.query(Record)
+            .filter(Record.recordlistid == rl.recordlistid)
+            .order_by(Record.gender, Record.agemin, Record.agemax, Record.swimstyleid)
+            .all()
+        )
+        if not recs:
+            continue
+
+        grouped: dict[tuple, list[Record]] = {}
+        for r in recs:
+            key = (r.gender, r.agemin, r.agemax, r.agegroup_name)
+            grouped.setdefault(key, []).append(r)
+
+        if rls_xml is None:
+            rls_xml = ET.SubElement(root, "RECORDLISTS")
+
+        for (gender, agemin, agemax, ag_name), group_recs in grouped.items():
+            rl_attrs = {
+                "name": rl.name,
+                "code": rl.code,
+                "type": rl.lenexcode or "CR",
+                "course": course_str,
+                "gender": _GENDER_MAP.get(gender, "M"),
+                "updatemode": str(rl.updatemode if rl.updatemode is not None else 1),
+            }
+            if rl.shortname:
+                rl_attrs["shortname"] = rl.shortname
+            if rl.nationregion:
+                rl_attrs["nation"] = rl.nationregion
+            rl_xml = ET.SubElement(rls_xml, "RECORDLIST", rl_attrs)
+
+            if agemin is not None or agemax is not None:
+                ag_attrs: dict[str, str] = {}
+                if agemin is not None:
+                    ag_attrs["agemin"] = str(agemin)
+                if agemax is not None:
+                    ag_attrs["agemax"] = str(agemax)
+                if ag_name:
+                    ag_attrs["name"] = ag_name
+                ET.SubElement(rl_xml, "AGEGROUP", ag_attrs)
+
+            recs_xml = ET.SubElement(rl_xml, "RECORDS")
+            for r in group_recs:
+                style = styles_by_id.get(r.swimstyleid)
+                if not style:
+                    continue
+                rec_xml = ET.SubElement(recs_xml, "RECORD", {
+                    "swimtime": _ms_to_lenex(r.swimtime),
+                    "status": "APPROVED",
+                })
+                ET.SubElement(rec_xml, "SWIMSTYLE", {
+                    "swimstyleid": str(style.swimstyleid),
+                    "distance": str(style.distance or 0),
+                    "relaycount": str(style.relaycount or 1),
+                    "stroke": _STROKE_MAP.get(style.stroke or 1, "FREE"),
+                    "name": style.name or "",
+                    "code": style.code or "",
+                })
+                if (style.relaycount or 1) > 1:
+                    rel_attrs = {"name": r.lastname or r.clubname or ""}
+                    rel_xml = ET.SubElement(rec_xml, "RELAY", rel_attrs)
+                    if r.clubcode or r.clubname or r.clubnation:
+                        club_attrs: dict[str, str] = {}
+                        if r.clubname:
+                            club_attrs["name"] = r.clubname
+                        if r.clubcode:
+                            club_attrs["code"] = r.clubcode
+                        if r.clubnation:
+                            club_attrs["nation"] = r.clubnation
+                        ET.SubElement(rel_xml, "CLUB", club_attrs)
+                    if r.relay_positions_json:
+                        try:
+                            positions = json.loads(r.relay_positions_json)
+                        except ValueError:
+                            positions = []
+                        if positions:
+                            rps_xml = ET.SubElement(rel_xml, "RELAYPOSITIONS")
+                            for idx, pos in enumerate(positions, start=1):
+                                p_attrs = {
+                                    "number": str(idx),
+                                    "firstname": pos.get("firstname") or "",
+                                    "lastname": pos.get("lastname") or "",
+                                    "gender": _GENDER_MAP.get(pos.get("gender", 1), "M"),
+                                }
+                                if pos.get("birthdate"):
+                                    p_attrs["birthdate"] = pos["birthdate"]
+                                ET.SubElement(rps_xml, "RELAYPOSITION", p_attrs)
+                else:
+                    ath_attrs = {
+                        "firstname": r.firstname or "",
+                        "lastname": r.lastname or "",
+                        "gender": _GENDER_MAP.get(gender, "M"),
+                    }
+                    if r.birthdate:
+                        ath_attrs["birthdate"] = r.birthdate
+                    ath_xml = ET.SubElement(rec_xml, "ATHLETE", ath_attrs)
+                    if r.clubcode or r.clubname or r.clubnation:
+                        club_attrs = {}
+                        if r.clubname:
+                            club_attrs["name"] = r.clubname
+                        if r.clubcode:
+                            club_attrs["code"] = r.clubcode
+                        if r.clubnation:
+                            club_attrs["nation"] = r.clubnation
+                        ET.SubElement(ath_xml, "CLUB", club_attrs)
+                if r.meetname or r.meetcity or r.meetdate:
+                    mi_attrs: dict[str, str] = {}
+                    if r.meetname:
+                        mi_attrs["name"] = r.meetname
+                    if r.meetcity:
+                        mi_attrs["city"] = r.meetcity
+                    if r.meetdate:
+                        mi_attrs["date"] = r.meetdate
+                    ET.SubElement(rec_xml, "MEETINFO", mi_attrs)
 
 
 def generate_meet_lxf_from_db(db: Session, meetsid: int | None = None) -> bytes:
