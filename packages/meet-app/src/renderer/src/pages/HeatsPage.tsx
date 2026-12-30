@@ -1315,7 +1315,9 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   }
 
   async function handleConnectTimingConsole() {
-    const schedule = buildTimingSchedule()
+    // Both real Splash Quantum and Daktronics operate on one active session at a time.
+    const activeSessionId = selectedSessionId ?? selectedSession?.id ?? sessions[0]?.id ?? null
+    const schedule = buildTimingSchedule(activeSessionId)
     if (timingConsole === 'quantum') {
       const api = quantumApi()
       if (!api) return

@@ -20,6 +20,7 @@
     "sim:omnisport": "node --no-warnings scripts/omnisport-sim.ts",
     "sim:omnisport:splash": "node --no-warnings scripts/omnisport-sim.ts --splash",
     "sim:omnisport:ui": "node --no-warnings scripts/omnisport-sim-ui.ts",
+    "sim:quantum:ui": "node --no-warnings scripts/quantum-sim-ui.ts",
     "gen:results": "node ../../scripts/run-python.js scripts/generate_results.py",
     "postinstall": "node scripts/rebuild.js"
   },

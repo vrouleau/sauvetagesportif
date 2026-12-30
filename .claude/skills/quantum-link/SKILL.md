@@ -7,7 +7,24 @@ description: Testing and debugging meet-app's Swiss Timing Quantum link (DH Spla
 
 Protocol facts (commands, result XML, ids, encoding, what Quantum reads): **`docs/TIMING_CONSOLE_INTEGRATION.md`** → "DH Splash file protocol". This skill is the how-to. Decompiling Quantum: **`decompile.md`**.
 
-Verified against Quantum-AQ 6.1.21.0 (Dec 2026). Code: `src/main/quantum.ts` (bridge + `parseQuantumResults`), `HeatsPage.tsx` (toolbar, `onResult`), tests `tests/quantum-results.test.ts`.
+Verified against Quantum-AQ 6.1.21.0 (Dec 2026). Code: `src/main/quantum.ts` (bridge + `parseQuantumResults`), `src/main/quantumSim.ts` (simulator engine), `scripts/quantum-sim-ui.ts` (Web UI simulator), `HeatsPage.tsx` (toolbar, `onResult`), tests `tests/quantum-results.test.ts` and `tests/quantum-sim.test.ts`.
+
+## Web UI simulator (recommended without hardware)
+
+Instead of running Quantum AQ without hardware (or using Quantum's broken script simulator), run the standalone Quantum AQ Web UI simulator from `packages/meet-app`:
+
+```bash
+npm run sim:quantum:ui                                          # http://localhost:5006 (File C:\quantum + TCP :2608 / UDP :2606)
+npm run sim:quantum:ui -- --pool 25 --lanes 8 --folder C:\quantum
+npm run sim:quantum:ui -- --no-file                             # TCP/UDP only
+npm run sim:quantum:ui -- --no-tcp                              # DH Splash File only
+```
+
+Features:
+- Accepts meet structure from **SauvetageMeet**, **real Splash Meet Manager** (both DH Splash File and DH Splash TCP), or direct XML upload (`<STARTLIST>`, `<MEET>`, `<RECORDLISTS>`).
+- Generates realistic times from seed times (or lifesaving baselines), pool-length-accurate splits (`25m`/`50m`), manual backup buttons (`B1`–`B3` with configurable jitter), reaction times, random **DNS**, **DSQ**, and late touchpad anomalies.
+- Supports both instant race generation (single heat or all heats) and live running-clock manual touchpad/button pulses.
+- Marking a heat **Official** sends `STATUS;...;OFFICIAL` (File) or updates UDP `<KEEPALIVE>` status (TCP), automatically triggering `ASK RESULTS` from SauvetageMeet or Splash.
 
 ## How the link works (one paragraph)
 
