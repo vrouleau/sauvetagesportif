@@ -291,21 +291,63 @@ function gaussianRand(): number {
   return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v)
 }
 
-/** Default realistic baseline time (seconds) for an event when no seed time is provided. */
+/**
+ * Default realistic baseline time (seconds) for an event when no seed time is provided.
+ * Derived from median official pool results in team-app backup `auto-2026-12-30-075650.db`
+ * (6 Quebec/Canadian meets, 3,644 individual + 394 relay results).
+ */
 export function estimateBaselineSecs(distance: number, relayCount = 1, swimstyleCode = '', gender = 'M'): number {
-  const d = Math.max(10, distance || 50)
-  const code = swimstyleCode.toUpperCase()
-  const genderFactor = gender === 'F' ? 1.09 : gender === 'X' ? 1.04 : 1.0
-  // Lifesaving-specific speeds (seconds per 50m)
-  let pacePer50 = 31
-  if (code.includes('OBS')) pacePer50 = 34
-  else if (code.includes('CAR') || code.includes('MAN')) pacePer50 = 42
-  else if (code.includes('TOW')) pacePer50 = 35
-  else if (code.includes('SUP')) pacePer50 = 37
-  else if (code.includes('MED')) pacePer50 = 34
-  else if (code.includes('LIN') || d < 25) return Math.round((13.5 * genderFactor) * 100) / 100
-  const totalDist = d * Math.max(1, relayCount)
-  return Math.round((totalDist / 50) * pacePer50 * genderFactor * 100) / 100
+  const d = Math.max(4, distance || 50)
+  const rc = Math.max(1, relayCount || 1)
+  const totalDist = d * rc
+  const code = swimstyleCode.toUpperCase().trim()
+  const genderFactor = gender === 'F' ? 1.10 : gender === 'X' ? 1.04 : 1.0
+
+  // Relays (match exact codes first, before single-event substring checks)
+  if (rc > 1) {
+    if (code === 'RMED' || (code.includes('MED') && rc === 4)) return Math.round(123 * (gender === 'F' ? 1.15 : 1.0) * 100) / 100
+    if (code === 'ROBS' || (code.includes('OBS') && rc === 4)) return Math.round(133 * (gender === 'F' ? 1.09 : 1.0) * 100) / 100
+    if (code === 'RCAR' || ((code.includes('CAR') || code.includes('MAN')) && rc === 4)) return Math.round(102 * (gender === 'F' ? 1.18 : 1.0) * 100) / 100
+    if (code === 'LT' || code.includes('LIN') || d <= 15) {
+      // Line throw pairs (10m: med 26.3s, 12.5m: med 20.6s)
+      const base = d <= 10 ? 25.5 : 19.2
+      return Math.round(base * (gender === 'F' ? 1.19 : 1.0) * 100) / 100
+    }
+  }
+
+  // Exact/category pool baselines (M median where n is large, overall median for youth/small n)
+  // Youth / small-sample events show nearly identical M/F medians, so no extra factor for them.
+  if (code === 'PT' || d <= 7) {
+    // 4m precision throw (med 26.1s), 7m precision throw (med 37.6s)
+    return d <= 5 ? 26.1 : 37.6
+  }
+  if (code === 'OBS' || code.includes('OBS')) {
+    if (totalDist <= 50) return 44.8   // 50m OBS (11-12)
+    if (totalDist <= 100) return 96.5  // 100m OBS (13-14)
+    return Math.round(165 * genderFactor * 100) / 100 // 200m OBS (M 2:45, F 3:02)
+  }
+  if (code === 'CF') {
+    if (totalDist <= 50) return 43.9   // 50m carry half-full + fins
+    return Math.round(70.2 * (gender === 'F' ? 1.14 : 1.0) * 100) / 100 // 100m carry + fins (M 1:10, F 1:20)
+  }
+  if (code === 'TF' || code.includes('TOW')) {
+    if (totalDist <= 50) return 46.1   // 50m tow half-full + fins
+    return Math.round(71.0 * (gender === 'F' ? 1.13 : 1.0) * 100) / 100 // 100m tow + fins (M 1:11, F 1:20)
+  }
+  if (code === 'CAR' || code.includes('CAR') || code.includes('MAN')) {
+    if (totalDist <= 50) return Math.round(43.8 * (gender === 'F' ? 1.17 : 1.0) * 100) / 100 // 50m carry (M 43.8, F 51.4)
+    return Math.round(105 * genderFactor * 100) / 100 // 100m carry (no DB samples; extrapolated)
+  }
+  if (code === 'SUP' || code.includes('SUP')) {
+    if (totalDist <= 100) return 117.6 // 100m Super Lifesaver (1:57.6)
+    return Math.round(183 * (gender === 'F' ? 1.14 : 1.0) * 100) / 100 // 200m Super Lifesaver (M 3:03, F 3:28)
+  }
+  if (code === 'MED' || code.includes('MED')) {
+    return Math.round(91.7 * (gender === 'F' ? 1.18 : 1.0) * 100) / 100 // 100m Rescue Medley (M 1:32, F 1:48)
+  }
+
+  // Fallback for unknown styles
+  return Math.round((totalDist / 50) * 38 * genderFactor * 100) / 100
 }
 
 // ── XML Parsers (Quantum/Splash incoming) ─────────────────────────────────────

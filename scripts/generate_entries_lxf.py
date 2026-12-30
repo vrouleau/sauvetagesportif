@@ -1034,6 +1034,42 @@ def build_lxf(gen: EntriesGenerator, meet_name: str, lanes: int = DEFAULT_LANES,
     return lenex
 
 
+# Realistic Provincial record anchors (ms) per pool swimstyleid: (male_ms, female_ms).
+# Derived from the fast end (min / p10, excluding data outliers) of official results in
+# team-app backup `auto-2026-12-30-075650.db` (505 has no samples and is extrapolated from 504).
+POOL_RECORD_BASE_MS: dict[int, tuple[int, int]] = {
+    500: (36_000, 37_000),    # 50m Obstacle Swim (11-12)
+    501: (77_000, 80_000),    # 100m Obstacle Swim (13-14)
+    503: (127_000, 138_000),  # 200m Obstacle Swim
+    504: (34_000, 38_500),    # 50m Manikin Carry
+    505: (80_000, 90_000),    # 100m Manikin Carry (extrapolated)
+    506: (45_500, 44_500),    # 50m Manikin Carry (half-full)
+    508: (41_000, 39_500),    # 50m Manikin Carry w/ fins (half-full)
+    509: (53_500, 61_000),    # 100m Manikin Carry w/ fins
+    510: (70_000, 70_000),    # 100m Manikin Carry/Tow w/ fins (half-full)
+    511: (57_500, 65_500),    # 100m Manikin Tow w/ fins
+    513: (40_500, 41_500),    # 50m Manikin Tow w/ fins (half-full)
+    514: (96_000, 98_000),    # 100m Super Lifesaver
+    515: (145_000, 160_000),  # 200m Super Lifesaver
+    521: (17_500, 18_000),    # 4m Precision Throw
+    522: (24_000, 23_000),    # 7m Precision Throw
+    523: (16_500, 16_000),    # 10m Line Throw (pair)
+    524: (12_500, 14_500),    # 12.5m Line Throw (pair)
+    526: (69_000, 79_000),    # 100m Rescue Medley
+    527: (110_000, 129_000),  # 4x50m Medley Relay
+    528: (118_000, 138_000),  # 4x50m Obstacle Relay
+    531: (94_000, 112_000),   # 4x25m Manikin Relay
+}
+
+_RECORD_BRACKET_FACTOR: dict[str, float] = {
+    "Open": 1.00,
+    "15-18": 1.04,
+    "13-14": 1.08,
+    "11-12": 1.12,
+    "10-": 1.18,
+}
+
+
 def build_synthetic_record_lists(gen: EntriesGenerator) -> list[dict]:
     """Build deterministic 'Canadien' and 'Provincial' pool record lists.
     Canadian record is always faster than or equal to the Provincial record.
@@ -1049,8 +1085,14 @@ def build_synthetic_record_lists(gen: EntriesGenerator) -> list[dict]:
             lo, hi = BRACKET_RANGE[bracket]
             agemin = lo
             agemax = None if bracket == "Open" else hi
+            age_factor = _RECORD_BRACKET_FACTOR.get(bracket, 1.0)
             for gender in (1, 2):  # 1=M, 2=F
-                prov_ms = max(6000, int(max(distance * (relaycount or 1), 10) * rng.uniform(0.95, 1.15) * 1000))
+                base_pair = POOL_RECORD_BASE_MS.get(style_id)
+                if base_pair is not None:
+                    base_ms = base_pair[0 if gender == 1 else 1]
+                    prov_ms = max(6000, int(base_ms * age_factor * rng.uniform(0.98, 1.05)))
+                else:
+                    prov_ms = max(6000, int(max(distance * (relaycount or 1), 10) * rng.uniform(0.95, 1.15) * 1000))
                 can_ms = min(prov_ms, max(5500, int(prov_ms * rng.uniform(0.92, 0.99))))
                 fn = rng.choice(FIRST_NAMES_M if gender == 1 else FIRST_NAMES_F)
                 ln = rng.choice(LAST_NAMES)

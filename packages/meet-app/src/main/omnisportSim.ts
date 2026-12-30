@@ -188,6 +188,53 @@ export function parseScheduleBatch(payload: string): {
 }
 
 /**
+ * Estimate a realistic baseline time (seconds) from a cmd 004 start-list title & distance
+ * when a lane has no seed time. Derived from median official pool results in team-app backup
+ * `auto-2026-12-30-075650.db` (6 Quebec/Canadian meets, 3,644 individual + 394 relay results).
+ */
+export function estimateOmnisportBaselineSecs(title: string, distance: number): number {
+  const t = title.toUpperCase()
+  const d = Math.max(0, distance || 0)
+
+  // Relays
+  if (t.includes('RELAIS') || t.includes('RELAY')) {
+    if (t.includes('COMBIN') || t.includes('MEDLEY')) return 124.6 // 4x50m Medley Relay
+    if (t.includes('OBSTACLE')) return 135.9                       // 4x50m Obstacle Relay
+    if (t.includes('MANNEQUIN') || t.includes('MANIKIN')) return 109.1 // 4x25m Manikin Relay
+  }
+  // Throws
+  if (t.includes('CORDE') || t.includes('LINE THROW')) {
+    return d <= 10 || t.includes('10') ? 26.3 : 20.6
+  }
+  if (t.includes('PRÉCISION') || t.includes('PRECISION')) {
+    return d <= 5 || t.includes('4') ? 26.1 : 37.6
+  }
+  // Individual pool events
+  if (t.includes('OBSTACLE')) {
+    if (d <= 50) return 44.8
+    if (d <= 100) return 96.5
+    return 174.7
+  }
+  if (t.includes('REMORQUAGE') || t.includes('TOW')) {
+    return d <= 50 ? 46.1 : 76.6
+  }
+  if (t.includes('PALME') || t.includes('FINS')) {
+    return d <= 50 ? 43.9 : 76.0
+  }
+  if (t.includes('MANNEQUIN') || t.includes('MANIKIN') || t.includes('PORTAGE') || t.includes('CARRY')) {
+    if (d <= 50) return t.includes('½') || t.includes('HALF') ? 55.7 : 48.1
+    return 108.0
+  }
+  if (t.includes('ACIER') || t.includes('SUPER')) {
+    return d <= 100 ? 117.6 : 196.6
+  }
+  if (t.includes('COMBIN') || t.includes('MEDLEY')) {
+    return 99.8
+  }
+  return d > 0 ? d * 0.76 : 58.4
+}
+
+/**
  * Parse a cmd 004 heat start-list packet using positional console slots (slot 0 -> consoleSlot 1, ...),
  * matching real OmniSport 2000 hardware behavior. Slots at or past `maxConsoleLanes` are recorded in `ignoredSlots`.
  */
@@ -526,6 +573,7 @@ export class OmnisportSimulator {
       startList.eventKey7,
       occupiedConsoleSlots,
       {
+        baseSecs: estimateOmnisportBaselineSecs(startList.title, startList.distance),
         distance: startList.distance,
         withSplits: startList.distance === 0 ? true : undefined,
         dqLane: dqConsoleSlot,
