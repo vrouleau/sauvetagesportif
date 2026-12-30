@@ -18,7 +18,29 @@
 
 import { readFileSync, writeFileSync, existsSync, appendFileSync } from 'fs'
 import { join } from 'path'
+import net from 'net'
+import dgram from 'dgram'
 import type { WebContents } from 'electron'
+
+// ── Configuration ─────────────────────────────────────────────────────────────
+
+export const QUANTUM_DEFAULT_TCP_PORT = 2608
+export const QUANTUM_DEFAULT_UDP_SEND_PORT = 2606
+export const QUANTUM_DEFAULT_UDP_LISTEN_PORT = 2607
+
+export interface QuantumConfig {
+  transport: 'file' | 'tcp'
+  /** File mode: shared exchange folder (e.g. "C:\\quantum") */
+  folder?: string
+  /** TCP mode: Quantum IP/hostname; empty = UDP broadcast auto-discovery */
+  host?: string
+  /** TCP mode: Quantum TCP listen port (default 2608) */
+  tcpPort?: number
+  /** TCP mode: Quantum UDP listen port for KEEPALIVE polls (default 2606) */
+  udpSendPort?: number
+  /** TCP mode: local UDP port where Quantum sends KEEPALIVE replies (default 2607) */
+  udpListenPort?: number
+}
 
 // ── Shared entry shape used by both schedule and active-heat ─────────────────
 
@@ -96,6 +118,19 @@ export interface QuantumResult {
   }>
 }
 
+export interface QuantumKeepAlive {
+  name: string
+  version: string
+  role: string
+  isActiv: boolean
+  eventId: string
+  heatId: string
+  status: string
+  ip: string
+  mask: string
+  port: number
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function toQuantumTime(t?: string): string {
@@ -134,11 +169,11 @@ export function daytimeAttr(ev: { daytime?: string }): string {
   return m ? ` daytime="${m[1].padStart(2, '0')}:${m[2]}"` : ''
 }
 
-function entryXml(e: ScheduleEntry, indent: string): string {
+function entryXml(e: ScheduleEntry, indent: string, collapseRelayToPair = false): string {
   const entrytime = toQuantumTime(e.entryTime)
   const clubname  = (e.clubCode || e.clubName || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
   const relayLegs = (e.relayMembers ?? []).filter((m) => m.athleteId && m.athleteId > 0)
-  if (relayLegs.length > 1) {
+  if (relayLegs.length > 1 && !collapseRelayToPair) {
     const athletes = relayLegs.map((m) => {
       const fn = (m.firstName ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
       const ln = (m.lastName ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
@@ -153,21 +188,26 @@ function entryXml(e: ScheduleEntry, indent: string): string {
       `${indent}</ENTRY>`,
     ].join('\n')
   }
-  const firstname = e.firstName.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
-  const lastname  = e.lastName.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+  const pairLabel = collapseRelayToPair && relayLegs.length > 1
+    ? (e.lastName || relayLegs.map((m) => m.lastName).filter(Boolean).join('/'))
+    : ''
+  const firstname = (pairLabel ? '' : e.firstName).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+  const lastname  = (pairLabel || e.lastName).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+  const nation    = (e.nation || (collapseRelayToPair ? relayLegs[0]?.nation : '') || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+  const athleteId = e.athleteId || (collapseRelayToPair ? relayLegs[0]?.athleteId ?? 0 : 0)
   return [
     `${indent}<ENTRY lane="${e.lane}" entrytime="${entrytime}" clubname="${clubname}" code="${e.clubCode}">`,
     `${indent}  <ATHLETE firstname="${firstname}" lastname="${lastname}"` +
       (e.birthdate ? ` birthdate="${e.birthdate}"` : '') +
       (e.gender    ? ` gender="${e.gender}"`        : '') +
-      ` nation="${e.nation}" athleteid="${e.athleteId}">`,
+      ` nation="${nation}" athleteid="${athleteId}">`,
     `${indent}    <HANDICAP />`,
     `${indent}  </ATHLETE>`,
     `${indent}</ENTRY>`,
   ].join('\n')
 }
 
-// ── Encoding ─────────────────────────────────────────────────────────────────
+// ── Encoding (File protocol: Windows-1252) ───────────────────────────────────
 // Quantum reads and writes the exchange files in Windows-1252 (UTF-8 names
 // showed up as "LÃ©a Fournier", "Sept-ÃŽles").
 
@@ -195,22 +235,86 @@ export function decodeCp1252(bytes: Buffer): string {
   return new TextDecoder('windows-1252').decode(bytes)
 }
 
+// ── Framing (TCP & UDP protocol: SOH 0x01 + UTF-8 XML + EOT 0x04) ────────────
+
+export const QUANTUM_FRAME_START = 0x01
+export const QUANTUM_FRAME_END   = 0x04
+
+/** Encodes an XML payload into Quantum's MainMessageInterpreter wire frame.
+ *  Quantum requires UTF-8 XML with no `<?xml ...?>` declaration or leading whitespace. */
+export function encodeQuantumTcpFrame(xml: string): Buffer {
+  const body = Buffer.from(xml.trim(), 'utf8')
+  const frame = Buffer.allocUnsafe(body.length + 2)
+  frame[0] = QUANTUM_FRAME_START
+  body.copy(frame, 1)
+  frame[body.length + 1] = QUANTUM_FRAME_END
+  return frame
+}
+
+/** Stateful SOH (0x01) … EOT (0x04) stream frame decoder for Quantum TCP/UDP. */
+export class QuantumFrameDecoder {
+  private chunks: number[] = []
+  private inFrame = false
+
+  push(data: Buffer): string[] {
+    const messages: string[] = []
+    for (let i = 0; i < data.length; i++) {
+      const b = data[i]
+      if (b === QUANTUM_FRAME_START) {
+        this.chunks = []
+        this.inFrame = true
+      } else if (b === QUANTUM_FRAME_END) {
+        if (this.inFrame && this.chunks.length > 0) {
+          messages.push(Buffer.from(this.chunks).toString('utf8'))
+        }
+        this.chunks = []
+        this.inFrame = false
+      } else if (this.inFrame) {
+        this.chunks.push(b)
+      }
+    }
+    return messages
+  }
+
+  reset(): void {
+    this.chunks = []
+    this.inFrame = false
+  }
+}
+
 const VERSION_STRING = 'VERSION;SPLASH Meet Manager 11.84087'
 /** splash_send.txt unread for this long = Quantum missed it (see flush). */
 const STALE_SEND_MS = 3000
+const KEEPALIVE_INTERVAL_MS = 1500
+const TCP_RECONNECT_MS = 2000
 
-// ── Result parser ────────────────────────────────────────────────────────────
+// ── Parsers ──────────────────────────────────────────────────────────────────
 
-/** Parses Quantum's `SEND RESULTS;START … SEND RESULTS;END` reply. */
-export function parseQuantumResults(content: string): QuantumResult | null {
-  const startIdx = content.indexOf('SEND RESULTS;START')
-  const endIdx   = content.indexOf('SEND RESULTS;END')
-  if (startIdx === -1 || endIdx === -1) return null
+/** Parses Quantum's UDP `<KEEPALIVE …><STATUS …/><IPADDRESS …/></KEEPALIVE>` reply. */
+export function parseQuantumKeepAlive(xml: string): QuantumKeepAlive | null {
+  const root = xml.match(/<KEEPALIVE([^>]*)>/i)?.[1]
+  if (root === undefined) return null
+  const attr = (s: string, k: string) => s.match(new RegExp(`${k}="([^"]*)"`, 'i'))?.[1] ?? ''
+  const statusAttrs = xml.match(/<STATUS([^>]*)\/?>/i)?.[1] ?? ''
+  const ipAttrs     = xml.match(/<IPADDRESS([^>]*)\/?>/i)?.[1] ?? ''
+  return {
+    name:    attr(root, 'name'),
+    version: attr(root, 'version'),
+    role:    attr(root, 'role'),
+    isActiv: attr(root, 'isactiv').toLowerCase() === 'true',
+    eventId: attr(statusAttrs, 'eventid'),
+    heatId:  attr(statusAttrs, 'heatid'),
+    status:  attr(statusAttrs, 'status').toUpperCase(),
+    ip:      attr(ipAttrs, 'ip'),
+    mask:    attr(ipAttrs, 'mask'),
+    port:    parseInt(attr(ipAttrs, 'port'), 10) || QUANTUM_DEFAULT_TCP_PORT,
+  }
+}
 
-  const xml = content.slice(startIdx + 'SEND RESULTS;START'.length, endIdx)
-
-  // Extract heatid from <HEAT heatid="N" ...>
-  const heatId = parseInt(xml.match(/<HEAT[^>]*heatid="(\d+)"/i)?.[1] ?? '0')
+/** Parses `<HEAT heatid="N"><RESULTS>…</RESULTS></HEAT>` from either file or TCP replies. */
+export function parseQuantumHeatXml(xml: string): QuantumResult | null {
+  if (!/<HEAT\b/i.test(xml)) return null
+  const heatId = parseInt(xml.match(/<HEAT[^>]*heatid="(\d+)"/i)?.[1] ?? '0', 10)
 
   const results: QuantumResult['results'] = []
   // `\s` after the tag name: `<RESULT` must not match the `<RESULTS>` wrapper,
@@ -221,7 +325,7 @@ export function parseQuantumResults(content: string): QuantumResult | null {
     const attrs = m[1] ?? m[2] ?? ''
     const inner = m[3] ?? ''
 
-    const lane         = parseInt(attrs.match(/lane="(\d+)"/i)?.[1] ?? '0')
+    const lane         = parseInt(attrs.match(/lane="(\d+)"/i)?.[1] ?? '0', 10)
     const swimtime     = attrs.match(/swimtime="([^"]+)"/i)?.[1] ?? ''
     // LENEX-style signed hundredths (Quantum's FormatReactionTimeLenex: µs / 10000,
     // "+" when positive): "+65" = 0.65 s, "-3" = -0.03 s. Absent (no platforms) → null.
@@ -236,7 +340,7 @@ export function parseQuantumResults(content: string): QuantumResult | null {
     let sm: RegExpExecArray | null
     while ((sm = splitPat.exec(inner)) !== null) {
       const sa   = sm[1]
-      const dist = parseInt(sa.match(/distance="(\d+)"/i)?.[1] ?? '0')
+      const dist = parseInt(sa.match(/distance="(\d+)"/i)?.[1] ?? '0', 10)
       const st   = sa.match(/swimtime="([^"]+)"/i)?.[1] ?? ''
       if (dist && st) splits.push({ distance: dist, swimtime: st })
     }
@@ -245,9 +349,25 @@ export function parseQuantumResults(content: string): QuantumResult | null {
   return results.length ? { heatId, results } : null
 }
 
+/** Parses Quantum's results reply — both file protocol (`SEND RESULTS;START … END`)
+ *  and TCP protocol (`<HEATRESULTS><HEAT …>…</HEAT></HEATRESULTS>`). */
+export function parseQuantumResults(content: string): QuantumResult | null {
+  const startIdx = content.indexOf('SEND RESULTS;START')
+  const endIdx   = content.indexOf('SEND RESULTS;END')
+  if (startIdx !== -1 && endIdx !== -1) {
+    const xml = content.slice(startIdx + 'SEND RESULTS;START'.length, endIdx)
+    return parseQuantumHeatXml(xml)
+  }
+  if (/<HEATRESULTS\b/i.test(content)) {
+    return parseQuantumHeatXml(content)
+  }
+  return null
+}
+
 // ── QuantumBridge ─────────────────────────────────────────────────────────────
 
 export class QuantumBridge {
+  private mode: 'file' | 'tcp' = 'file'
   private folder: string | null = null
   private webContents: WebContents | null
   private pollTimer: ReturnType<typeof setInterval> | null = null
@@ -260,89 +380,241 @@ export class QuantumBridge {
   private lastWriteAt = 0
   private lastWritten = ''
 
+  // ── TCP / UDP state ─────────────────────────────────────────────────────────
+  private tcpHost = ''
+  private tcpPort = QUANTUM_DEFAULT_TCP_PORT
+  private udpSendPort = QUANTUM_DEFAULT_UDP_SEND_PORT
+  private udpListenPort = QUANTUM_DEFAULT_UDP_LISTEN_PORT
+  private tcpSocket: net.Socket | null = null
+  private tcpConnected = false
+  private tcpDecoder = new QuantumFrameDecoder()
+  private tcpReconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private udpSocket: dgram.Socket | null = null
+  private keepAliveTimer: ReturnType<typeof setInterval> | null = null
+  private lastKeepAliveStatusKey = ''
+  private lastConnectedLabel = ''
+
   constructor(webContents: WebContents) {
     this.webContents = webContents
   }
 
-  configure(folder: string): void {
+  /** Accepts either a folder path (file mode, legacy) or a QuantumConfig object. */
+  configure(folderOrConfig: string | QuantumConfig): void {
     this.stop()
-    this.folder = folder
-    this.start()
+    if (typeof folderOrConfig === 'string') {
+      this.mode = 'file'
+      this.folder = folderOrConfig
+      this.startFile()
+      return
+    }
+    if (folderOrConfig.transport === 'tcp') {
+      this.mode = 'tcp'
+      this.folder = folderOrConfig.folder ?? null
+      this.tcpHost = (folderOrConfig.host ?? '').trim()
+      this.tcpPort = folderOrConfig.tcpPort || QUANTUM_DEFAULT_TCP_PORT
+      this.udpSendPort = folderOrConfig.udpSendPort || QUANTUM_DEFAULT_UDP_SEND_PORT
+      this.udpListenPort = folderOrConfig.udpListenPort || QUANTUM_DEFAULT_UDP_LISTEN_PORT
+      this.startTcp()
+    } else {
+      this.mode = 'file'
+      this.folder = folderOrConfig.folder ?? ''
+      if (this.folder) this.startFile()
+    }
   }
 
   setActiveHeat(heat: ActiveHeat): void {
     this.activeHeat = heat
+    // In TCP mode, immediately push the heat's start list so edits to lanes/athletes
+    // appear in Quantum right away without waiting for Quantum to send <ASKNAMES>.
+    if (this.mode === 'tcp' && this.tcpConnected) {
+      const xml = this.buildStartListXml(String(heat.eventId), String(heat.heatId))
+      if (xml) this.sendTcp(xml)
+    }
   }
 
   setSchedule(events: ScheduleEvent[]): void {
     this.schedule = events
   }
 
-  /** Quantum never pushes results: the meet manager asks with
-   *  `ASK RESULTS;EVENTID=n;HEATID=n` (Quantum splits on ';' and takes the
-   *  text after '=' of fields 1 and 2), and Quantum answers with
-   *  `SEND RESULTS;START … SEND RESULTS;END` or `SEND RESULTS;NOT FOUND`. */
+  /** Quantum never pushes results: the meet manager asks and Quantum replies.
+   *  - File mode: `ASK RESULTS;EVENTID=n;HEATID=n` → `SEND RESULTS;START … END`
+   *  - TCP mode:  `<ASKRESULTS eventid="n" heatid="n" />` → `<HEATRESULTS><HEAT …>…</HEAT></HEATRESULTS>` */
   askResults(eventId: number | string, heatId: number | string): void {
     this.lastAskedHeatId = Number(heatId) || 0
-    this.queue(`ASK RESULTS;EVENTID=${eventId};HEATID=${heatId}`)
+    if (this.mode === 'tcp') {
+      this.sendTcp(`<ASKRESULTS eventid="${eventId}" heatid="${heatId}" />`)
+    } else {
+      this.queue(`ASK RESULTS;EVENTID=${eventId};HEATID=${heatId}`)
+    }
+  }
+
+  /** TCP mode: push the full meet schedule (`<MEET>`) to Quantum on demand. */
+  sendScheduleTcp(): void {
+    if (this.mode !== 'tcp') return
+    const xml = this.buildMeetXml()
+    if (xml) this.sendTcp(xml)
+  }
+
+  /** TCP mode: query Quantum's loaded events/heats (`<ASKEVENTS />`). */
+  askEventsTcp(): void {
+    if (this.mode !== 'tcp') return
+    this.sendTcp('<ASKEVENTS />')
   }
 
   // ── XML builders ────────────────────────────────────────────────────────────
 
-  private buildSchedule(): string {
-    if (!this.schedule.length) return ''
+  private buildEventXml(ev: ScheduleEvent, orderIndex: number, includeEntries: boolean): string {
+    const order      = ev.order ?? orderIndex + 1
+    const round      = ev.round ?? 'PRE'
+    const genderAttr = ev.gender !== 'X' ? ` gender="${ev.gender}"` : ''
+    const numAttr    = ev.eventNumber > 0 ? ` number="${ev.eventNumber}"` : ''
+    const dayAttr    = daytimeAttr(ev)
+    const statAttr   = ev.status  ? ` status="${ev.status}"`  : ''
 
-    const eventLines = this.schedule.map((ev, i) => {
-      const order      = ev.order ?? i + 1
-      const round      = ev.round ?? 'PRE'
-      const genderAttr = ev.gender !== 'X' ? ` gender="${ev.gender}"` : ''
-      const numAttr    = ev.eventNumber > 0 ? ` number="${ev.eventNumber}"` : ''
-      const dayAttr    = daytimeAttr(ev)
-      const statAttr   = ev.status  ? ` status="${ev.status}"`  : ''
+    const swimstyleEl = swimstyleXml(ev, '      ')
 
-      const swimstyleEl = swimstyleXml(ev, '      ')
-
-      if (ev.heats.length === 0) {
-        return [
-          `    <EVENT eventid="${ev.eventId}"${dayAttr}${numAttr}${genderAttr} order="${order}" round="${round}"${statAttr}>`,
-          swimstyleEl,
-          `      <HEATS />`,
-          `    </EVENT>`,
-        ].join('\n')
-      }
-
-      const heatLines = ev.heats.map((h) => {
-        const heatName  = h.heatName  ?? `Série ${h.heatNumber}`
-        const heatOrder = h.heatOrder ?? h.heatNumber
-        const entryLines = h.entries.map((e) => entryXml(e, '          ')).join('\n')
-        return [
-          `        <HEAT heatid="${h.heatId}" name="${heatName}" number="${h.heatNumber}" order="${heatOrder}">`,
-          `          <ENTRIES>`,
-          entryLines,
-          `          </ENTRIES>`,
-          `        </HEAT>`,
-        ].join('\n')
-      }).join('\n')
-
+    if (ev.heats.length === 0) {
       return [
         `    <EVENT eventid="${ev.eventId}"${dayAttr}${numAttr}${genderAttr} order="${order}" round="${round}"${statAttr}>`,
         swimstyleEl,
-        `      <HEATS>`,
-        heatLines,
-        `      </HEATS>`,
+        `      <HEATS />`,
         `    </EVENT>`,
+      ].join('\n')
+    }
+
+    // Non-swimming pairs (e.g. 10m / 12.5m Line Throw, distance < 25m with relaycount=2):
+    // Quantum's LapsInfo.IsRaceRelay is false when there is no relay takeover lap, so
+    // sending multiple <ATHLETE> tags hides the members behind the club code. Collapse
+    // them into a single <ATHLETE> carrying the pair name ("Boucher/Fournier").
+    const collapseRelayToPair = ev.distance > 0 && ev.distance < 25 && (ev.relayCount ?? 1) > 1
+    const heatLines = ev.heats.map((h) => {
+      const heatName  = xmlAttr(h.heatName ?? `Série ${h.heatNumber}`)
+      const heatOrder = h.heatOrder ?? h.heatNumber
+      if (!includeEntries) {
+        return `        <HEAT heatid="${h.heatId}" name="${heatName}" number="${h.heatNumber}" order="${heatOrder}" />`
+      }
+      const entryLines = h.entries.map((e) => entryXml(e, '          ', collapseRelayToPair)).join('\n')
+      return [
+        `        <HEAT heatid="${h.heatId}" name="${heatName}" number="${h.heatNumber}" order="${heatOrder}">`,
+        `          <ENTRIES>`,
+        entryLines,
+        `          </ENTRIES>`,
+        `        </HEAT>`,
       ].join('\n')
     }).join('\n')
 
     return [
-      'SEND NAMES;START',
+      `    <EVENT eventid="${ev.eventId}"${dayAttr}${numAttr}${genderAttr} order="${order}" round="${round}"${statAttr}>`,
+      swimstyleEl,
+      `      <HEATS>`,
+      heatLines,
+      `      </HEATS>`,
+      `    </EVENT>`,
+    ].join('\n')
+  }
+
+  /** `<MEET>` schedule XML for DH Splash TCP (`<ASKSCHEDULE />` reply).
+   *  Quantum's SplashReadtcp clears Rounds, sets FirstHeatOffset=0, and subtracts
+   *  1 from HEAT@number (`n = number - 1`) to index into the round's heat label
+   *  map (`TextMap[n]`). Without `<ROUNDS>`, Quantum auto-fills `0, 1, 2, …`;
+   *  providing `<ROUND heats="1 2 3 …" />` maps 0-based indices back to 1-based
+   *  heat numbers in Quantum's UI. */
+  buildMeetXml(): string {
+    if (!this.schedule.length) return ''
+    const roundMeta: Record<string, { title: string; one: string }> = {
+      PRE: { title: 'Preliminaries', one: 'Prelim' },
+      FIN: { title: 'Finals', one: 'Final' },
+      TIM: { title: 'Timed Finals', one: 'Timed Final' },
+      SEM: { title: 'Semifinals', one: 'Semifinal' },
+    }
+    const roundsUsed = Array.from(new Set(this.schedule.map((ev) => ev.round ?? 'PRE')))
+    const maxHeatNum = Math.max(
+      20,
+      ...this.schedule.flatMap((ev) => ev.heats.map((h) => h.heatNumber)),
+    )
+    const heatLabels = Array.from({ length: maxHeatNum }, (_, i) => String(i + 1)).join(' ')
+    const roundLines = roundsUsed.map((r) => {
+      const m = roundMeta[r] ?? { title: r, one: r }
+      return `        <ROUND round="${xmlAttr(r)}" roundtitle="${xmlAttr(m.title)}" roundone="${xmlAttr(m.one)}" heats="${heatLabels}" />`
+    }).join('\n')
+    const eventLines = this.schedule.map((ev, i) => this.buildEventXml(ev, i, false)).join('\n')
+    return [
+      '<MEET>',
+      '  <SESSIONS>',
+      '    <SESSION number="1">',
+      '      <ROUNDS>',
+      roundLines,
+      '      </ROUNDS>',
+      '      <EVENTS>',
+      eventLines,
+      '      </EVENTS>',
+      '    </SESSION>',
+      '  </SESSIONS>',
+      '</MEET>',
+    ].join('\n')
+  }
+
+  /** `<STARTLIST>` XML for the entire schedule, a single event, or a single heat. */
+  buildStartListXml(eventId?: string, heatId?: string): string {
+    if (eventId && heatId) {
+      const h = this.findHeat(eventId, heatId)
+      if (!h) {
+        this.log('SENT', `(no reply: heat ${heatId} of event ${eventId} unknown)`)
+        return ''
+      }
+      const round      = h.round ?? 'PRE'
+      const heatName   = `Série ${h.heatNumber}`
+      const collapseRelayToPair = h.distance > 0 && h.distance < 25 && (h.relayCount ?? 1) > 1
+      const entryLines = h.entries.map((e) => entryXml(e, '            ', collapseRelayToPair)).join('\n')
+      return [
+        '<STARTLIST>',
+        '  <EVENTS>',
+        `    <EVENT eventid="${eventId}"${daytimeAttr(h)} gender="${h.gender}" number="${h.eventNumber}" order="0" round="${round}">`,
+        swimstyleXml(h, '      '),
+        '      <HEATS>',
+        `        <HEAT heatid="${heatId}" name="${heatName}" number="${h.heatNumber}" order="${h.heatNumber}">`,
+        '          <ENTRIES>',
+        entryLines,
+        '          </ENTRIES>',
+        '        </HEAT>',
+        '      </HEATS>',
+        '    </EVENT>',
+        '  </EVENTS>',
+        '</STARTLIST>',
+      ].join('\n')
+    }
+
+    if (eventId) {
+      const idx = this.schedule.findIndex((e) => String(e.eventId) === eventId)
+      if (idx === -1) {
+        this.log('SENT', `(no reply: event ${eventId} unknown)`)
+        return ''
+      }
+      const ev = this.schedule[idx]
+      return [
+        '<STARTLIST>',
+        '  <EVENTS>',
+        this.buildEventXml(ev, idx, true),
+        '  </EVENTS>',
+        '</STARTLIST>',
+      ].join('\n')
+    }
+
+    if (!this.schedule.length) return ''
+    const eventLines = this.schedule.map((ev, i) => this.buildEventXml(ev, i, true)).join('\n')
+    return [
       '<STARTLIST>',
       '  <EVENTS>',
       eventLines,
       '  </EVENTS>',
       '</STARTLIST>',
-      'SEND NAMES;END',
     ].join('\n')
+  }
+
+  private buildSchedule(): string {
+    const xml = this.buildStartListXml()
+    if (!xml) return ''
+    return ['SEND NAMES;START', xml, 'SEND NAMES;END'].join('\n')
   }
 
   /** The heat Quantum asked about: the last one sent with "→ Quantum" when it
@@ -366,38 +638,194 @@ export class QuantumBridge {
   }
 
   private buildStartList(eventId: string, heatId: string): string {
-    const h = this.findHeat(eventId, heatId)
-    if (!h) {
-      this.log('SENT', `(no reply: heat ${heatId} of event ${eventId} unknown)`)
-      return ''
-    }
-
-    const round     = h.round ?? 'PRE'
-    const heatName  = `Série ${h.heatNumber}`
-    const entryLines = h.entries.map((e) => entryXml(e, '            ')).join('\n')
-
-    return [
-      'SEND NAMES;START',
-      '<STARTLIST>',
-      '  <EVENTS>',
-      `    <EVENT eventid="${eventId}"${daytimeAttr(h)} gender="${h.gender}" number="${h.eventNumber}" order="0" round="${round}">`,
-      swimstyleXml(h, '      '),
-      '      <HEATS>',
-      `        <HEAT heatid="${heatId}" name="${heatName}" number="${h.heatNumber}" order="${h.heatNumber}">`,
-      '          <ENTRIES>',
-      entryLines,
-      '          </ENTRIES>',
-      '        </HEAT>',
-      '      </HEATS>',
-      '    </EVENT>',
-      '  </EVENTS>',
-      '</STARTLIST>',
-      'SEND NAMES;END',
-    ].join('\n')
+    const xml = this.buildStartListXml(eventId, heatId)
+    if (!xml) return ''
+    return ['SEND NAMES;START', xml, 'SEND NAMES;END'].join('\n')
   }
 
+  // ── TCP & UDP transport (DH Splash TCP) ─────────────────────────────────────
 
-  // ── File I/O ─────────────────────────────────────────────────────────────────
+  private startTcp(): void {
+    this.lastKeepAliveStatusKey = ''
+    this.lastConnectedLabel = ''
+    this.tcpDecoder.reset()
+    this.startUdpKeepAlive()
+    if (this.tcpHost && this.tcpHost !== 'auto' && this.tcpHost !== '255.255.255.255') {
+      this.connectTcp(this.tcpHost, this.tcpPort)
+    }
+  }
+
+  private connectTcp(host: string, port: number): void {
+    if (this.tcpSocket) {
+      this.tcpSocket.removeAllListeners()
+      this.tcpSocket.destroy()
+      this.tcpSocket = null
+    }
+    this.tcpConnected = false
+    this.tcpDecoder.reset()
+    if (this.tcpReconnectTimer) {
+      clearTimeout(this.tcpReconnectTimer)
+      this.tcpReconnectTimer = null
+    }
+
+    const socket = net.createConnection({ host, port })
+    socket.setNoDelay(true)
+    this.tcpSocket = socket
+
+    socket.on('connect', () => {
+      this.tcpConnected = true
+      this.emitConnected(`Quantum (${host}:${port} TCP)`)
+    })
+
+    socket.on('data', (chunk: Buffer) => {
+      const frames = this.tcpDecoder.push(chunk)
+      for (const xml of frames) {
+        this.log('RECEIVED', xml)
+        this.handleTcpMessage(xml)
+      }
+    })
+
+    socket.on('error', (err) => {
+      console.error('[Quantum TCP] socket error:', err.message)
+    })
+
+    socket.on('close', () => {
+      this.tcpConnected = false
+      if (this.tcpSocket === socket) this.tcpSocket = null
+      if (this.mode === 'tcp' && this.udpSocket) {
+        this.tcpReconnectTimer = setTimeout(() => {
+          this.tcpReconnectTimer = null
+          if (this.mode === 'tcp' && this.udpSocket && !this.tcpSocket && host) {
+            this.connectTcp(host, port)
+          }
+        }, TCP_RECONNECT_MS)
+      }
+    })
+  }
+
+  private sendTcp(xml: string): void {
+    if (!this.tcpSocket || !this.tcpConnected) return
+    try {
+      this.tcpSocket.write(encodeQuantumTcpFrame(xml))
+      this.log('SENT', xml.split('\n')[0])
+    } catch (e) {
+      console.error('[Quantum TCP] write error:', e)
+    }
+  }
+
+  private handleTcpMessage(raw: string): void {
+    const xml = raw.trim()
+    if (!xml) return
+
+    if (/^<ASKSCHEDULE\b/i.test(xml)) {
+      const meet = this.buildMeetXml()
+      if (meet) this.sendTcp(meet)
+      return
+    }
+
+    if (/^<ASKRECORDS\b/i.test(xml)) {
+      // Quantum's SplashReadtcp.ProcessXmlInfo checks xml.IndexOf("<RECORDLISTS>"),
+      // so self-closing <RECORDLISTS /> throws ArgumentOutOfRangeException.
+      this.sendTcp('<RECORDLISTS></RECORDLISTS>')
+      return
+    }
+
+    if (/^<ASKNAMES\b/i.test(xml)) {
+      const eventId = xml.match(/eventid="([^"]+)"/i)?.[1]
+      const heatId  = xml.match(/heatid="([^"]+)"/i)?.[1]
+      const response = this.buildStartListXml(eventId, heatId)
+      if (response) this.sendTcp(response)
+      return
+    }
+
+    if (/^<HEATRESULTS\b/i.test(xml)) {
+      const parsed = parseQuantumResults(xml)
+      if (parsed) {
+        if (!parsed.heatId) parsed.heatId = this.lastAskedHeatId
+        this.webContents?.send('quantum:result', parsed)
+      } else {
+        this.webContents?.send('quantum:results-not-found', { heatId: this.lastAskedHeatId })
+      }
+      return
+    }
+  }
+
+  private startUdpKeepAlive(): void {
+    const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+    this.udpSocket = sock
+
+    const decoder = new QuantumFrameDecoder()
+    sock.on('message', (msg: Buffer, rinfo) => {
+      decoder.reset()
+      const frames = decoder.push(msg)
+      for (const xml of frames) {
+        this.handleUdpKeepAlive(xml, rinfo.address)
+      }
+    })
+
+    sock.on('error', (err) => {
+      console.error('[Quantum UDP] socket error:', err.message)
+    })
+
+    sock.bind(this.udpListenPort, () => {
+      const isBroadcast = !this.tcpHost || this.tcpHost === 'auto' || this.tcpHost === '255.255.255.255'
+      if (isBroadcast) {
+        try { sock.setBroadcast(true) } catch { /* ignore */ }
+      }
+      const sendPoll = () => {
+        if (!this.udpSocket) return
+        const targetHost = isBroadcast ? '255.255.255.255' : this.tcpHost
+        const frame = encodeQuantumTcpFrame('<KEEPALIVE />')
+        sock.send(frame, this.udpSendPort, targetHost, (err) => {
+          if (err) console.error('[Quantum UDP] send error:', err.message)
+        })
+      }
+      sendPoll()
+      this.keepAliveTimer = setInterval(sendPoll, KEEPALIVE_INTERVAL_MS)
+    })
+  }
+
+  private handleUdpKeepAlive(xml: string, remoteAddress: string): void {
+    const ka = parseQuantumKeepAlive(xml)
+    if (!ka) return
+
+    // Auto-discover Quantum's TCP endpoint when host wasn't fixed
+    const discoveredHost = ka.ip || remoteAddress
+    const discoveredPort = ka.port || this.tcpPort
+    if (!this.tcpSocket && discoveredHost) {
+      this.tcpHost = discoveredHost
+      this.tcpPort = discoveredPort
+      this.connectTcp(discoveredHost, discoveredPort)
+    }
+
+    const parts = [ka.name || 'Quantum', ka.version].filter(Boolean).join(' ')
+    const roleTag = ka.role ? ` · ${ka.role}` : ''
+    this.emitConnected(`${parts} (TCP${roleTag})`)
+
+    if (ka.eventId && ka.heatId && (ka.status === 'READY' || ka.status === 'OFFICIAL')) {
+      const key = `${ka.eventId}|${ka.heatId}|${ka.status}`
+      if (key !== this.lastKeepAliveStatusKey) {
+        this.lastKeepAliveStatusKey = key
+        this.webContents?.send('quantum:heat-status', {
+          eventId: ka.eventId,
+          heatId: ka.heatId,
+          status: ka.status,
+        })
+        if (ka.status === 'OFFICIAL') {
+          this.askResults(ka.eventId, ka.heatId)
+        }
+      }
+    }
+  }
+
+  private emitConnected(label: string): void {
+    if (label !== this.lastConnectedLabel) {
+      this.lastConnectedLabel = label
+      this.webContents?.send('quantum:connected', label)
+    }
+  }
+
+  // ── File I/O (DH Splash File protocol) ──────────────────────────────────────
 
   private get sendFile(): string    { return join(this.folder!, 'splash_send.txt') }
   private get receiveFile(): string { return join(this.folder!, 'splash_receive.txt') }
@@ -445,7 +873,7 @@ export class QuantumBridge {
     return ''
   }
 
-  // ── Message handler ──────────────────────────────────────────────────────────
+  // ── File message handler ────────────────────────────────────────────────────
 
   private handle(content: string): void {
     const lines = content.split(/\r?\n/)
@@ -509,13 +937,14 @@ export class QuantumBridge {
   /** Traffic except heartbeats goes to quantum.log in the Quantum folder, so a
    *  message can be inspected after the bridge consumed it. */
   private log(direction: 'SENT' | 'RECEIVED', text: string): void {
+    if (!this.folder) return
     try {
-      appendFileSync(join(this.folder!, 'quantum.log'),
+      appendFileSync(join(this.folder, 'quantum.log'),
         `[${new Date().toISOString()}] ${direction}\n${text}\n`, 'utf8')
     } catch { /* logging only */ }
   }
 
-  private start(): void {
+  private startFile(): void {
     this.outbox = []
     this.queue(VERSION_STRING)
     this.pollTimer    = setInterval(() => this.poll(), 150)
@@ -527,6 +956,21 @@ export class QuantumBridge {
   stop(): void {
     if (this.pollTimer)     { clearInterval(this.pollTimer);     this.pollTimer     = null }
     if (this.heartbeatTimer){ clearInterval(this.heartbeatTimer); this.heartbeatTimer = null }
+    if (this.keepAliveTimer){ clearInterval(this.keepAliveTimer); this.keepAliveTimer = null }
+    if (this.tcpReconnectTimer) { clearTimeout(this.tcpReconnectTimer); this.tcpReconnectTimer = null }
+    if (this.tcpSocket) {
+      this.tcpSocket.removeAllListeners()
+      this.tcpSocket.destroy()
+      this.tcpSocket = null
+    }
+    this.tcpConnected = false
+    if (this.udpSocket) {
+      this.udpSocket.removeAllListeners()
+      try { this.udpSocket.close() } catch { /* ignore */ }
+      this.udpSocket = null
+    }
+    this.lastKeepAliveStatusKey = ''
+    this.lastConnectedLabel = ''
   }
 
   destroy(): void {

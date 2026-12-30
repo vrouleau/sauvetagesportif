@@ -344,7 +344,11 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   const [timingConsole, setTimingConsole] = useState<'quantum' | 'daktronics'>(() =>
     localStorage.getItem('timing-console-type') === 'daktronics' ? 'daktronics' : 'quantum',
   )
+  const [quantumTransport, setQuantumTransport] = useState<'file' | 'tcp'>(() =>
+    localStorage.getItem('quantum-transport') === 'tcp' ? 'tcp' : 'file',
+  )
   const [quantumFolder, setQuantumFolder] = useState(() => localStorage.getItem('quantum-folder') || 'C:\\quantum')
+  const [quantumHost, setQuantumHost] = useState(() => localStorage.getItem('quantum-host') || '')
   const [omnisportTransport, setOmnisportTransport] = useState<'serial' | 'udp'>(() =>
     localStorage.getItem('omnisport-transport') === 'udp' ? 'udp' : 'serial',
   )
@@ -1300,11 +1304,23 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     const schedule = buildTimingSchedule()
     if (timingConsole === 'quantum') {
       const api = quantumApi()
-      if (!api || !quantumFolder.trim()) return
-      localStorage.setItem('quantum-folder', quantumFolder.trim())
+      if (!api) return
       setQuantumConnected(false)
-      api.configure(quantumFolder.trim())
-      api.setSchedule(schedule)
+      setQuantumVersion('')
+      if (quantumTransport === 'tcp') {
+        const spec = quantumHost.trim()
+        localStorage.setItem('quantum-host', spec)
+        const m = spec.match(/^([^:]+):(\d+)$/)
+        const host = m ? m[1] : spec
+        const tcpPort = m ? parseInt(m[2], 10) : 2608
+        api.setSchedule(schedule)
+        api.configure({ transport: 'tcp', host, tcpPort })
+      } else {
+        if (!quantumFolder.trim()) return
+        localStorage.setItem('quantum-folder', quantumFolder.trim())
+        api.setSchedule(schedule)
+        api.configure({ transport: 'file', folder: quantumFolder.trim() })
+      }
     } else {
       const api = omnisportApi()
       if (!api) return
@@ -1664,13 +1680,43 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           className={`w-2 h-2 rounded-full shrink-0 ${quantumConnected ? 'bg-green-400' : 'bg-gray-500'}`}
         />
         {timingConsole === 'quantum' ? (
-          <input
-            className="border border-blue-700 bg-blue-900 text-blue-100 placeholder-blue-500 px-1 py-0 text-xs w-52 font-mono"
-            value={quantumFolder}
-            onChange={(e) => setQuantumFolder(e.target.value)}
-            placeholder="Quantum folder path…"
-            onKeyDown={(e) => { if (e.key === 'Enter') handleConnectTimingConsole() }}
-          />
+          <>
+            <select
+              value={quantumTransport}
+              onChange={(e) => {
+                const next = e.target.value as 'file' | 'tcp'
+                quantumApi()?.stop?.()
+                setQuantumConnected(false)
+                setQuantumVersion('')
+                setQuantumTransport(next)
+                localStorage.setItem('quantum-transport', next)
+              }}
+              aria-label="Quantum transport"
+              title="DH Splash (dossier partagé) ou DH Splash TCP (port 2608 + UDP 2606/2607)"
+              className="border border-blue-700 bg-blue-900 text-blue-200 font-mono text-2xs px-1 py-0 cursor-pointer"
+            >
+              <option value="file">FILE</option>
+              <option value="tcp">TCP</option>
+            </select>
+            {quantumTransport === 'file' ? (
+              <input
+                className="border border-blue-700 bg-blue-900 text-blue-100 placeholder-blue-500 px-1 py-0 text-xs w-48 font-mono"
+                value={quantumFolder}
+                onChange={(e) => setQuantumFolder(e.target.value)}
+                placeholder="Quantum folder path…"
+                onKeyDown={(e) => { if (e.key === 'Enter') handleConnectTimingConsole() }}
+              />
+            ) : (
+              <input
+                className="border border-blue-700 bg-blue-900 text-blue-100 placeholder-blue-500 px-1 py-0 text-xs w-48 font-mono"
+                value={quantumHost}
+                onChange={(e) => setQuantumHost(e.target.value)}
+                placeholder="Auto (LAN) ou IP:2608"
+                title="Laisser vide pour découverte automatique UDP sur le LAN, ou entrer l'IP de Quantum (ex. 127.0.0.1 ou 192.168.1.50:2608)"
+                onKeyDown={(e) => { if (e.key === 'Enter') handleConnectTimingConsole() }}
+              />
+            )}
+          </>
         ) : (
           <>
             <select
