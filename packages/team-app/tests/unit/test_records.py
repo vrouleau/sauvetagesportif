@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import io
+import random
 import sys
 import zipfile
 from datetime import datetime
@@ -58,7 +59,7 @@ def _seed_pool_meet(db, *, course: int = COURSE_SCM, meet_type: str = "POOL"):
     db.add(SwimStyle(swimstyleid=501, distance=100, stroke=1, relaycount=1, name="100m Nage avec obstacles", code="ID501"))
     db.add(SwimSession(swimsessionid=1, meetsid=1, name="S1", sessionnumber=1, course=course,
                        startdate=datetime(2026, 6, 1)))
-    db.add(SwimEvent(swimeventid=10, swimsessionid=1, eventnumber=1, swimstyleid=501, gender=1, round=5))
+    db.add(SwimEvent(swimeventid=10, meetsid=1, swimsessionid=1, eventnumber=1, swimstyleid=501, gender=1, round=5))
     db.add(AgeGroup(agegroupid=100, swimeventid=10, agemin=15, agemax=18, gender=1))
     db.flush()
 
@@ -97,7 +98,7 @@ def test_generate_lxf_omits_recordlists_for_beach_meet(db):
 
 
 def test_synthetic_recordlists_have_can_le_qc_and_open_19_plus():
-    gen = gel.EntriesGenerator("POOL", 2, 20, season_year=2026, seed=42)
+    gen = gel.EntriesGenerator("POOL", 2, 20, season_year=2026, rng=random.Random(42))
     lists = gel.build_synthetic_record_lists(gen)
     assert [l["name"] for l in lists] == ["Canadien", "Provincial"]
     assert [l["code"] for l in lists] == ["CAN", "QC"]
