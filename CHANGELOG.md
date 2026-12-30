@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.8.2] - 2026-12-30
+
+### ✨ Features
+
+- add pool record lists across team-app, LXF, meet-app, and Quantum (#237) (`9cdda5c`)
+- add Swiss Timing Quantum DH Splash TCP transport (#236) (`b02f404`)
+
+### 🐛 Bug Fixes
+
+- keep injectedDb as 4th param in saveBackupTimes for test parity (`7c22852`)
+
+### Other
+
+- meet-app: highlight >300ms backup discrepancies, persist padtime, and simulate late-pad/DNS in OmniSport (`05f2d31`)
+
 ## [0.8.1] - 2026-12-28
 
 ### 🐛 Bug Fixes
