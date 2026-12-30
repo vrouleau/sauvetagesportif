@@ -285,6 +285,8 @@ const api = {
       ipcRenderer.invoke('db:get-results-list', selectedEventIds),
     getBrokenRecords: (eventId: number) =>
       ipcRenderer.invoke('db:get-broken-records', eventId),
+    getBrokenRecordsReport: (eventIds: number[]) =>
+      ipcRenderer.invoke('db:get-broken-records-report', eventIds),
     // Finals
     getFinalEvents: () =>
       ipcRenderer.invoke('db:get-final-events'),

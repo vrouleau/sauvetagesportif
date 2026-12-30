@@ -101,7 +101,7 @@ function phaseTag(phase: 'Finale' | 'Eliminatoire' | 'Finale directe'): string {
   return ''
 }
 
-type ReportType = 'heatList' | 'startList' | 'timingSheets' | 'blankTimingSheets' | 'positionSheets' | 'marshallingSheets' | 'combinedResults' | 'beachNumbers' | 'entriesByEvent' | 'pointStandings' | 'resultsList'
+type ReportType = 'heatList' | 'startList' | 'timingSheets' | 'blankTimingSheets' | 'positionSheets' | 'marshallingSheets' | 'combinedResults' | 'beachNumbers' | 'entriesByEvent' | 'pointStandings' | 'resultsList' | 'brokenRecords'
 
 /** Reports that need no event selection to generate */
 const NO_SELECTION_REPORTS: ReportType[] = ['beachNumbers', 'blankTimingSheets']
@@ -116,6 +116,7 @@ const REPORT_LABELS: Record<'fr' | 'en', Record<ReportType, string>> = {
     marshallingSheets: 'Présences marshalling',
     entriesByEvent: 'Liste des inscriptions par épreuves',
     resultsList: 'Liste des Résultats',
+    brokenRecords: 'Nouveaux records par discipline',
     combinedResults: 'Résultat Combiné',
     pointStandings: 'Classement au points',
     beachNumbers: 'Identifiants plage',
@@ -129,6 +130,7 @@ const REPORT_LABELS: Record<'fr' | 'en', Record<ReportType, string>> = {
     marshallingSheets: 'Marshalling Check-in',
     entriesByEvent: 'Entries by Event',
     resultsList: 'Results List',
+    brokenRecords: 'Broken Records by Event',
     combinedResults: 'Combined Results',
     pointStandings: 'Point Standings',
     beachNumbers: 'Beach Numbers',
@@ -623,6 +625,71 @@ function buildStartListPageHeader(
 </tr>
 </table>
 </div>\n`
+}
+
+function generateBrokenRecordsPdfHtml(rows: Array<{
+  eventId: number; eventNumber: number; gender: number; styleName: string
+  heatNumber: number | null; athleteName: string; age: number | null
+  clubCode: string; clubNation: string; swimtime: number; previousTime: number
+  recordListName: string; recordListCode: string; ageGroupLabel: string
+}>): string {
+  const genderTitle = (g: number): string => {
+    if (g === 1) return tx('Messieurs', 'Men')
+    if (g === 2) return tx('Dames', 'Women')
+    if (g === 3) return tx('Mixte', 'Mixed')
+    return tx('Tous', 'All')
+  }
+  const byEvent = new Map<number, typeof rows>()
+  for (const r of rows) {
+    const arr = byEvent.get(r.eventId) ?? []
+    arr.push(r)
+    byEvent.set(r.eventId, arr)
+  }
+
+  let body = `<div class="title-bar">
+  <span class="title-left">${esc(tx('Nouveaux records par discipline', 'Broken Records by Event'))}</span>
+  <span class="title-right">${esc(tx('Toutes les épreuves', 'All events'))}</span>
+</div>\n`
+
+  if (rows.length === 0) {
+    body += `<p style="font-size:9pt;margin-top:8pt;">${esc(tx('Aucun record battu.', 'No broken records.'))}</p>`
+  } else {
+    for (const evRows of byEvent.values()) {
+      const first = evRows[0]
+      body += `<div class="ev-hdr">${esc(`${genderTitle(first.gender)}, ${first.styleName}`)}</div>\n`
+      body += `<table width="100%" cellspacing="0" cellpadding="1" border="0" class="rec-tbl">\n`
+      for (const r of evRows) {
+        const heatLbl = r.heatNumber != null ? `${tx('Série', 'Heat')} ${r.heatNumber}` : ''
+        body += `<tr>
+  <td width="5%" align="right">${r.eventNumber}.</td>
+  <td width="11%">${esc(heatLbl)}</td>
+  <td width="30%">${esc(r.athleteName)}</td>
+  <td width="6%" align="right">${r.age ?? ''}</td>
+  <td width="8%">${esc(r.clubNation || r.clubCode)}</td>
+  <td width="10%" align="right">${esc(msToDisplay(r.swimtime))}</td>
+  <td width="18%" style="padding-left:8pt">${esc(r.recordListName)}</td>
+  <td width="12%" align="right">${esc(r.ageGroupLabel)}</td>
+</tr>\n`
+      }
+      body += `</table>\n`
+    }
+  }
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+  @page { size: letter portrait; margin: 0.7in 0.5in 0.6in 0.5in; }
+  body { font-family: Arial, Helvetica, sans-serif; font-size: 9pt; color: #000; margin: 0; }
+  .title-bar { display: flex; justify-content: space-between; font-size: 11pt; border-bottom: 1px solid #000; padding-bottom: 3pt; margin-bottom: 8pt; }
+  .ev-hdr { font-weight: bold; font-size: 9pt; margin: 8pt 0 2pt 0; }
+  .rec-tbl { font-size: 9pt; border-collapse: collapse; }
+  .rec-tbl td { vertical-align: top; }
+</style>
+</head>
+<body>${body}</body>
+</html>`
 }
 
 // ── Combined Results PDF generator ───────────────────────────────────────────
@@ -1665,7 +1732,7 @@ export default function ReportPage({ refreshKey = 0, meetType = 'POOL' }: { refr
 
   async function handleGenerate() {
     const sections = buildSections()
-    if (sections.length === 0 && reportType !== 'combinedResults' && reportType !== 'beachNumbers' && reportType !== 'entriesByEvent' && reportType !== 'pointStandings' && reportType !== 'resultsList' && reportType !== 'blankTimingSheets') return
+    if (sections.length === 0 && reportType !== 'combinedResults' && reportType !== 'beachNumbers' && reportType !== 'entriesByEvent' && reportType !== 'pointStandings' && reportType !== 'resultsList' && reportType !== 'brokenRecords' && reportType !== 'blankTimingSheets') return
 
     let pdf: string
     let exported: string
@@ -1729,6 +1796,12 @@ export default function ReportPage({ refreshKey = 0, meetType = 'POOL' }: { refr
       pdf = generatePointStandingsPdfHtml(data)
       exported = '' // No HTML export
       hdrInfo = buildPdfHeaderInfo(meetInfo, sections, 'pointStandings')
+    } else if (reportType === 'brokenRecords') {
+      const eventIds = [...selectedEventIds]
+      const rows = (await dbApi()?.getBrokenRecordsReport?.(eventIds)) ?? []
+      pdf = generateBrokenRecordsPdfHtml(rows)
+      exported = ''
+      hdrInfo = buildPdfHeaderInfo(meetInfo, sections, 'brokenRecords')
     } else if (reportType === 'resultsList') {
       // Fetch per-event results (split by age group) from main process
       const eventIds = [...selectedEventIds]
@@ -1831,6 +1904,9 @@ export default function ReportPage({ refreshKey = 0, meetType = 'POOL' }: { refr
           )}
           <option value="entriesByEvent">{REPORT_LABELS[lang].entriesByEvent}</option>
           <option value="resultsList">{REPORT_LABELS[lang].resultsList}</option>
+          {meetType !== 'BEACH' && (
+            <option value="brokenRecords">{REPORT_LABELS[lang].brokenRecords}</option>
+          )}
           <option value="combinedResults">{REPORT_LABELS[lang].combinedResults}</option>
           <option value="pointStandings">{REPORT_LABELS[lang].pointStandings}</option>
           {meetType === 'BEACH' && (
@@ -1936,7 +2012,7 @@ export default function ReportPage({ refreshKey = 0, meetType = 'POOL' }: { refr
             </button>
             <button
               onClick={handleSaveHtml}
-              disabled={!exportHtml || generating || reportType === 'startList' || reportType === 'combinedResults' || reportType === 'beachNumbers' || reportType === 'entriesByEvent' || reportType === 'pointStandings' || reportType === 'resultsList'}
+              disabled={!exportHtml || generating || reportType === 'startList' || reportType === 'combinedResults' || reportType === 'beachNumbers' || reportType === 'entriesByEvent' || reportType === 'pointStandings' || reportType === 'resultsList' || reportType === 'brokenRecords'}
               className="px-3 py-0.5 text-xs border border-gray-400 bg-white hover:bg-gray-100 disabled:opacity-40"
             >
               HTML

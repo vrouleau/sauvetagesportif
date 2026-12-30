@@ -35,6 +35,23 @@ export interface BrokenRecordBadge {
   meetDate: string | null
 }
 
+export interface BrokenRecordReportRow {
+  eventId: number
+  eventNumber: number
+  gender: number
+  styleName: string
+  heatNumber: number | null
+  athleteName: string
+  age: number | null
+  clubCode: string
+  clubNation: string
+  swimtime: number
+  previousTime: number
+  recordListName: string
+  recordListCode: string
+  ageGroupLabel: string
+}
+
 interface RecordRow {
   recordid: number
   recordlistid: number
@@ -335,4 +352,155 @@ export function buildQuantumRecordListsXml(db: DbBackend): string {
   }
   lines.push('</RECORDLISTS>')
   return lines.join('\n')
+}
+
+/**
+ * Return flat rows for the "Nouveaux records par discipline" report, matching Splash's layout.
+ * Reuses getBrokenRecordsForEvents() so tie/fastest-only/updatemode/dedup rules stay identical.
+ */
+export function getBrokenRecordsReport(
+  eventIds: number[],
+  db: DbBackend,
+): BrokenRecordReportRow[] {
+  if (eventIds.length === 0) return []
+  const meetTypeRow = db.prepare(`SELECT data FROM bsglobal WHERE name = 'MEET_TYPE'`).get() as { data: string } | undefined
+  if ((meetTypeRow?.data || 'POOL').toUpperCase() === 'BEACH') return []
+
+  const brokenMap = getBrokenRecordsForEvents(eventIds, db)
+  if (brokenMap.size === 0) return []
+
+  const compYear = competitionYearLocal(db)
+  const placeholders = eventIds.map(() => '?').join(',')
+
+  const events = db.prepare(`
+    SELECT e.swimeventid, e.eventnumber, e.gender, st.name AS stylename, st.relaycount
+    FROM swimevent e
+    JOIN swimstyle st ON st.swimstyleid = e.swimstyleid
+    WHERE e.swimeventid IN (${placeholders})
+    ORDER BY e.eventnumber
+  `).all(...eventIds) as Array<{
+    swimeventid: number
+    eventnumber: number
+    gender: number
+    stylename: string
+    relaycount: number | null
+  }>
+
+  const recAgStmt = db.prepare(`
+    SELECT rag.agemin, rag.agemax
+    FROM record r
+    LEFT JOIN recordagegroup rag ON rag.recordagegroupid = r.recordagegroupid
+    WHERE r.recordid = ?
+  `)
+
+  const fmtAg = (min: number | null | undefined, max: number | null | undefined): string => {
+    const hasMin = min != null && min >= 0
+    const hasMax = max != null && max >= 0
+    if (!hasMin && !hasMax) return 'Open'
+    if (hasMin && !hasMax) return `${min}+`
+    if (!hasMin && hasMax) return `${max}-`
+    return `${min} - ${max}`
+  }
+
+  const out: BrokenRecordReportRow[] = []
+
+  for (const ev of events) {
+    const isRelay = (ev.relaycount ?? 1) > 1
+    if (!isRelay) {
+      const results = db.prepare(`
+        SELECT r.swimresultid AS resultId, r.swimtime, h.heatnumber,
+               a.firstname, a.lastname, a.birthdate,
+               COALESCE(c.code, c.shortname, '') AS clubcode,
+               COALESCE(c.nation, 'CAN') AS clubnation
+        FROM swimresult r
+        JOIN athlete a ON a.athleteid = r.athleteid
+        LEFT JOIN heat h ON h.heatid = r.heatid
+        LEFT JOIN club c ON c.clubid = a.clubid
+        WHERE r.swimeventid = ?
+      `).all(ev.swimeventid) as Array<{
+        resultId: number
+        swimtime: number
+        heatnumber: number | null
+        firstname: string | null
+        lastname: string | null
+        birthdate: string | null
+        clubcode: string
+        clubnation: string
+      }>
+      for (const r of results) {
+        const badges = brokenMap.get(r.resultId)
+        if (!badges) continue
+        const by = parseBirthYearLocal(r.birthdate)
+        const age = by != null ? compYear - by : null
+        const athleteName = [r.lastname, r.firstname].filter(Boolean).join(', ')
+        for (const b of badges) {
+          const ag = recAgStmt.get(b.recordId) as { agemin: number | null; agemax: number | null } | undefined
+          out.push({
+            eventId: ev.swimeventid,
+            eventNumber: ev.eventnumber,
+            gender: ev.gender,
+            styleName: ev.stylename,
+            heatNumber: r.heatnumber,
+            athleteName,
+            age,
+            clubCode: r.clubcode,
+            clubNation: r.clubnation,
+            swimtime: r.swimtime,
+            previousTime: b.previousTime,
+            recordListName: b.listName,
+            recordListCode: b.code,
+            ageGroupLabel: fmtAg(ag?.agemin, ag?.agemax),
+          })
+        }
+      }
+    } else {
+      const results = db.prepare(`
+        SELECT r.relayid AS resultId, r.swimtime, h.heatnumber,
+               r.name AS teamname,
+               COALESCE(c.code, c.shortname, '') AS clubcode,
+               COALESCE(c.nation, 'CAN') AS clubnation
+        FROM relay r
+        LEFT JOIN heat h ON h.heatid = r.heatid
+        LEFT JOIN club c ON c.clubid = r.clubid
+        WHERE r.swimeventid = ?
+      `).all(ev.swimeventid) as Array<{
+        resultId: number
+        swimtime: number
+        heatnumber: number | null
+        teamname: string | null
+        clubcode: string
+        clubnation: string
+      }>
+      for (const r of results) {
+        const badges = brokenMap.get(r.resultId)
+        if (!badges) continue
+        for (const b of badges) {
+          const ag = recAgStmt.get(b.recordId) as { agemin: number | null; agemax: number | null } | undefined
+          out.push({
+            eventId: ev.swimeventid,
+            eventNumber: ev.eventnumber,
+            gender: ev.gender,
+            styleName: ev.stylename,
+            heatNumber: r.heatnumber,
+            athleteName: r.teamname || r.clubcode,
+            age: null,
+            clubCode: r.clubcode,
+            clubNation: r.clubnation,
+            swimtime: r.swimtime,
+            previousTime: b.previousTime,
+            recordListName: b.listName,
+            recordListCode: b.code,
+            ageGroupLabel: fmtAg(ag?.agemin, ag?.agemax),
+          })
+        }
+      }
+    }
+  }
+
+  out.sort((a, b) =>
+    a.eventNumber - b.eventNumber ||
+    a.swimtime - b.swimtime ||
+    a.recordListName.localeCompare(b.recordListName)
+  )
+  return out
 }
