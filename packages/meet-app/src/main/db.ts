@@ -22,6 +22,7 @@ import { planQualification, FINAL_LETTERS } from './finalQualification'
 import { ROUND, phaseOfRound, roundFromPhase, roundFromRequest } from './rounds'
 import { COURSE, courseFromRequest, courseToName } from './courses'
 import { resolveMatchingAge, getSeasonYear } from './ageGroupRules'
+import { getBrokenRecordsForEvents, type BrokenRecordBadge } from './records'
 import {
   ageGroupCodeFor, allowedAgeCodes, upCategoryFor, naturalAgeCode, isUpCategoryAllowed,
 } from '@shared/logic/ageGroupCode'
@@ -2937,6 +2938,11 @@ export function clearMeetBsglobal(db: { prepare(sql: string): { run(...a: unknow
 
 export async function flushMeet(): Promise<void> {
   const db = getLocalDb()
+  db.exec(`DELETE FROM recordposition`)
+  db.exec(`DELETE FROM record`)
+  db.exec(`DELETE FROM recordlistagegroup`)
+  db.exec(`DELETE FROM recordlist`)
+  db.exec(`DELETE FROM recordagegroup`)
   db.exec(`DELETE FROM split`)
   db.exec(`DELETE FROM swimresult`)
   db.exec(`DELETE FROM heat`)
@@ -4700,6 +4706,8 @@ export interface ResultsListAthlete {
   relayLegs?: ResultsListRelayLeg[]
   /** Individual event split lap times (delta ms per distance), sorted by distance ascending. */
   splits?: Array<{ distance: number; lapTime: number }>
+  /** Records broken by this result (only the fastest beating result in the event). */
+  brokenRecords?: BrokenRecordBadge[]
 }
 
 export interface ResultsListAgeGroup {
@@ -4730,6 +4738,7 @@ export interface ResultsListEvent {
 export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnType<typeof getLocalDb>): ResultsListEvent[] {
   if (selectedEventIds.length === 0) return []
   const db = injectedDb ?? getLocalDb()
+  const brokenMap = getBrokenRecordsForEvents(selectedEventIds, db)
 
   const relayEventIds = selectedEventIds.filter(id => eventIsRelay(db, id))
   const individualEventIds = selectedEventIds.filter(id => !relayEventIds.includes(id))
@@ -4744,6 +4753,7 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
     dsqCode?: string | null; dsqName?: string | null; dsqNameEn?: string | null
     relayLegs?: ResultsListRelayLeg[]
     splits?: Array<{ distance: number; lapTime: number }>
+    brokenRecords?: BrokenRecordBadge[]
   }): void {
     if (r.agegroupId == null) return
     const athlete: ResultsListAthlete = {
@@ -4753,6 +4763,7 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
       ...(r.qualCode && /^[A-Z]$/.test(r.qualCode) ? { qualCode: r.qualCode } : {}),
       ...(r.relayLegs ? { relayLegs: r.relayLegs } : {}),
       ...(r.splits ? { splits: r.splits } : {}),
+      ...(r.brokenRecords && r.brokenRecords.length > 0 ? { brokenRecords: r.brokenRecords } : {}),
       athleteId: r.athleteId,
       lastName: r.lastName,
       firstName: r.firstName,
@@ -4840,6 +4851,7 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
 
     for (const r of rows) {
       const splits = splitsByResult.get(r.resultId)
+      const brokenRecords = brokenMap.get(r.resultId)
       addRow({
         qualCode: r.qualcode, dsqCode: r.dsqCode, dsqName: r.dsqName, dsqNameEn: r.dsqNameEn,
         eventId: r.eventId, agegroupId: r.agegroupId, ageMin: r.ageMin, ageMax: r.ageMax,
@@ -4847,6 +4859,7 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
         birthYear: parseBirthYear(r.birthdate), clubName: r.clubName ?? '', swimtime: r.swimtime,
         status: r.resultstatus === RS_DSQ ? 'DSQ' : r.resultstatus === RS_EXH ? 'EXH' : undefined,
         ...(splits && splits.length > 0 ? { splits } : {}),
+        ...(brokenRecords && brokenRecords.length > 0 ? { brokenRecords } : {}),
       })
     }
   }
@@ -4962,6 +4975,7 @@ export function getResultsList(selectedEventIds: number[], injectedDb?: ReturnTy
         birthYear: 0, clubName: r.clubName ?? '', swimtime: r.swimtime,
         status: r.resultstatus === RS_DSQ ? 'DSQ' : r.resultstatus === RS_EXH ? 'EXH' : undefined,
         relayLegs,
+        brokenRecords: brokenMap.get(r.relayId),
       })
     }
   }

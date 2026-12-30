@@ -17,6 +17,7 @@
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
 import { roundToLenex } from './rounds'
+import { getBrokenRecordsForEvents } from './records'
 import { swimstyleNameEn } from './swimstyleNames'
 import { courseToName } from './courses'
 import { SPLASH_DSQ_NO_OPTIONS, dsqAppliesTo } from './dsqCodes'
@@ -1836,6 +1837,10 @@ ipcMain.handle('db:get-point-standings', (_event, selectedEventIds: number[]) =>
 
 ipcMain.handle('db:get-results-list', (_event, selectedEventIds: number[]) =>
   getResultsList(selectedEventIds)
+)
+
+ipcMain.handle('db:get-broken-records', (_event, eventId: number) =>
+  Object.fromEntries(getBrokenRecordsForEvents([eventId], getLocalDb()))
 )
 
 interface PdfHeaderInfo { line1: string; line2: string; today: string }

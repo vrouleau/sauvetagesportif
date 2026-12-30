@@ -390,6 +390,45 @@ class SecretLink(Base):
 
 
 # ---------------------------------------------------------------------------
+# recordlist / record (pool event records, exported in entries LXF)
+# ---------------------------------------------------------------------------
+
+class RecordList(Base):
+    __tablename__ = "recordlist"
+    recordlistid = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(100), nullable=False)
+    shortname = Column(String(40))
+    code = Column(String(20), nullable=False)  # short marker e.g. QC, CAN, WR
+    lenexcode = Column(String(20), default="CR")  # WR, ER, NR, CR, etc.
+    nationregion = Column(String(20))
+    course = Column(SmallInteger, nullable=False, default=1)  # 1=LCM(50m), 3=SCM(25m)
+    updatemode = Column(SmallInteger, nullable=False, default=1)  # 0=None, 1=All, 2=Master Only, 3=Regular Only
+    sortcode = Column(Integer, default=0)
+
+
+class Record(Base):
+    __tablename__ = "record"
+    recordid = Column(Integer, primary_key=True, autoincrement=True)
+    recordlistid = Column(Integer, ForeignKey("recordlist.recordlistid", ondelete="CASCADE"), nullable=False)
+    swimstyleid = Column(Integer, ForeignKey("swimstyle.swimstyleid"), nullable=False)
+    gender = Column(SmallInteger, nullable=False, default=1)  # 1=M, 2=F, 3=Mixed
+    agemin = Column(SmallInteger)  # NULL = Open
+    agemax = Column(SmallInteger)  # NULL = Open
+    agegroup_name = Column(String(50))
+    swimtime = Column(Integer, nullable=False)  # ms
+    firstname = Column(String(30))
+    lastname = Column(String(50))
+    birthdate = Column(String(10))  # YYYY-MM-DD
+    clubcode = Column(String(10))
+    clubname = Column(String(80))
+    clubnation = Column(String(3))
+    meetname = Column(String(100))
+    meetcity = Column(String(30))
+    meetdate = Column(String(10))  # YYYY-MM-DD
+    relay_positions_json = Column(Text)  # JSON list of {firstname, lastname, birthdate, gender}
+
+
+# ---------------------------------------------------------------------------
 # Helper constants
 # ---------------------------------------------------------------------------
 

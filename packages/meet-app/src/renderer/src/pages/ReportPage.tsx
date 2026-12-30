@@ -1023,6 +1023,7 @@ interface ResultsListAthleteRow {
   dsqNameEn?: string
   relayLegs?: ResultsListRelayLegRow[]
   splits?: Array<{ distance: number; lapTime: number }>
+  brokenRecords?: Array<{ code: string; listName: string; previousTime: number; holderName: string }>
 }
 
 interface ResultsListAgeGroupRow {
@@ -1147,6 +1148,10 @@ ${provisionalNote ? `<div class="provisional">${esc(provisionalNote)}</div>` : '
         legsRow = `\n<tr><td></td><td></td><td colspan="${totalCols - 2}"><table width="100%" cellspacing="0" cellpadding="0" border="0" class="relay-legs">${rowsHtml.join('')}</table></td></tr>`
       }
       const qualLabel = !isBeach && a.status !== 'DSQ' && a.qualCode && s.phase !== 'Finale' ? esc(a.qualCode) : ''
+      const recBadges = !isBeach && a.brokenRecords && a.brokenRecords.length > 0
+        ? a.brokenRecords.map(b => `<span style="font-weight:bold;color:#b45309">${esc(b.code)}</span>`).join(' ')
+        : ''
+      const codeCell = [qualLabel, recBadges].filter(Boolean).join(' ')
       const splitCells = splitDistances.map(d => {
         const sp = a.splits?.find(x => x.distance === d)
         return `<td align="right" class="f8 split-col">${sp ? esc(msToDisplay(sp.lapTime)) : ''}</td>`
@@ -1157,7 +1162,7 @@ ${provisionalNote ? `<div class="provisional">${esc(provisionalNote)}</div>` : '
   <td width="${splitColCount > 0 ? '26%' : '38%'}">${esc(name)}</td>
   <td width="${splitColCount > 0 ? '20%' : '32%'}">${esc(a.clubName)}</td>
   <td width="12%" align="right">${esc(value)}</td>
-  <td width="6%" align="right">${qualLabel}</td>
+  <td width="6%" align="right">${codeCell}</td>
   ${splitCells}
 </tr>${legsRow}${reasonRow}`
     }

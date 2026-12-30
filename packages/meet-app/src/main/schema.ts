@@ -231,6 +231,63 @@ export const SCHEMA_DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS ix_relay_swimevent ON relay (swimeventid)`,
   `CREATE INDEX IF NOT EXISTS ix_relayposition_athlete ON relayposition (athleteid)`,
   `CREATE INDEX IF NOT EXISTS ix_relayposition_relay ON relayposition (relayid)`,
+  `CREATE TABLE IF NOT EXISTS recordlist (
+    recordlistid INTEGER PRIMARY KEY,
+    agegroups TEXT,
+    code TEXT,
+    lenexcode TEXT,
+    name TEXT,
+    nationregion TEXT,
+    shortname TEXT,
+    sortcode INTEGER,
+    splashmecode TEXT,
+    updatemode INTEGER,
+    agecacltype INTEGER
+  )`,
+  `CREATE TABLE IF NOT EXISTS recordagegroup (
+    recordagegroupid INTEGER PRIMARY KEY,
+    agemax INTEGER,
+    agemin INTEGER,
+    agetype INTEGER
+  )`,
+  `CREATE TABLE IF NOT EXISTS recordlistagegroup (
+    recordlistid INTEGER REFERENCES recordlist(recordlistid) ON DELETE CASCADE,
+    recordagegroupid INTEGER REFERENCES recordagegroup(recordagegroupid) ON DELETE CASCADE
+  )`,
+  `CREATE TABLE IF NOT EXISTS record (
+    recordid INTEGER PRIMARY KEY,
+    recordlistid INTEGER REFERENCES recordlist(recordlistid) ON DELETE CASCADE,
+    recordagegroupid INTEGER REFERENCES recordagegroup(recordagegroupid) ON DELETE CASCADE,
+    agegroup INTEGER,
+    birthdate TEXT,
+    clubcode TEXT,
+    clubname TEXT,
+    clubnation TEXT,
+    course INTEGER,
+    firstname TEXT,
+    gender INTEGER,
+    handicap INTEGER,
+    lastname TEXT,
+    meetcity TEXT,
+    meetdate TEXT,
+    meetname TEXT,
+    meetnation TEXT,
+    nameprefix TEXT,
+    resultid INTEGER,
+    swimeventid INTEGER,
+    swimstyleid INTEGER,
+    swimtime INTEGER
+  )`,
+  `CREATE TABLE IF NOT EXISTS recordposition (
+    birthdate TEXT,
+    firstname TEXT,
+    gender INTEGER,
+    lastname TEXT,
+    nameprefix TEXT,
+    recordid INTEGER REFERENCES record(recordid) ON DELETE CASCADE,
+    relaynumber INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS ix_record_recordlist_swimstyle ON record (recordlistid, swimstyleid, course)`,
 ]
 
 /**

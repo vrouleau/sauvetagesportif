@@ -283,6 +283,8 @@ const api = {
       ipcRenderer.invoke('db:get-point-standings', selectedEventIds),
     getResultsList: (selectedEventIds: number[]) =>
       ipcRenderer.invoke('db:get-results-list', selectedEventIds),
+    getBrokenRecords: (eventId: number) =>
+      ipcRenderer.invoke('db:get-broken-records', eventId),
     // Finals
     getFinalEvents: () =>
       ipcRenderer.invoke('db:get-final-events'),

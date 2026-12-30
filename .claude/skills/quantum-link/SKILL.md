@@ -82,4 +82,10 @@ Reaction times and backup buttons were checked only with fake replies (format fr
 
 ## Installing custom swim styles in Quantum
 
-Copy `config/LSTSTYLE.en-UK` to `C:\SwissTiming\DRC64App\Quantum\Swimming\Defaults\LSTSTYLE.en-UK` (the same `Defaults\` folder that holds `LSTCAT.en-UK`). Restart Quantum if it is running. Quantum matches `SWIMSTYLE@code` (from `config/swimstyle-names.json`) against `StyleAbrév` and displays the 32-character `Style` name on the scoreboard.
+Copy `config/LSTSTYLE.en-UK` (**Windows-1252 encoded**, not UTF-8 — otherwise `é` becomes `Ã©` and breaks record matching) to `C:\SwissTiming\DRC64App\Quantum\Swimming\Defaults\LSTSTYLE.en-UK` (the same `Defaults\` folder that holds `LSTCAT.en-UK`). Restart Quantum if it is running. Quantum matches `SWIMSTYLE@code` (from `config/swimstyle-names.json`) against `StyleAbrév` and displays the 32-character `Style` name on the scoreboard.
+
+## Record lists (`<ASKRECORDS />`)
+
+- Quantum's `SplashXmlRecordLists` only reads `RECORDLIST@gender`, `RECORD@swimtime`, `SWIMSTYLE@{distance,relaycount,stroke,code}`, and optional `SPLITS` — it ignores `name`, `code`, `type`, `course`, `<AGEGROUP>`, `<ATHLETE>`, `<RELAY>`, `<CLUB>`, and `<MEETINFO>`.
+- `SplashReadtcp.ProcessXmlInfo` compares `SWIMSTYLE@stroke` against the **full `Style` column** (`"Obstacle"`, `"Portage Mannequin/Manikin Carry"`, etc.), not `StyleAbrév` (`"OBS"`).
+- `ProcessXmlInfo` calls `MvvmRecords.get_Item(...)` to update **existing** `R1`/`R2`/`R3` rows — in Quantum's **Settings → Tables → Records**, click the green **`+`** button first to pre-create the slots before refreshing.
