@@ -60,7 +60,7 @@ def _seed_pool_meet(db, *, course: int = COURSE_SCM, meet_type: str = "POOL"):
     db.add(SwimSession(swimsessionid=1, meetsid=1, name="S1", sessionnumber=1, course=course,
                        startdate=datetime(2026, 6, 1)))
     db.add(SwimEvent(swimeventid=10, meetsid=1, swimsessionid=1, eventnumber=1, swimstyleid=501, gender=1, round=5))
-    db.add(AgeGroup(agegroupid=100, swimeventid=10, agemin=15, agemax=18, gender=1))
+    db.add(AgeGroup(agegroupid=100, meetsid=1, swimeventid=10, agemin=15, agemax=18, gender=1))
     db.flush()
 
     rl_scm = RecordList(name="Provincial 25m", code="QC25", lenexcode="CR", course=COURSE_SCM, updatemode=1)
