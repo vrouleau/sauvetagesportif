@@ -7,7 +7,7 @@ import { join } from 'path'
 import { unlinkSync } from 'fs'
 import { tmpdir } from 'os'
 import { importLenex, writeZipSingleEntry } from '../src/main/lenex'
-import { getBrokenRecordsForEvents, buildQuantumRecordListsXml } from '../src/main/records'
+import { getBrokenRecordsForEvents, buildQuantumRecordListsXml, getFastestRecordTimesForEvents } from '../src/main/records'
 import { getResultsList } from '../src/main/db'
 import { saveSMB, restoreSMB } from '../src/main/smb'
 import { SqliteBackend } from '../src/main/sqliteBackend'
@@ -341,5 +341,15 @@ describe('Record Lists (import, broken detection, Quantum XML)', () => {
       t2.cleanup()
       try { unlinkSync(smbPath) } catch {}
     }
+  })
+
+  it('returns fastest matching record time per event for OmniSport cmd 206', () => {
+    const { eventId } = seedBasicPoolMeet('LCM', 'F')
+    // Event is regular M 100m LCM; QC (updatemode=3) is 60000ms, MA (updatemode=2) is 65000ms
+    const fastest = getFastestRecordTimesForEvents([eventId], db as never)
+    expect(fastest.get(eventId)).toBe(60000)
+
+    db.prepare(`INSERT INTO record (recordid, recordlistid, course, gender, swimstyleid, swimtime) VALUES (999, 1, 1, 1, 501, 55120)`).run()
+    expect(getFastestRecordTimesForEvents([eventId], db as never).get(eventId)).toBe(55120)
   })
 })

@@ -650,4 +650,17 @@ describe('OmnisportSimulator schedule & start-list parsers', () => {
     expect(sl!.occupiedSlots.map((s) => [s.consoleSlot, s.printedLane, s.seedTimeSecs])).toEqual([[2, 2, 65]])
     expect(sl!.ignoredSlots.map((s) => [s.consoleSlot, s.printedLane])).toEqual([[7, 7]])
   })
+
+  it('encodes recordTimeMs in cmd 206 event records at offset 21..29 and defaults to 00:00.00', () => {
+    const batches = buildScheduleBatches([
+      { eventId: 1, eventNumber: 1, gender: 'M', distance: 100, round: 'FIN', recordTimeMs: 74320, heats: [] },
+      { eventId: 2, eventNumber: 2, gender: 'F', distance: 50, round: 'FIN', heats: [] },
+    ])
+    expect(batches).toHaveLength(1)
+    // Header is 6 chars ("001002"), each event record is 30 chars, record time is offset 21..29
+    const rec1 = batches[0].slice(6, 36)
+    const rec2 = batches[0].slice(36, 66)
+    expect(rec1.slice(21, 29)).toBe('01:14.32')
+    expect(rec2.slice(21, 29)).toBe('00:00.00')
+  })
 })

@@ -504,3 +504,61 @@ export function getBrokenRecordsReport(
   )
   return out
 }
+
+/**
+ * Return the fastest matching record time (ms) per eventId, for timing consoles
+ * like Daktronics OmniSport 2000 that only accept one "MM:SS.cc" record time per event (cmd 206).
+ */
+export function getFastestRecordTimesForEvents(
+  eventIds: number[],
+  db: DbBackend,
+): Map<number, number> {
+  const out = new Map<number, number>()
+  if (eventIds.length === 0) return out
+
+  const meetTypeRow = db.prepare(`SELECT data FROM bsglobal WHERE name = 'MEET_TYPE'`).get() as { data: string } | undefined
+  if ((meetTypeRow?.data || 'POOL').toUpperCase() === 'BEACH') return out
+
+  const placeholders = eventIds.map(() => '?').join(',')
+  const events = db.prepare(`
+    SELECT e.swimeventid, e.swimstyleid, e.gender, e.masters, COALESCE(s.course, 1) AS course
+    FROM swimevent e
+    JOIN swimsession s ON s.swimsessionid = e.swimsessionid
+    WHERE e.swimeventid IN (${placeholders})
+  `).all(...eventIds) as Array<{
+    swimeventid: number
+    swimstyleid: number
+    gender: number
+    masters: string | null
+    course: number
+  }>
+
+  const records = db.prepare(`
+    SELECT r.swimstyleid, r.course, r.gender, r.swimtime, rl.updatemode
+    FROM record r
+    JOIN recordlist rl ON rl.recordlistid = r.recordlistid
+    WHERE r.swimtime IS NOT NULL AND r.swimtime > 0
+  `).all() as Array<{
+    swimstyleid: number
+    course: number
+    gender: number
+    swimtime: number
+    updatemode: number | null
+  }>
+
+  if (records.length === 0) return out
+
+  for (const ev of events) {
+    const isMasters = ev.masters === 'T'
+    let fastest: number | undefined
+    for (const r of records) {
+      if (r.swimstyleid !== ev.swimstyleid || r.course !== ev.course) continue
+      if (ev.gender !== 0 && r.gender !== 0 && r.gender !== ev.gender) continue
+      if (!updateModeMatches(r.updatemode, isMasters)) continue
+      if (fastest === undefined || r.swimtime < fastest) fastest = r.swimtime
+    }
+    if (fastest !== undefined) out.set(ev.swimeventid, fastest)
+  }
+
+  return out
+}

@@ -17,7 +17,7 @@
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
 import { roundToLenex } from './rounds'
-import { getBrokenRecordsForEvents, getBrokenRecordsReport } from './records'
+import { getBrokenRecordsForEvents, getBrokenRecordsReport, getFastestRecordTimesForEvents } from './records'
 import { swimstyleNameEn } from './swimstyleNames'
 import { courseToName } from './courses'
 import { SPLASH_DSQ_NO_OPTIONS, dsqAppliesTo } from './dsqCodes'
@@ -243,14 +243,24 @@ ipcMain.handle('omnisport:activate-heat', (_event, data: ActiveHeat) => {
   return { ok: true }
 })
 
+function attachOmnisportRecordTimes(events: ScheduleEvent[]): ScheduleEvent[] {
+  try {
+    const map = getFastestRecordTimesForEvents(events.map(e => e.eventId), getLocalDb())
+    if (map.size === 0) return events
+    return events.map(e => (e.recordTimeMs != null ? e : { ...e, recordTimeMs: map.get(e.eventId) }))
+  } catch {
+    return events
+  }
+}
+
 ipcMain.handle('omnisport:set-schedule', (_event, events: ScheduleEvent[]) => {
-  omnisport?.setSchedule(events)
+  omnisport?.setSchedule(attachOmnisportRecordTimes(events))
   return { ok: true }
 })
 
 ipcMain.handle('omnisport:upload-schedule', async (_event, events?: ScheduleEvent[]) => {
   if (!omnisport) return { ok: false, error: 'Bridge not ready' }
-  return await omnisport.uploadSchedule(events)
+  return await omnisport.uploadSchedule(events ? attachOmnisportRecordTimes(events) : undefined)
 })
 
 ipcMain.handle('omnisport:ask-results', (_event, eventId: number, heatId: number) => {
