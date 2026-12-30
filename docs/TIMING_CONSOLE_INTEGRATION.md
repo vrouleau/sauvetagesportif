@@ -94,6 +94,58 @@ buttons); command handling read from QuantumSW.exe (`LSTSplashRead.AddOneElem`).
   is on; race scripts are in `…\Quantum\Swimming\Simu\` (A/B/C = backup buttons,
   T = touchpad, P = platform). Manual touches: Ctrl+Shift+lane; Official: F11.
 
+### DH Splash TCP protocol — reverse-engineered from QuantumSW.exe 6.1.21.0 (Dec 2026)
+
+Implemented by `QuantumSW.IOs.IODH_SplashTCP`, `SplashReadtcp`, and
+`IODH_SplashTCPParams` ("Swiss Timing Quantum Interface 2.0"). Reuses the same
+`SplashXml*` classes as the file protocol, with UTF-8 over framed TCP + UDP.
+
+- **Ports & roles**:
+  - **TCP** (`TCPServerConnector`): Quantum listens on port **`2608`**
+    (`TCPListenPort`, configurable). Meet manager connects as TCP client.
+  - **UDP** (`UDPConnector`): Quantum listens on port **`2606`**
+    (`UDPListenPort`) and replies to port **`2607`** (`UDPSendPort`) at the
+    sender's IP address.
+- **Framing & encoding (both TCP and UDP)**:
+  - `MainMessageInterpreter` with `StartByte = 0x01` (SOH) and
+    `EndByte = 0x04` (EOT), no checksum, no length prefix:
+    `0x01 <UTF-8 XML> 0x04`.
+  - UTF-8 (unlike the file protocol's Windows-1252).
+  - Outgoing XML from the meet manager **must omit** the `<?xml …?>`
+    declaration and leading whitespace: `SplashReadtcp.ProcessXml` routes on
+    `xml.StartsWith("<ASKRESULT" | "<MEET" | "<STARTLIST" | "<RECORDLISTS" | "<ASKEVENTS")`
+    and prepends `<?xml version="1.0" encoding="utf-8"?>` itself before
+    deserializing.
+- **UDP keepalive, discovery & race status**:
+  - Quantum never pushes status on a timer or on race events (`OnRaceEvent`
+    only updates `m_keepAlive.RaceStatus`). Meet manager polls UDP `:2606`
+    (unicast or LAN broadcast) with `<KEEPALIVE />`.
+  - Quantum replies to `<sender IP>:2607` with:
+    `<KEEPALIVE name="Quantum" version="6.1.21.0" role="Primary|Secondary|" isactiv="true|false"><STATUS eventid="…" heatid="…" status="READY|START|OFFICIAL|"/><IPADDRESS ip="…" mask="…" port="2608"/></KEEPALIVE>`.
+- **TCP messages (Quantum → Meet Manager)**:
+  - `<ASKSCHEDULE />` — requests full meet schedule (`<MEET>`), immediately
+    followed by `<ASKRECORDS />`.
+  - `<ASKRECORDS />` — requests record lists (`<RECORDLISTS>`).
+  - `<ASKNAMES eventid="…" heatid="…" />` — requests `<STARTLIST>` for one
+    heat (`eventid` + `heatid`), one event (`eventid` only), or whole meet
+    (Quantum queues events and sends the next `<ASKNAMES>` after each
+    `<STARTLIST>`).
+  - `<SENDEVENTS><EVENTS><EVENT …><SWIMSTYLE …/><HEATS><HEAT heatid number status/></HEATS></EVENT></EVENTS></SENDEVENTS>`
+    — reply to `<ASKEVENTS />`.
+  - `<HEATRESULTS><HEAT heatid="…"><RESULTS><RESULT …><SPLITS><SPLIT …/></SPLITS></RESULT></RESULTS></HEAT></HEATRESULTS>`
+    — reply to `<ASKRESULTS />` (`SplashOneWriteElem.FillInfo(TCPmode: true)`).
+- **TCP messages (Meet Manager → Quantum)**:
+  - `<MEET><SESSIONS><SESSION date number><ROUNDS>…</ROUNDS><EVENTS>…</EVENTS></SESSION></SESSIONS></MEET>`
+    — Note: `SplashReadtcp.ProcessXmlInfo` resets `FirstHeatOffset = 0` and
+    clears rounds, while `CreateHeatFromXmlHeat` subtracts 1 from
+    `HEAT@number` (`n = number - 1`) to index into the round's heat label map.
+    Include `<ROUNDS><ROUND round="…" roundtitle="…" roundone="…" heats="1 2 3 …"/></ROUNDS>`
+    so Quantum displays 1-based heat numbers (`1, 2, 3…`) instead of `0, 1, 2…`.
+  - `<STARTLIST><EVENTS><EVENT …><HEATS><HEAT heatid="…"><ENTRIES><ENTRY …><ATHLETE …/></ENTRY></ENTRIES></HEAT></HEATS></EVENT></EVENTS></STARTLIST>`
+  - `<RECORDLISTS>…</RECORDLISTS>`
+  - `<ASKEVENTS />`
+  - `<ASKRESULTS eventid="…" heatid="…" />` (no reply if heat is not found).
+
 ### Daktronics OmniSport 2000
 
 - Connects over genuine RS-232 serial (J5 RTD PORT / J6 RESULTS PORT), not

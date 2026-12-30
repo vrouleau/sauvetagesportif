@@ -47,8 +47,17 @@ const api = {
     },
   },
   quantum: {
-    configure: (folder: string) =>
-      ipcRenderer.invoke('quantum:configure', folder),
+    configure: (folderOrConfig: string | {
+      transport: 'file' | 'tcp'
+      folder?: string
+      host?: string
+      tcpPort?: number
+      udpSendPort?: number
+      udpListenPort?: number
+    }) =>
+      ipcRenderer.invoke('quantum:configure', folderOrConfig),
+    sendSchedule: () =>
+      ipcRenderer.invoke('quantum:send-schedule'),
     stop: () =>
       ipcRenderer.invoke('quantum:stop'),
     activateHeat: (data: unknown) =>

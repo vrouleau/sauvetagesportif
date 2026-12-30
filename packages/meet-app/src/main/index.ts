@@ -30,7 +30,7 @@ import { tmpdir } from 'os'
 // Use a separate name in dev to isolate appdata from the installed app
 app.setName(app.isPackaged ? 'SauvetageMeet' : 'SauvetageMeet-Dev')
 
-import { QuantumBridge, type ActiveHeat, type ScheduleEvent } from './quantum'
+import { QuantumBridge, type ActiveHeat, type ScheduleEvent, type QuantumConfig } from './quantum'
 import { OmnisportBridge, listSerialPorts, type OmnisportConfig } from './omnisport'
 import { initSecretStore } from './secretStore'
 import { assignLateBeachNumber } from './beachNumber'
@@ -170,9 +170,14 @@ function seedDsqCodes(db: ReturnType<typeof getLocalDb>, meetType: string, lang:
 
 // ── Quantum IPC ───────────────────────────────────────────────────────────────
 
-ipcMain.handle('quantum:configure', (_event, folder: string) => {
+ipcMain.handle('quantum:configure', (_event, folderOrConfig: string | QuantumConfig) => {
   omnisport?.stop()
-  quantum?.configure(folder)
+  quantum?.configure(folderOrConfig)
+  return { ok: true }
+})
+
+ipcMain.handle('quantum:send-schedule', () => {
+  quantum?.sendScheduleTcp()
   return { ok: true }
 })
 

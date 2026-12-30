@@ -11,7 +11,11 @@ Verified against Quantum-AQ 6.1.21.0 (Dec 2026). Code: `src/main/quantum.ts` (br
 
 ## How the link works (one paragraph)
 
-Exchange folder (default `C:\quantum`, must equal Quantum's I/Os → **DH Splash** path). meet-app writes `splash_send.txt` (Windows-1252; one message at a time, waits for Quantum to delete it), reads and empties `splash_receive.txt` every 150 ms, sends `VERSION` every 6 s. Quantum asks for start lists (`ASK NAMES`), reports `STATUS;…;READY|START|OFFICIAL`, and **only answers results when asked** (`ASK RESULTS`, sent automatically on OFFICIAL and by the **← Quantum** button). The bridge only runs after **Connect** (also after every meet-app restart).
+Two transports are supported in `src/main/quantum.ts`:
+- **DH Splash (File)**: Exchange folder (default `C:\quantum`, must equal Quantum's I/Os → **DH Splash** path). meet-app writes `splash_send.txt` (Windows-1252; one message at a time, waits for Quantum to delete it), reads and empties `splash_receive.txt` every 150 ms, sends `VERSION` every 6 s. Quantum asks for start lists (`ASK NAMES`), reports `STATUS;…;READY|START|OFFICIAL`, and **only answers results when asked** (`ASK RESULTS`, sent automatically on OFFICIAL and by the **← Quantum** button).
+- **DH Splash TCP**: Quantum's I/Os → **DH Splash TCP** (`IODH_SplashTCP`). Quantum is the TCP server on port `2608` (framed `0x01` + UTF-8 XML without `<?xml?>` prolog + `0x04`) and answers UDP `<KEEPALIVE />` polls (send to `:2606`, reply to `:2607`) with `<KEEPALIVE …><STATUS eventid heatid status="READY|START|OFFICIAL"/><IPADDRESS ip mask port="2608"/></KEEPALIVE>`. Supports auto-discovery when host is blank, `<ASKSCHEDULE />` → `<MEET>`, `<ASKNAMES>` → `<STARTLIST>`, and `<ASKRESULTS>` → `<HEATRESULTS><HEAT>…</HEAT></HEATRESULTS>`.
+
+The bridge only runs after **Connect** (also after every meet-app restart).
 
 ## Where to look
 

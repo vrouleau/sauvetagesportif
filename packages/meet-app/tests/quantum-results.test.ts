@@ -161,3 +161,220 @@ describe('Quantum EVENT daytime', () => {
     expect(xml).not.toMatch(/<EVENT[^>]* (date|name)=/)
   })
 })
+
+import net from 'net'
+import dgram from 'dgram'
+import {
+  encodeQuantumTcpFrame,
+  QuantumFrameDecoder,
+  parseQuantumKeepAlive,
+  QUANTUM_FRAME_START,
+  QUANTUM_FRAME_END,
+} from '../src/main/quantum'
+
+describe('DH Splash TCP framing & parsers', () => {
+  it('frames UTF-8 XML with SOH (0x01) and EOT (0x04) and decodes split/coalesced chunks', () => {
+    const msg1 = '<STARTLIST><EVENTS><EVENT eventid="1" name="Léa Sept-Îles" /></EVENTS></STARTLIST>'
+    const msg2 = '<ASKRESULTS eventid="1" heatid="2" />'
+    const f1 = encodeQuantumTcpFrame(msg1)
+    const f2 = encodeQuantumTcpFrame(msg2)
+    expect(f1[0]).toBe(QUANTUM_FRAME_START)
+    expect(f1[f1.length - 1]).toBe(QUANTUM_FRAME_END)
+
+    const combined = Buffer.concat([f1, f2])
+    const dec = new QuantumFrameDecoder()
+    // Feed in awkward 7-byte slices to verify stream reassembly
+    const out: string[] = []
+    for (let i = 0; i < combined.length; i += 7) {
+      out.push(...dec.push(combined.subarray(i, i + 7)))
+    }
+    expect(out).toEqual([msg1, msg2])
+  })
+
+  it('parses TCP <HEATRESULTS><HEAT>…</HEAT></HEATRESULTS> replies', () => {
+    const tcpReply = `<HEATRESULTS><HEAT heatid="4058"><RESULTS><RESULT lane="3" swimtime="00:00:54.12" reactiontime="+68" backuptime1="00:00:54.10"><SPLITS><SPLIT distance="50" swimtime="00:00:26.05" /></SPLITS></RESULT></RESULTS></HEAT></HEATRESULTS>`
+    const r = parseQuantumResults(tcpReply)
+    expect(r).toEqual({
+      heatId: 4058,
+      results: [{
+        lane: 3,
+        swimtime: '00:00:54.12',
+        reactiontime: 0.68,
+        status: '',
+        backuptimes: ['00:00:54.10', '', ''],
+        splits: [{ distance: 50, swimtime: '00:00:26.05' }],
+      }],
+    })
+  })
+
+  it('parses UDP <KEEPALIVE> replies', () => {
+    const ka = parseQuantumKeepAlive(
+      `<KEEPALIVE name="Quantum" version="6.1.21.0" role="Primary" isactiv="true"><STATUS eventid="1065" heatid="4058" status="OFFICIAL" /><IPADDRESS ip="192.168.1.50" mask="255.255.255.0" port="2608" /></KEEPALIVE>`,
+    )
+    expect(ka).toEqual({
+      name: 'Quantum',
+      version: '6.1.21.0',
+      role: 'Primary',
+      isActiv: true,
+      eventId: '1065',
+      heatId: '4058',
+      status: 'OFFICIAL',
+      ip: '192.168.1.50',
+      mask: '255.255.255.0',
+      port: 2608,
+    })
+  })
+
+  it('builds <MEET> and per-event <STARTLIST> without XML declaration', () => {
+    const q = new QuantumBridge(null as never)
+    q.setSchedule([{
+      eventId: 10, eventNumber: 1, gender: 'F', distance: 100, round: 'FIN', swimstyleCode: 'OBS100',
+      heats: [
+        { heatId: 101, heatNumber: 1, entries: [{ lane: 4, athleteId: 9, lastName: 'Fournier', firstName: 'Léa', nation: 'CAN', clubCode: 'CSQ' }] },
+        { heatId: 102, heatNumber: 2, entries: [] },
+      ],
+    }])
+    const meet = q.buildMeetXml()
+    expect(meet.startsWith('<MEET>')).toBe(true)
+    expect(meet).toContain('<ROUNDS>')
+    expect(meet).toContain('<ROUND round="FIN" roundtitle="Finals" roundone="Final" heats="1 2 3 ')
+    expect(meet).toContain('heatid="101"')
+    expect(meet).toContain('heatid="102"')
+    expect(meet).not.toContain('<?xml')
+
+    const evStartlist = q.buildStartListXml('10')
+    expect(evStartlist.startsWith('<STARTLIST>')).toBe(true)
+    expect(evStartlist).toContain('Fournier')
+    expect(evStartlist).toContain('heatid="102"')
+  })
+
+  it('collapses Line Throw (distance < 25m, relaycount=2) into one <ATHLETE> with both members so Quantum displays them', () => {
+    const q = new QuantumBridge(null as never)
+    q.setSchedule([{
+      eventId: 1095, eventNumber: 32, gender: 'X', distance: 10, round: 'FIN', relayCount: 2, swimstyleCode: 'LT',
+      heats: [{
+        heatId: 4129, heatNumber: 4,
+        entries: [{
+          lane: 5, athleteId: 770, lastName: 'Boucher/Fournier', firstName: '', nation: '', clubCode: 'CSQ',
+          relayMembers: [
+            { position: 1, athleteId: 705, firstName: 'Sophie', lastName: 'Boucher', nation: 'CAN' },
+            { position: 2, athleteId: 656, firstName: 'Juliette', lastName: 'Fournier', nation: 'CAN' },
+          ],
+        }],
+      }],
+    }])
+    const xml = q.buildStartListXml('1095', '4129')
+    expect(xml).toContain('lastname="Boucher/Fournier"')
+    expect(xml).toContain('clubname="CSQ"')
+    expect(xml.match(/<ATHLETE\b/g)?.length).toBe(1)
+  })
+})
+
+describe('QuantumBridge TCP + UDP loopback', () => {
+  it('handles ASKSCHEDULE, ASKRECORDS, ASKNAMES, UDP KEEPALIVE OFFICIAL -> ASKRESULTS -> HEATRESULTS', async () => {
+    const sentEvents: Array<{ channel: string; payload: unknown }> = []
+    const fakeWebContents = {
+      send: (channel: string, payload: unknown) => { sentEvents.push({ channel, payload }) },
+    }
+
+    const receivedTcp: string[] = []
+    let serverClient: net.Socket | null = null
+    const serverDec = new QuantumFrameDecoder()
+
+    const tcpServer = net.createServer((sock) => {
+      serverClient = sock
+      sock.on('data', (chunk) => {
+        for (const msg of serverDec.push(chunk)) {
+          receivedTcp.push(msg)
+          if (msg.startsWith('<ASKRESULTS')) {
+            sock.write(encodeQuantumTcpFrame(
+              `<HEATRESULTS><HEAT heatid="4058"><RESULTS><RESULT lane="4" swimtime="00:00:58.42" reactiontime="+64"><SPLITS /></RESULT></RESULTS></HEAT></HEATRESULTS>`,
+            ))
+          }
+        }
+      })
+    })
+    await new Promise<void>((resolve) => tcpServer.listen(0, '127.0.0.1', () => resolve()))
+    const tcpPort = (tcpServer.address() as net.AddressInfo).port
+
+    // Mock Quantum UDP listener (2606 equivalent) and reply port (2607 equivalent)
+    const mockQuantumUdp = dgram.createSocket('udp4')
+    await new Promise<void>((resolve) => mockQuantumUdp.bind(0, '127.0.0.1', () => resolve()))
+    const udpSendPort = (mockQuantumUdp.address() as net.AddressInfo).port
+
+    // Pick a free port for bridge's UDP listen port
+    const probeUdp = dgram.createSocket('udp4')
+    await new Promise<void>((resolve) => probeUdp.bind(0, '127.0.0.1', () => resolve()))
+    const udpListenPort = (probeUdp.address() as net.AddressInfo).port
+    await new Promise<void>((resolve) => probeUdp.close(() => resolve()))
+
+    let keepAliveReplied = false
+    mockQuantumUdp.on('message', (msg, rinfo) => {
+      const dec = new QuantumFrameDecoder()
+      const frames = dec.push(msg)
+      if (!keepAliveReplied && frames.some((f) => f.includes('KEEPALIVE'))) {
+        keepAliveReplied = true
+        const reply = encodeQuantumTcpFrame(
+          `<KEEPALIVE name="Quantum" version="6.1.21.0" role="Primary" isactiv="true"><STATUS eventid="1065" heatid="4058" status="OFFICIAL" /><IPADDRESS ip="127.0.0.1" mask="255.255.255.0" port="${tcpPort}" /></KEEPALIVE>`,
+        )
+        mockQuantumUdp.send(reply, udpListenPort, rinfo.address)
+      }
+    })
+
+    const bridge = new QuantumBridge(fakeWebContents as never)
+    bridge.setSchedule([{
+      eventId: 1065, eventNumber: 1, gender: 'F', distance: 100, round: 'FIN', swimstyleCode: 'OBS100',
+      heats: [{
+        heatId: 4058, heatNumber: 2,
+        entries: [{ lane: 4, athleteId: 42, lastName: 'Fournier', firstName: 'Léa', nation: 'CAN', clubCode: 'CSQ' }],
+      }],
+    }])
+
+    try {
+      bridge.configure({
+        transport: 'tcp',
+        host: '127.0.0.1',
+        tcpPort,
+        udpSendPort,
+        udpListenPort,
+      })
+
+      const waitFor = async (pred: () => boolean, timeoutMs = 3000) => {
+        const deadline = Date.now() + timeoutMs
+        while (Date.now() < deadline) {
+          if (pred()) return
+          await new Promise((r) => setTimeout(r, 20))
+        }
+        throw new Error('Timed out waiting for condition')
+      }
+
+      // Wait for TCP connect + UDP KEEPALIVE OFFICIAL -> ASKRESULTS -> HEATRESULTS
+      await waitFor(() => sentEvents.some((e) => e.channel === 'quantum:result'))
+
+      expect(sentEvents.some((e) => e.channel === 'quantum:connected' && String(e.payload).includes('6.1.21.0'))).toBe(true)
+      expect(sentEvents.some((e) => e.channel === 'quantum:heat-status')).toBe(true)
+      const resEvt = sentEvents.find((e) => e.channel === 'quantum:result')
+      expect((resEvt?.payload as { heatId: number; results: Array<{ lane: number; swimtime: string }> }).heatId).toBe(4058)
+      expect((resEvt?.payload as { results: Array<{ lane: number; swimtime: string }> }).results[0].swimtime).toBe('00:00:58.42')
+
+      // Now simulate Quantum requesting schedule, records, and heat names over TCP
+      serverClient!.write(encodeQuantumTcpFrame('<ASKSCHEDULE />'))
+      serverClient!.write(encodeQuantumTcpFrame('<ASKRECORDS />'))
+      serverClient!.write(encodeQuantumTcpFrame('<ASKNAMES eventid="1065" heatid="4058" />'))
+
+      await waitFor(() =>
+        receivedTcp.some((m) => m.startsWith('<MEET>')) &&
+        receivedTcp.some((m) => m === '<RECORDLISTS></RECORDLISTS>') &&
+        receivedTcp.some((m) => m.startsWith('<STARTLIST>')),
+      )
+
+      const startlist = receivedTcp.find((m) => m.startsWith('<STARTLIST>'))!
+      expect(startlist).toContain('Léa')
+      expect(startlist).toContain('heatid="4058"')
+    } finally {
+      bridge.destroy()
+      await new Promise<void>((resolve) => tcpServer.close(() => resolve()))
+      await new Promise<void>((resolve) => mockQuantumUdp.close(() => resolve()))
+    }
+  })
+})
