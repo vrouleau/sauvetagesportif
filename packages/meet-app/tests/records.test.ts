@@ -9,6 +9,8 @@ import { tmpdir } from 'os'
 import { importLenex, writeZipSingleEntry } from '../src/main/lenex'
 import { getBrokenRecordsForEvents, buildQuantumRecordListsXml } from '../src/main/records'
 import { getResultsList } from '../src/main/db'
+import { saveSMB, restoreSMB } from '../src/main/smb'
+import { SqliteBackend } from '../src/main/sqliteBackend'
 
 describe('Record Lists (import, broken detection, Quantum XML)', () => {
   let db: ReturnType<typeof createTestDb>['db']
@@ -316,5 +318,28 @@ describe('Record Lists (import, broken detection, Quantum XML)', () => {
 
     const broken = getBrokenRecordsForEvents([eventId], db as never)
     expect(broken.size).toBe(0)
+  })
+
+  it('round-trips record tables through saveSMB and restoreSMB', () => {
+    seedBasicPoolMeet('LCM', 'F')
+    db.prepare(
+      `INSERT INTO recordposition (recordid, relaynumber, firstname, lastname, gender, birthdate)
+       VALUES (1, 1, 'Leg', 'One', 1, '2008-01-01')`
+    ).run()
+
+    const smbPath = join(tmpdir(), `records-smb-${Date.now()}-${Math.random()}.smb`)
+    const t2 = createTestDb()
+    try {
+      saveSMB(smbPath, new SqliteBackend(db) as never)
+      restoreSMB(smbPath, new SqliteBackend(t2.db) as never)
+      expect((t2.db.prepare(`SELECT COUNT(*) AS c FROM recordlist`).get() as { c: number }).c).toBe(2)
+      expect((t2.db.prepare(`SELECT COUNT(*) AS c FROM recordagegroup`).get() as { c: number }).c).toBe(1)
+      expect((t2.db.prepare(`SELECT COUNT(*) AS c FROM recordlistagegroup`).get() as { c: number }).c).toBe(1)
+      expect((t2.db.prepare(`SELECT COUNT(*) AS c FROM record`).get() as { c: number }).c).toBe(2)
+      expect((t2.db.prepare(`SELECT COUNT(*) AS c FROM recordposition`).get() as { c: number }).c).toBe(1)
+    } finally {
+      t2.cleanup()
+      try { unlinkSync(smbPath) } catch {}
+    }
   })
 })
