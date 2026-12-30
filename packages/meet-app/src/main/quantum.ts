@@ -81,6 +81,8 @@ export interface ScheduleEvent {
   swimstyleId?: number
   /** Short code of the matching custom swim style in Quantum (SWIMSTYLE@code) */
   swimstyleCode?: string
+  /** Optional fastest matching record time in ms (used by Daktronics OmniSport cmd 206). */
+  recordTimeMs?: number
   relayCount?: number
   heats: Array<{
     heatId: number

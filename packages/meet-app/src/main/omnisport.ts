@@ -293,6 +293,17 @@ function padField(text: string, width: number, uppercase: boolean): string {
   return clean.length >= width ? clean.slice(0, width) : clean.padEnd(width, ' ')
 }
 
+/** Format milliseconds to OmniSport 8-char "MM:SS.cc" (defaults to "00:00.00"). */
+export function msToOmnisportTime(ms?: number): string {
+  if (!ms || ms <= 0) return '00:00.00'
+  const totalCs = Math.floor(ms / 10)
+  const cs = totalCs % 100
+  const totalSecs = Math.floor(totalCs / 100)
+  const secs = totalSecs % 60
+  const mins = Math.min(99, Math.floor(totalSecs / 60))
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`
+}
+
 /** Build command 206 event-schedule upload payloads (batches of up to 50 events, 30 chars each). */
 export function buildScheduleBatches(events: ScheduleEvent[]): string[] {
   const batches: string[] = []
@@ -306,7 +317,7 @@ export function buildScheduleBatches(events: ScheduleEvent[]): string[] {
       const gen = genderCode(ev.gender)
       const age = '03    ' // Open (6 chars)
       const stroke = strokeCode(ev.relayCount)
-      const recTime = '00:00.00'
+      const recTime = msToOmnisportTime(ev.recordTimeMs)
       return `${evNum}${sub}${char}${dist}${gen}${age}${stroke}00${recTime}0`
     }).join('')
     batches.push(
