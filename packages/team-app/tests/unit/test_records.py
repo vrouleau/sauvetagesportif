@@ -22,7 +22,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import generate_entries_lxf as gel  # noqa: E402
 from app.export import generate_lxf  # noqa: E402
-from app.meet_config import write_meetvalues, _set_meet_type  # noqa: E402
+from app.meet_config import write_meetvalues, _set_meet_type, _set_meet_course  # noqa: E402
 from app.models import (  # noqa: E402
     AgeGroup,
     Base,
@@ -54,6 +54,7 @@ def _seed_pool_meet(db, *, course: int = COURSE_SCM, meet_type: str = "POOL"):
     db.add(Meet(meetsid=1, name="Records Test Meet", registration_open=True))
     db.add(MeetConfig(meetsid=1, name="meet_name", data="Records Test Meet"))
     _set_meet_type(db, meet_type, meetsid=1)
+    _set_meet_course(db, 1, "SCM" if course == COURSE_SCM else "LCM")
     write_meetvalues(db, 1, {"COURSE": f"I;{course}", "CITY": "S;Montreal"})
     db.add(TeamClub(clubsid=1, name="Club A", code="CA", nation="CAN", pin="111111"))
     db.add(SwimStyle(swimstyleid=501, distance=100, stroke=1, relaycount=1, name="100m Nage avec obstacles", code="ID501"))
