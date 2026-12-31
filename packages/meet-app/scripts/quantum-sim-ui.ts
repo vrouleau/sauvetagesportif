@@ -656,7 +656,7 @@ function render(s) {
 
   // Title
   if (ev && h) {
-    const rndLabel = ev.round === 'FIN' ? 'Final' : ev.round === 'PRE' ? 'Prelim' : ev.round === 'SEM' ? 'Semi' : ev.round;
+    const rndLabel = ev.round === 'FIN' ? 'Final' : ev.round === 'PRE' ? 'Prelim' : ev.round === 'TIM' ? 'Timed Final' : ev.round === 'SEM' ? 'Semi' : ev.round;
     const distLabel = ev.relayCount > 1 ? ev.relayCount + 'x' + ev.distance + ' m' : ev.distance + ' m';
     document.getElementById('race-title').textContent =
       ev.eventNumber + '-' + h.heatNumber + '/' + ev.heats.length + ': ' +
