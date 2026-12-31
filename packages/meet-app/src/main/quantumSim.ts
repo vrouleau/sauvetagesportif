@@ -1035,6 +1035,24 @@ export class QuantumSimulator {
       splitDists.push(totalDist)
     }
 
+    // Fallback baseline for NT entries: prefer the heat's median entry time,
+    // then the event's median entry time, before falling back to generic style
+    // baselines (which don't know the age category, e.g. 10- vs Open).
+    const medianOf = (vals: number[]): number | null => {
+      if (!vals.length) return null
+      const sorted = [...vals].sort((a, b) => a - b)
+      const mid = Math.floor(sorted.length / 2)
+      return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+    }
+    const heatSeeds = h.entries.map((e) => e.entryTimeSecs).filter((t): t is number => t != null && t > 0)
+    const eventSeeds = heatSeeds.length
+      ? []
+      : ev.heats.flatMap((x) => x.entries.map((e) => e.entryTimeSecs)).filter((t): t is number => t != null && t > 0)
+    const ntFallbackBase =
+      medianOf(heatSeeds) ??
+      medianOf(eventSeeds) ??
+      estimateBaselineSecs(ev.distance, ev.relayCount, ev.swimstyleCode, ev.gender)
+
     const lanes: Record<number, QSimLaneResult> = {}
     for (const ent of h.entries) {
       const r = Math.random()
@@ -1057,7 +1075,7 @@ export class QuantumSimulator {
 
       const base = ent.entryTimeSecs && ent.entryTimeSecs > 0
         ? ent.entryTimeSecs
-        : estimateBaselineSecs(ev.distance, ev.relayCount, ev.swimstyleCode, ev.gender)
+        : ntFallbackBase
       const variance = (cfg.paceVariancePct / 100) * base
       const trueFinish = Math.max(5.0, Math.round((base + gaussianRand() * (variance * 0.55)) * 100) / 100)
       const latePad = Math.random() < cfg.latePadRate

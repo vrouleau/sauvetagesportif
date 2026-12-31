@@ -197,6 +197,46 @@ describe('QuantumSimulator result generation', () => {
     const hr25 = sim25.generateResultsForHeat(39, 3901, { dnsRate: 0, dsqRate: 0, latePadRate: 0 })!
     expect(hr25.results[4].splits.map((s) => s.distance)).toEqual([25, 50, 75, 100])
   })
+
+  it('uses the heat median entry time as baseline for NT entries instead of Open style baseline', () => {
+    const youthCarryXml = `<STARTLIST>
+      <EVENTS>
+        <EVENT eventid="12" gender="X" number="12" order="12" round="FIN">
+          <SWIMSTYLE distance="50" relaycount="1" swimstyleid="510" name="50m Manikin Carry" stroke="UNKNOWN" code="CAR" />
+          <HEATS>
+            <HEAT heatid="1201" name="Série 1" number="1" order="1">
+              <ENTRIES>
+                <ENTRY lane="2" entrytime="NT" clubname="CHI" code="CHI">
+                  <ATHLETE firstname="Samuel" lastname="Martel" athleteid="20" />
+                </ENTRY>
+                <ENTRY lane="3" entrytime="00:01:17.11" clubname="RIM" code="RIM">
+                  <ATHLETE firstname="Chloé" lastname="Roy" athleteid="21" />
+                </ENTRY>
+                <ENTRY lane="4" entrytime="00:01:16.55" clubname="BOU" code="BOU">
+                  <ATHLETE firstname="Justin" lastname="Dubé" athleteid="22" />
+                </ENTRY>
+                <ENTRY lane="5" entrytime="00:01:15.54" clubname="SAG" code="SAG">
+                  <ATHLETE firstname="Rosalie" lastname="Martel" athleteid="23" />
+                </ENTRY>
+              </ENTRIES>
+            </HEAT>
+          </HEATS>
+        </EVENT>
+      </EVENTS>
+    </STARTLIST>`
+
+    const sim = new QuantumSimulator({ enableFile: false, enableTcp: false, poolLength: 25 })
+    sim.importXml(youthCarryXml)
+    const hr = sim.generateResultsForHeat(12, 1201, {
+      dnsRate: 0,
+      dsqRate: 0,
+      latePadRate: 0,
+      paceVariancePct: 4,
+    })!
+    // Median seed is 76.55s (~1:16.55), NOT Open 50m carry baseline (~45.5s)
+    expect(hr.results[2].swimtimeSecs!).toBeGreaterThan(68)
+    expect(hr.results[2].swimtimeSecs!).toBeLessThan(85)
+  })
 })
 
 describe('QuantumSimulator DH Splash File & TCP transports', () => {
