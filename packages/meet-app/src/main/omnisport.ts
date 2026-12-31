@@ -28,6 +28,8 @@ import type {
   ActiveHeat,
   ScheduleEvent,
   QuantumResult,
+  TimingSession,
+  TimingResultHandler,
 } from './quantum.ts'
 
 // Standalone Windows-1252 codec so `node scripts/omnisport-sim-ui.ts` runs
@@ -519,6 +521,15 @@ interface PendingResultPull {
   timer: ReturnType<typeof setTimeout>
 }
 
+export interface OmnisportStatus {
+  connected: boolean
+  version: string
+  transport: 'serial' | 'udp'
+  meetFiles: Array<{ raw: string; label: string }>
+  meetFile: string
+  session: TimingSession | null
+}
+
 export class OmnisportBridge {
   private webContents: WebContents | null
   private transport: OmnisportTransport | null = null
@@ -537,6 +548,10 @@ export class OmnisportBridge {
   private activeHeat: ActiveHeat | null = null
   private schedule: ScheduleEvent[] = []
   private connected = false
+  private version = ''
+  private meetFiles: Array<{ raw: string; label: string }> = []
+  private session: TimingSession | null = null
+  private resultHandler: TimingResultHandler | null = null
   private firstStatusSeen = false
   private pendingPull: PendingResultPull | null = null
   private uploadAckResolve: ((status: string) => void) | null = null
@@ -544,6 +559,25 @@ export class OmnisportBridge {
 
   constructor(webContents: WebContents | null) {
     this.webContents = webContents
+  }
+
+  setResultHandler(handler: TimingResultHandler | null): void {
+    this.resultHandler = handler
+  }
+
+  setSession(session: TimingSession | null): void {
+    this.session = session
+  }
+
+  getStatus(): OmnisportStatus {
+    return {
+      connected: this.connected,
+      version: this.version,
+      transport: this.config?.transport ?? 'serial',
+      meetFiles: this.meetFiles,
+      meetFile: this.config?.meetFile ?? '',
+      session: this.session,
+    }
   }
 
   /** Parse "host" or "host:port" into { host, port }. */
@@ -861,7 +895,23 @@ export class OmnisportBridge {
       const status = pull.dqLanes.has(lane) ? 'DSQ' : ''
       results.push({ lane, swimtime, reactiontime, backuptimes, status, splits })
     }
-    this.webContents?.send('omnisport:result', { heatId: pull.heatId, results } satisfies QuantumResult)
+    const payload = { heatId: pull.heatId, results } satisfies QuantumResult
+    if (this.resultHandler && payload.heatId) {
+      void Promise.resolve(this.resultHandler(payload))
+        .then((outcome) => {
+          this.webContents?.send('omnisport:result', {
+            ...payload,
+            persisted: outcome.applied,
+            changed: outcome.changed,
+          })
+        })
+        .catch((e) => {
+          console.error('[OmniSport] failed to persist timing results:', e)
+          this.webContents?.send('omnisport:result', payload)
+        })
+      return
+    }
+    this.webContents?.send('omnisport:result', payload)
   }
 
   private handleFrame(frame: OmnisportFrame): void {
@@ -881,6 +931,7 @@ export class OmnisportBridge {
     if (cmd === 100) {
       const title = payload.slice(2, 42).trim() || 'OmniSport 2000'
       this.connected = true
+      this.version = title
       if (this.connectProbeTimer) {
         clearInterval(this.connectProbeTimer)
         this.connectProbeTimer = null
@@ -895,6 +946,7 @@ export class OmnisportBridge {
 
     if (cmd === 170) {
       const files = parseMeetFiles(payload)
+      this.meetFiles = files
       this.webContents?.send('omnisport:meet-files', files)
       return
     }
@@ -1013,6 +1065,9 @@ export class OmnisportBridge {
       this.transport = null
     }
     this.connected = false
+    this.version = ''
+    this.meetFiles = []
+    this.session = null
   }
 
   destroy(): void {

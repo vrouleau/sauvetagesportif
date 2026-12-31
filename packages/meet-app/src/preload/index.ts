@@ -66,6 +66,10 @@ const api = {
       ipcRenderer.invoke('quantum:set-schedule', events),
     askResults: (eventId: number, heatId: number) =>
       ipcRenderer.invoke('quantum:ask-results', eventId, heatId),
+    getStatus: () =>
+      ipcRenderer.invoke('quantum:get-status'),
+    setSession: (session: { id: number; number: number; name: string } | null) =>
+      ipcRenderer.invoke('quantum:set-session', session),
     onResultsNotFound: (cb: (info: unknown) => void) =>
       ipcRenderer.on('quantum:results-not-found', (_e, r) => cb(r)),
     onConnected: (cb: (version: string) => void) =>
@@ -108,6 +112,10 @@ const api = {
       ipcRenderer.invoke('omnisport:upload-schedule', events),
     askResults: (eventId: number, heatId: number) =>
       ipcRenderer.invoke('omnisport:ask-results', eventId, heatId),
+    getStatus: () =>
+      ipcRenderer.invoke('omnisport:get-status'),
+    setSession: (session: { id: number; number: number; name: string } | null) =>
+      ipcRenderer.invoke('omnisport:set-session', session),
     onConnected: (cb: (title: string) => void) => {
       const handler = (_e: unknown, title: string) => cb(title)
       ipcRenderer.on('omnisport:connected', handler)
