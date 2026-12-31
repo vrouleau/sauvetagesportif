@@ -748,6 +748,7 @@ export class QuantumBridge {
     socket.on('close', () => {
       this.tcpConnected = false
       if (this.tcpSocket === socket) this.tcpSocket = null
+      this.emitDisconnected()
       if (this.mode === 'tcp' && this.udpSocket) {
         this.tcpReconnectTimer = setTimeout(() => {
           this.tcpReconnectTimer = null
@@ -886,6 +887,13 @@ export class QuantumBridge {
       this.lastConnectedLabel = label
       this.webContents?.send('quantum:connected', label)
     }
+  }
+
+  private emitDisconnected(): void {
+    if (!this.connected) return
+    this.connected = false
+    this.lastConnectedLabel = ''
+    this.webContents?.send('quantum:disconnected')
   }
 
   // ── File I/O (DH Splash File protocol) ──────────────────────────────────────

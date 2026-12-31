@@ -307,7 +307,17 @@ const savedNav: {
   lane: number | null
 } = { sessions: new Set(), events: new Set(), heatId: null, eventId: null, sessionId: null, lane: null }
 
-export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportResults }: { refreshKey?: number; meetType?: string; onExportResults?: () => void }) {
+export default function HeatsPage({
+  refreshKey = 0,
+  meetType = 'POOL',
+  onExportResults,
+  onTimingStatusChange,
+}: {
+  refreshKey?: number
+  meetType?: string
+  onExportResults?: () => void
+  onTimingStatusChange?: (connected: boolean, label: string) => void
+}) {
   const { t, lang } = useLang()
   const isBeach = meetType === 'BEACH'
 
@@ -364,6 +374,14 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   const [quantumConnected, setQuantumConnected] = useState(false)
   const [quantumVersion, setQuantumVersion] = useState('')
   const [quantumSession, setQuantumSession] = useState<{ id: number; number: number; name: string } | null>(null)
+  const timingStatusHydratedRef = useRef(false)
+  const onTimingStatusChangeRef = useRef(onTimingStatusChange)
+  onTimingStatusChangeRef.current = onTimingStatusChange
+
+  useEffect(() => {
+    if (!timingStatusHydratedRef.current) return
+    onTimingStatusChangeRef.current?.(quantumConnected, quantumVersion)
+  }, [quantumConnected, quantumVersion])
   const [sendQuantumState, setSendQuantumState] = useState<'idle' | 'sent'>('idle')
   const [fetchQuantumState, setFetchQuantumState] = useState<'idle' | 'pending' | 'changed' | 'unchanged' | 'none'>('idle')
   const [autoFollowQuantum, setAutoFollowQuantum] = useState(false)
@@ -602,17 +620,25 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       }
     }
 
+    const cleanups: Array<() => void> = []
     if (qApi) {
       qApi.onConnected((version: string) => {
         setQuantumConnected(true)
         setQuantumVersion(version.replace('VERSION;', ''))
       })
+      if (qApi.onDisconnected) {
+        cleanups.push(
+          qApi.onDisconnected(() => {
+            setQuantumConnected(false)
+            setQuantumVersion('')
+          }),
+        )
+      }
       qApi.onResult(applyTimingResult)
       qApi.onResultsNotFound?.(() => applyResultsNotFound('Quantum'))
       qApi.onHeatStatus?.(applyHeatStatus)
     }
 
-    const cleanups: Array<() => void> = []
     if (oApi) {
       cleanups.push(
         oApi.onConnected((title: string) => {
@@ -647,7 +673,8 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         setQuantumVersion((qStatus.version || '').replace('VERSION;', ''))
         setQuantumSession(qStatus.session ?? null)
       }
-    }).catch(() => {})
+      timingStatusHydratedRef.current = true
+    }).catch(() => { timingStatusHydratedRef.current = true })
 
     return () => {
       cancelled = true
@@ -1732,8 +1759,6 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
               ✂️ {lang === 'fr' ? 'Scratches' : 'Scratches'}
             </button>
           )}
-          <span className="text-gray-500">{t.heats.timingSystems}</span>
-          <span className={`w-2 h-2 rounded-full ${quantumConnected ? 'bg-green-500' : 'bg-gray-300'}`} />
         </div>
       </div>
 
@@ -1748,10 +1773,6 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           <option value="quantum">QUANTUM</option>
           <option value="daktronics">DAKTRONICS</option>
         </select>
-        <span
-          title={quantumConnected ? quantumVersion : 'Disconnected'}
-          className={`w-2 h-2 rounded-full shrink-0 ${quantumConnected ? 'bg-green-400' : 'bg-gray-500'}`}
-        />
         {timingConsole === 'quantum' ? (
           <>
             <select

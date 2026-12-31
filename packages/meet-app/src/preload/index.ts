@@ -74,6 +74,11 @@ const api = {
       ipcRenderer.on('quantum:results-not-found', (_e, r) => cb(r)),
     onConnected: (cb: (version: string) => void) =>
       ipcRenderer.on('quantum:connected', (_e, v) => cb(v)),
+    onDisconnected: (cb: () => void) => {
+      const handler = () => cb()
+      ipcRenderer.on('quantum:disconnected', handler)
+      return () => { ipcRenderer.removeListener('quantum:disconnected', handler) }
+    },
     onResult: (cb: (result: unknown) => void) =>
       ipcRenderer.on('quantum:result', (_e, r) => cb(r)),
     onHeatStatus: (cb: (info: { eventId: string; heatId: string; status: string }) => void) =>

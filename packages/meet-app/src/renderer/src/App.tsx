@@ -281,6 +281,33 @@ function AppInner() {
   const [meetName, setMeetName] = useState<string>('')
   const pgStatus = usePgStatus()
   const [livePushStatus, setLivePushStatus] = useState<{ status: string; queueSize: number }>({ status: 'disconnected', queueSize: 0 })
+  const [timingStatus, setTimingStatus] = useState<{ connected: boolean; label: string }>({ connected: false, label: '' })
+
+  useEffect(() => {
+    const api = (window as unknown as {
+      api?: {
+        quantum?: {
+          getStatus?: () => Promise<{ connected: boolean; version: string } | null>
+          onDisconnected?: (cb: () => void) => () => void
+        }
+        omnisport?: { getStatus?: () => Promise<{ connected: boolean; version: string } | null> }
+      }
+    }).api
+    Promise.all([
+      api?.quantum?.getStatus?.() ?? Promise.resolve(null),
+      api?.omnisport?.getStatus?.() ?? Promise.resolve(null),
+    ]).then(([qStatus, oStatus]) => {
+      if (oStatus?.connected) {
+        setTimingStatus({ connected: true, label: oStatus.version || 'OmniSport 2000' })
+      } else if (qStatus?.connected) {
+        setTimingStatus({ connected: true, label: (qStatus.version || '').replace('VERSION;', '') || 'Quantum' })
+      }
+    }).catch(() => {})
+    const unsubDisconnect = api?.quantum?.onDisconnected?.(() => {
+      setTimingStatus({ connected: false, label: '' })
+    })
+    return () => { unsubDisconnect?.() }
+  }, [])
 
   // Sync lang to document element so non-React code (meetApiElectron) can read it
   useEffect(() => {
@@ -528,16 +555,22 @@ function AppInner() {
             </button>
           )
         })}
-        {meetType === 'BEACH' && (
-          <span className="ml-auto flex items-center px-3 text-xs text-orange-300 font-semibold">
-            🏖 PLAGE
-          </span>
-        )}
-        {meetType === 'POOL' && (
-          <span className="ml-auto flex items-center px-3 text-xs text-blue-300 font-semibold">
-            🏊 PISCINE
-          </span>
-        )}
+        <div className="ml-auto flex items-center gap-2 px-3">
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${timingStatus.connected ? 'bg-green-400' : 'bg-gray-500'}`}
+            title={timingStatus.connected ? timingStatus.label : `${t.heats.timingSystems} — Disconnected`}
+          />
+          {meetType === 'BEACH' && (
+            <span className="text-xs text-orange-300 font-semibold">
+              🏖 PLAGE
+            </span>
+          )}
+          {meetType === 'POOL' && (
+            <span className="text-xs text-blue-300 font-semibold">
+              🏊 PISCINE
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Page content */}
@@ -546,7 +579,14 @@ function AppInner() {
         {page === 'individualEntries' && <IndividualEntryPageWrapper refreshKey={refreshKey} onImportLxf={handleImportLenex} onExportLxf={handleExportMeetLenex} />}
         {page === 'relayEntries' && <RelayEntryPageWrapper refreshKey={refreshKey} />}
         {page === 'finals' && <FinalsPage refreshKey={refreshKey} meetType={meetType} />}
-        {page === 'heats' && <HeatsPage refreshKey={refreshKey} meetType={meetType} onExportResults={handleExportLenexResults} />}
+        {page === 'heats' && (
+          <HeatsPage
+            refreshKey={refreshKey}
+            meetType={meetType}
+            onExportResults={handleExportLenexResults}
+            onTimingStatusChange={(connected, label) => setTimingStatus({ connected, label })}
+          />
+        )}
         {page === 'report' && <ReportPage refreshKey={refreshKey} meetType={meetType} />}
         {page === 'scan' && <TimingScanPage />}
         {page === 'process' && <TimingProcessPage />}
