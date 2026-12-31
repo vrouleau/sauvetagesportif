@@ -166,6 +166,46 @@ npm run gen:results -- --dsq-pct 5
 
 > **Beach meets:** pass `--type beach` in step 1. `generate_results.py` auto-detects `MEET_TYPE=BEACH` from the DB and writes sequential gap-free positions per heat instead of times — no flag change needed in steps 6/9.
 
+### Timing console simulators (meet-app)
+
+Test meet-app's timing console integrations without physical hardware. Both simulators run from `packages/meet-app`:
+
+#### Daktronics OmniSport 2000e (UDP)
+
+```bash
+cd packages/meet-app
+
+# Web UI (default: http://localhost:5005, UDP 127.0.0.1:5002 -> replies 127.0.0.1:5001)
+npm run sim:omnisport:ui
+
+# Web UI in Splash loopback mode (binds 127.0.0.2:5001 for real Splash Meet Manager)
+npm run sim:omnisport:ui -- --splash
+
+# CLI mode (interactive prompt)
+npm run sim:omnisport
+npm run sim:omnisport:splash
+```
+
+Common flags: `--ui-port N`, `--host IP`, `--port N`, `--reply-host IP`, `--reply-port N`, `--lanes 6|8|10`, `--verbose`.
+
+In SauvetageMeet: choose **Daktronics → UDP**, enter `127.0.0.1:5002` (or your custom `--host:--port`), and click **Connect**.
+
+#### Swiss Timing Quantum AQ (DH Splash File + TCP/UDP)
+
+```bash
+cd packages/meet-app
+
+# Web UI (default: http://localhost:5006, folder C:\quantum, TCP 2608, UDP 2606)
+npm run sim:quantum:ui
+
+# Custom options
+npm run sim:quantum:ui -- --ui-port 5006 --folder C:\quantum --pool 50 --lanes 8
+npm run sim:quantum:ui -- --no-file   # TCP/UDP only
+npm run sim:quantum:ui -- --no-tcp    # File mode only
+```
+
+Common flags: `--ui-port N`, `--folder PATH`, `--tcp-port N`, `--udp-port N`, `--pool 25|50`, `--lanes 4..10`, `--no-file`, `--no-tcp`.
+
 ### Dry-run the meet-app package (before releasing)
 
 Build and package the installer **locally** to validate it before tagging a real release. This runs the exact same steps the Release CI runs (`npm run build` + `electron-builder`), just without creating a tag or GitHub release, so nothing is published. Artifacts land in `packages/meet-app/dist/` (gitignored).
