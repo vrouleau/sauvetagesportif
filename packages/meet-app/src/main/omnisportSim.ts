@@ -730,8 +730,8 @@ export class OmnisportSimulator {
     const { cmd, payload } = frame
 
     if (cmd === 200) {
-      // Reply with cmd 100 (2-char prefix + 40-char title)
-      this.send('0', 100, `00${this.opts.title.padEnd(40, ' ').slice(0, 40)}`)
+      // Reply with cmd 100 (3-char prefix + 40-char title; Splash reads from 0-based index 3)
+      this.send('0', 100, `00 ${this.opts.title.padEnd(40, ' ').slice(0, 40)}`)
       return
     }
 

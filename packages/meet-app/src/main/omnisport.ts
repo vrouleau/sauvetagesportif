@@ -948,7 +948,7 @@ export class OmnisportBridge {
     }
 
     if (cmd === 100) {
-      const title = payload.slice(2, 42).trim() || 'OmniSport 2000'
+      const title = payload.slice(3, 43).trim() || 'OmniSport 2000'
       this.connected = true
       this.version = title
       if (this.connectProbeTimer) {
