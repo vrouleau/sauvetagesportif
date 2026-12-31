@@ -118,7 +118,7 @@ describe('bridge getStatus and session tracking', () => {
   it('QuantumBridge tracks session and resets on stop', () => {
     const fakeWebContents = { send: () => {} } as any
     const q = new QuantumBridge(fakeWebContents)
-    expect(q.getStatus()).toEqual({ connected: false, version: '', transport: 'file', session: null })
+    expect(q.getStatus()).toEqual({ connected: false, active: false, version: '', transport: 'file', session: null })
     q.setSession({ id: 7, number: 2, name: 'PM' })
     expect(q.getStatus().session).toEqual({ id: 7, number: 2, name: 'PM' })
     q.stop()
@@ -130,6 +130,7 @@ describe('bridge getStatus and session tracking', () => {
     const o = new OmnisportBridge(fakeWebContents)
     expect(o.getStatus()).toEqual({
       connected: false,
+      active: false,
       version: '',
       transport: 'serial',
       meetFiles: [],
