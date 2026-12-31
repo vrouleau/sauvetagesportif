@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.8.3] - 2026-12-31
+
+### ✨ Features
+
+- separate Auto-poll checkbox from Auto-follow (`82f278c`)
+- tie conservative cmd 202 polling to Auto-follow (`3d70331`)
+- add Quantum AQ Web UI simulator and single-session schedule upload (`4dd6164`)
+- send fastest record time in OmniSport cmd 206 (#238) (`e5f01d2`)
+
+### 🐛 Bug Fixes
+
+- update getStatus test for autoPoll and simplify Daktronics tooltips (`93710f2`)
+- anchor synthetic pool entry times on POOL_RECORD_BASE_MS (`351bb14`)
+- use heat/event median entry time as NT baseline (`87fd611`)
+- decouple omnisport.ts from quantum.ts runtime imports (`e423aea`)
+
+### 📝 Documentation
+
+- add timing console simulators section to README (`c8adbf9`)
+
+### Other
+
+- Keep Quantum/OmniSport timing connections active across tabs (#239) (`7f65e20`)
+- Use real pool event baselines in simulators and synthetic record lists (`dd8f62c`)
+
 ## [0.8.2] - 2026-12-30
 
 ### ✨ Features
