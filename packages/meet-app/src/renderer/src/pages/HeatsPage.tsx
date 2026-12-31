@@ -1938,7 +1938,7 @@ export default function HeatsPage({
           <button
             onClick={handleUploadOmnisportSchedule}
             disabled={!quantumConnected || uploadScheduleState === 'uploading'}
-            title="Envoyer la liste complète des épreuves à l'OmniSport 2000 (cmd 206)"
+            title="Envoyer la liste complète des épreuves à l'OmniSport 2000"
             className={`border px-2 py-0 text-xs font-medium disabled:opacity-40 disabled:cursor-default transition-colors ${
               uploadScheduleState === 'ok'
                 ? 'border-green-500 bg-green-700 text-white'
@@ -1954,7 +1954,7 @@ export default function HeatsPage({
           onClick={handleSendToQuantum}
           disabled={!selectedPair || !quantumConnected || isSelectedHeatValidated}
           title={timingConsole === 'daktronics'
-            ? "Envoyer la liste de départ de cette série à l'OmniSport 2000 (cmd 004)"
+            ? "Envoyer la liste de départ de cette série à l'OmniSport 2000"
             : "Envoyer/activer cette série dans Quantum (utile après avoir modifié les couloirs/athlètes ou pour sauter directement à cette série)"}
           className={`border px-2 py-0 text-xs font-medium disabled:opacity-40 disabled:cursor-default transition-colors ${
             sendQuantumState === 'sent'
@@ -1987,7 +1987,7 @@ export default function HeatsPage({
         <label
           className="flex items-center gap-1 text-xs text-blue-200 cursor-pointer select-none ml-1"
           title={timingConsole === 'daktronics'
-            ? "Ouvrir automatiquement la série sélectionnée sur l'OmniSport 2000 (cmd 171)"
+            ? "Ouvrir automatiquement la série sélectionnée sur l'OmniSport 2000"
             : "Ouvrir automatiquement la série chargée dans Quantum"}
         >
           <input
@@ -2004,7 +2004,7 @@ export default function HeatsPage({
         {timingConsole === 'daktronics' && (
           <label
             className="flex items-center gap-1 text-xs text-blue-200 cursor-pointer select-none ml-1"
-            title="Interroger automatiquement la série active toutes les 7 s (cmd 202 uniquement; 204/209 seulement si des temps existent). Arrête dès réception des résultats."
+            title="Interroger automatiquement la série active toutes les 7 s jusqu'à réception des résultats."
           >
             <input
               type="checkbox"

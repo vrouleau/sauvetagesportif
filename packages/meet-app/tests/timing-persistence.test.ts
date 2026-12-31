@@ -135,6 +135,7 @@ describe('bridge getStatus and session tracking', () => {
       transport: 'serial',
       meetFiles: [],
       meetFile: '',
+      autoPoll: false,
       session: null,
     })
     o.setSession({ id: 3, number: 1, name: 'AM' })
