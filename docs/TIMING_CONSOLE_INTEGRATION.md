@@ -122,6 +122,18 @@ Implemented by `QuantumSW.IOs.IODH_SplashTCP`, `SplashReadtcp`, and
     (unicast or LAN broadcast) with `<KEEPALIVE />`.
   - Quantum replies to `<sender IP>:2607` with:
     `<KEEPALIVE name="Quantum" version="6.1.21.0" role="Primary|Secondary|" isactiv="true|false"><STATUS eventid="…" heatid="…" status="READY|START|OFFICIAL|"/><IPADDRESS ip="…" mask="…" port="2608"/></KEEPALIVE>`.
+  - **Networking / meet-day pitfall (verified Dec 2026)**: real Splash Meet
+    Manager has no IP field for Quantum and relies 100% on UDP auto-discovery.
+    In testing, discovery failed between an Ethernet PC and a Wi-Fi laptop
+    (while direct TCP `IP:2608` worked), and succeeded immediately when both
+    hosts were on the **same wired Ethernet switch**. For reliable discovery
+    (and automatic `OFFICIAL` status detection, which also rides on UDP
+    `<KEEPALIVE>` replies), use a wired switch, set Windows network profiles
+    to **Private**, and allow inbound **UDP 2606 / TCP 2608** on the Quantum
+    host and **UDP 2607** on the meet-manager host. SauvetageMeet additionally
+    sends directed IPv4 subnet broadcasts per active interface (not just
+    `255.255.255.255`), prefers the UDP packet source IP over
+    `<IPADDRESS ip="…">`, and allows entering `IP:2608` manually as a fallback.
 - **TCP messages (Quantum → Meet Manager)**:
   - `<ASKSCHEDULE />` — requests full meet schedule (`<MEET>`), immediately
     followed by `<ASKRECORDS />`.
