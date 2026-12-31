@@ -281,16 +281,21 @@ function AppInner() {
   const [meetName, setMeetName] = useState<string>('')
   const pgStatus = usePgStatus()
   const [livePushStatus, setLivePushStatus] = useState<{ status: string; queueSize: number }>({ status: 'disconnected', queueSize: 0 })
-  const [timingStatus, setTimingStatus] = useState<{ connected: boolean; label: string }>({ connected: false, label: '' })
+  const [timingStatus, setTimingStatus] = useState<{ connected: boolean; label: string; active: boolean }>({ connected: false, label: '', active: false })
+  const [timingActivity, setTimingActivity] = useState<'tx' | 'rx' | null>(null)
 
   useEffect(() => {
     const api = (window as unknown as {
       api?: {
         quantum?: {
-          getStatus?: () => Promise<{ connected: boolean; version: string } | null>
+          getStatus?: () => Promise<{ connected: boolean; active?: boolean; version: string } | null>
           onDisconnected?: (cb: () => void) => () => void
+          onActivity?: (cb: (info: { direction: 'tx' | 'rx' }) => void) => () => void
         }
-        omnisport?: { getStatus?: () => Promise<{ connected: boolean; version: string } | null> }
+        omnisport?: {
+          getStatus?: () => Promise<{ connected: boolean; active?: boolean; version: string } | null>
+          onActivity?: (cb: (info: { direction: 'tx' | 'rx' }) => void) => () => void
+        }
       }
     }).api
     Promise.all([
@@ -298,15 +303,36 @@ function AppInner() {
       api?.omnisport?.getStatus?.() ?? Promise.resolve(null),
     ]).then(([qStatus, oStatus]) => {
       if (oStatus?.connected) {
-        setTimingStatus({ connected: true, label: oStatus.version || 'OmniSport 2000' })
+        setTimingStatus({ connected: true, label: oStatus.version || 'OmniSport 2000', active: true })
       } else if (qStatus?.connected) {
-        setTimingStatus({ connected: true, label: (qStatus.version || '').replace('VERSION;', '') || 'Quantum' })
+        setTimingStatus({ connected: true, label: (qStatus.version || '').replace('VERSION;', '') || 'Quantum', active: true })
+      } else if (oStatus?.active || qStatus?.active) {
+        setTimingStatus({ connected: false, label: '', active: true })
       }
     }).catch(() => {})
-    const unsubDisconnect = api?.quantum?.onDisconnected?.(() => {
-      setTimingStatus({ connected: false, label: '' })
-    })
-    return () => { unsubDisconnect?.() }
+
+    let activityTimer: ReturnType<typeof setTimeout> | null = null
+    const flashActivity = ({ direction }: { direction: 'tx' | 'rx' }) => {
+      setTimingActivity(direction)
+      if (activityTimer) clearTimeout(activityTimer)
+      activityTimer = setTimeout(() => {
+        setTimingActivity(null)
+        activityTimer = null
+      }, 400)
+    }
+
+    const cleanups = [
+      api?.quantum?.onDisconnected?.(() => {
+        setTimingStatus((prev) => ({ ...prev, connected: false, label: '' }))
+        setTimingActivity(null)
+      }),
+      api?.quantum?.onActivity?.(flashActivity),
+      api?.omnisport?.onActivity?.(flashActivity),
+    ]
+    return () => {
+      if (activityTimer) clearTimeout(activityTimer)
+      cleanups.forEach((fn) => fn?.())
+    }
   }, [])
 
   // Sync lang to document element so non-React code (meetApiElectron) can read it
@@ -557,8 +583,22 @@ function AppInner() {
         })}
         <div className="ml-auto flex items-center gap-2 px-3">
           <span
-            className={`w-2 h-2 rounded-full shrink-0 ${timingStatus.connected ? 'bg-green-400' : 'bg-gray-500'}`}
-            title={timingStatus.connected ? timingStatus.label : `${t.heats.timingSystems} — Disconnected`}
+            className={`w-2 h-2 rounded-full shrink-0 transition-colors duration-150 ${
+              timingActivity
+                ? 'bg-blue-400'
+                : timingStatus.connected
+                  ? 'bg-green-400'
+                  : timingStatus.active
+                    ? 'bg-red-500'
+                    : 'bg-gray-500'
+            }`}
+            title={
+              timingStatus.connected
+                ? `${timingStatus.label}${timingActivity ? ` (${timingActivity.toUpperCase()})` : ''}`
+                : timingStatus.active
+                  ? `${t.heats.timingSystems} — Disconnected`
+                  : `${t.heats.timingSystems} — Off`
+            }
           />
           {meetType === 'BEACH' && (
             <span className="text-xs text-orange-300 font-semibold">
@@ -584,7 +624,7 @@ function AppInner() {
             refreshKey={refreshKey}
             meetType={meetType}
             onExportResults={handleExportLenexResults}
-            onTimingStatusChange={(connected, label) => setTimingStatus({ connected, label })}
+            onTimingStatusChange={(connected, label, active) => setTimingStatus({ connected, label, active })}
           />
         )}
         {page === 'report' && <ReportPage refreshKey={refreshKey} meetType={meetType} />}

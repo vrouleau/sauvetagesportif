@@ -316,7 +316,7 @@ export default function HeatsPage({
   refreshKey?: number
   meetType?: string
   onExportResults?: () => void
-  onTimingStatusChange?: (connected: boolean, label: string) => void
+  onTimingStatusChange?: (connected: boolean, label: string, active: boolean) => void
 }) {
   const { t, lang } = useLang()
   const isBeach = meetType === 'BEACH'
@@ -372,6 +372,7 @@ export default function HeatsPage({
   )
   const [uploadScheduleState, setUploadScheduleState] = useState<'idle' | 'uploading' | 'ok' | 'err'>('idle')
   const [quantumConnected, setQuantumConnected] = useState(false)
+  const [timingActive, setTimingActive] = useState(false)
   const [quantumVersion, setQuantumVersion] = useState('')
   const [quantumSession, setQuantumSession] = useState<{ id: number; number: number; name: string } | null>(null)
   const timingStatusHydratedRef = useRef(false)
@@ -380,8 +381,8 @@ export default function HeatsPage({
 
   useEffect(() => {
     if (!timingStatusHydratedRef.current) return
-    onTimingStatusChangeRef.current?.(quantumConnected, quantumVersion)
-  }, [quantumConnected, quantumVersion])
+    onTimingStatusChangeRef.current?.(quantumConnected, quantumVersion, timingActive)
+  }, [quantumConnected, quantumVersion, timingActive])
   const [sendQuantumState, setSendQuantumState] = useState<'idle' | 'sent'>('idle')
   const [fetchQuantumState, setFetchQuantumState] = useState<'idle' | 'pending' | 'changed' | 'unchanged' | 'none'>('idle')
   const [autoFollowQuantum, setAutoFollowQuantum] = useState(false)
@@ -660,17 +661,19 @@ export default function HeatsPage({
       oApi?.getStatus?.() ?? Promise.resolve(null),
     ]).then(([qStatus, oStatus]) => {
       if (cancelled) return
-      if (oStatus?.connected) {
+      if (oStatus?.connected || oStatus?.active) {
         setTimingConsole('daktronics')
-        setQuantumConnected(true)
-        setQuantumVersion(oStatus.version || 'OmniSport 2000')
+        setTimingActive(true)
+        setQuantumConnected(Boolean(oStatus.connected))
+        setQuantumVersion(oStatus.connected ? (oStatus.version || 'OmniSport 2000') : '')
         setQuantumSession(oStatus.session ?? null)
         if (oStatus.meetFiles?.length) setOmnisportMeetFiles(oStatus.meetFiles)
         if (oStatus.meetFile) setOmnisportMeetFile(oStatus.meetFile)
-      } else if (qStatus?.connected) {
+      } else if (qStatus?.connected || qStatus?.active) {
         setTimingConsole('quantum')
-        setQuantumConnected(true)
-        setQuantumVersion((qStatus.version || '').replace('VERSION;', ''))
+        setTimingActive(true)
+        setQuantumConnected(Boolean(qStatus.connected))
+        setQuantumVersion(qStatus.connected ? (qStatus.version || '').replace('VERSION;', '') : '')
         setQuantumSession(qStatus.session ?? null)
       }
       timingStatusHydratedRef.current = true
@@ -1364,6 +1367,7 @@ export default function HeatsPage({
     if (next === timingConsole) return
     quantumApi()?.stop?.()
     omnisportApi()?.stop?.()
+    setTimingActive(false)
     setQuantumConnected(false)
     setQuantumVersion('')
     setQuantumSession(null)
@@ -1376,6 +1380,7 @@ export default function HeatsPage({
   function handleDisconnectTimingConsole() {
     quantumApi()?.stop?.()
     omnisportApi()?.stop?.()
+    setTimingActive(false)
     setQuantumConnected(false)
     setQuantumVersion('')
     setQuantumSession(null)
@@ -1401,12 +1406,14 @@ export default function HeatsPage({
         const m = spec.match(/^([^:]+):(\d+)$/)
         const host = m ? m[1] : spec
         const tcpPort = m ? parseInt(m[2], 10) : 2608
+        setTimingActive(true)
         api.setSchedule(schedule)
         api.configure({ transport: 'tcp', host, tcpPort })
         api.setSession?.(nextSession)
       } else {
         if (!quantumFolder.trim()) return
         localStorage.setItem('quantum-folder', quantumFolder.trim())
+        setTimingActive(true)
         api.setSchedule(schedule)
         api.configure({ transport: 'file', folder: quantumFolder.trim() })
         api.setSession?.(nextSession)
@@ -1422,6 +1429,7 @@ export default function HeatsPage({
         const serialPath = omnisportSerialPath.trim()
         if (!serialPath) return
         localStorage.setItem('omnisport-serial-path', serialPath)
+        setTimingActive(true)
         res = await api.configure({
           transport: 'serial',
           serialPath,
@@ -1436,6 +1444,7 @@ export default function HeatsPage({
         const m = spec.match(/^([^:]+):(\d+)$/)
         const host = m ? m[1] : spec
         const port = m ? parseInt(m[2], 10) : 5001
+        setTimingActive(true)
         res = await api.configure({
           transport: 'udp',
           host,
@@ -1780,6 +1789,7 @@ export default function HeatsPage({
               onChange={(e) => {
                 const next = e.target.value as 'file' | 'tcp'
                 quantumApi()?.stop?.()
+                setTimingActive(false)
                 setQuantumConnected(false)
                 setQuantumVersion('')
                 setQuantumSession(null)
@@ -1819,6 +1829,7 @@ export default function HeatsPage({
               onChange={(e) => {
                 const next = e.target.value as 'serial' | 'udp'
                 omnisportApi()?.stop?.()
+                setTimingActive(false)
                 setQuantumConnected(false)
                 setQuantumVersion('')
                 setQuantumSession(null)

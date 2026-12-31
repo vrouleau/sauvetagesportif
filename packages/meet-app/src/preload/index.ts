@@ -83,6 +83,11 @@ const api = {
       ipcRenderer.on('quantum:result', (_e, r) => cb(r)),
     onHeatStatus: (cb: (info: { eventId: string; heatId: string; status: string }) => void) =>
       ipcRenderer.on('quantum:heat-status', (_e, info) => cb(info)),
+    onActivity: (cb: (info: { direction: 'tx' | 'rx' }) => void) => {
+      const handler = (_e: unknown, info: { direction: 'tx' | 'rx' }) => cb(info)
+      ipcRenderer.on('quantum:activity', handler)
+      return () => { ipcRenderer.removeListener('quantum:activity', handler) }
+    },
     removeAllListeners: (channel: string) =>
       ipcRenderer.removeAllListeners(channel),
   },
@@ -145,6 +150,11 @@ const api = {
       const handler = (_e: unknown, info: { eventId: string; heatId: string; status: string }) => cb(info)
       ipcRenderer.on('omnisport:heat-status', handler)
       return () => { ipcRenderer.removeListener('omnisport:heat-status', handler) }
+    },
+    onActivity: (cb: (info: { direction: 'tx' | 'rx' }) => void) => {
+      const handler = (_e: unknown, info: { direction: 'tx' | 'rx' }) => cb(info)
+      ipcRenderer.on('omnisport:activity', handler)
+      return () => { ipcRenderer.removeListener('omnisport:activity', handler) }
     },
     removeAllListeners: (channel: string) =>
       ipcRenderer.removeAllListeners(channel),

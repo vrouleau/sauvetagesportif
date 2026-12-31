@@ -101,6 +101,7 @@ export interface TimingSession {
 
 export interface QuantumStatus {
   connected: boolean
+  active: boolean
   version: string
   transport: 'file' | 'tcp'
   session: TimingSession | null
@@ -413,8 +414,10 @@ export class QuantumBridge {
   private lastKeepAliveStatusKey = ''
   private lastConnectedLabel = ''
   private connected = false
+  private active = false
   private session: TimingSession | null = null
   private resultHandler: TimingResultHandler | null = null
+  private lastActivityEmitAt = 0
 
   constructor(webContents: WebContents) {
     this.webContents = webContents
@@ -431,6 +434,7 @@ export class QuantumBridge {
   getStatus(): QuantumStatus {
     return {
       connected: this.connected,
+      active: this.active,
       version: this.lastConnectedLabel,
       transport: this.mode,
       session: this.session,
@@ -460,7 +464,8 @@ export class QuantumBridge {
     if (typeof folderOrConfig === 'string') {
       this.mode = 'file'
       this.folder = folderOrConfig
-      this.startFile()
+      this.active = Boolean(this.folder)
+      if (this.active) this.startFile()
       return
     }
     if (folderOrConfig.transport === 'tcp') {
@@ -470,11 +475,13 @@ export class QuantumBridge {
       this.tcpPort = folderOrConfig.tcpPort || QUANTUM_DEFAULT_TCP_PORT
       this.udpSendPort = folderOrConfig.udpSendPort || QUANTUM_DEFAULT_UDP_SEND_PORT
       this.udpListenPort = folderOrConfig.udpListenPort || QUANTUM_DEFAULT_UDP_LISTEN_PORT
+      this.active = true
       this.startTcp()
     } else {
       this.mode = 'file'
       this.folder = folderOrConfig.folder ?? ''
-      if (this.folder) this.startFile()
+      this.active = Boolean(this.folder)
+      if (this.active) this.startFile()
     }
   }
 
@@ -764,6 +771,7 @@ export class QuantumBridge {
     if (!this.tcpSocket || !this.tcpConnected) return
     try {
       this.tcpSocket.write(encodeQuantumTcpFrame(xml))
+      this.emitActivity('tx')
       this.log('SENT', xml.split('\n')[0])
     } catch (e) {
       console.error('[Quantum TCP] write error:', e)
@@ -773,6 +781,7 @@ export class QuantumBridge {
   private handleTcpMessage(raw: string): void {
     const xml = raw.trim()
     if (!xml) return
+    this.emitActivity('rx')
 
     if (/^<ASKSCHEDULE\b/i.test(xml)) {
       const meet = this.buildMeetXml()
@@ -896,6 +905,13 @@ export class QuantumBridge {
     this.webContents?.send('quantum:disconnected')
   }
 
+  private emitActivity(direction: 'tx' | 'rx'): void {
+    const now = Date.now()
+    if (now - this.lastActivityEmitAt < 120) return
+    this.lastActivityEmitAt = now
+    this.webContents?.send('quantum:activity', { direction })
+  }
+
   // ── File I/O (DH Splash File protocol) ──────────────────────────────────────
 
   private get sendFile(): string    { return join(this.folder!, 'splash_send.txt') }
@@ -927,7 +943,10 @@ export class QuantumBridge {
       writeFileSync(this.sendFile, encodeCp1252(msg))
       this.lastWriteAt = Date.now()
       this.lastWritten = msg
-      if (!msg.startsWith('VERSION;')) this.log('SENT', msg.split('\n')[0])
+      if (!msg.startsWith('VERSION;')) {
+        this.emitActivity('tx')
+        this.log('SENT', msg.split('\n')[0])
+      }
     } catch (e) { console.error('[Quantum] write error:', e) }
   }
 
@@ -948,6 +967,12 @@ export class QuantumBridge {
 
   private handle(content: string): void {
     const lines = content.split(/\r?\n/)
+    const hasData = lines.some((l) => {
+      const t = l.trim()
+      return t.length > 0 && !t.startsWith('VERSION;')
+    })
+    if (hasData) this.emitActivity('rx')
+
     for (const line of lines) {
       const t = line.trim()
       if (!t) continue
@@ -1037,6 +1062,7 @@ export class QuantumBridge {
       this.tcpSocket = null
     }
     this.tcpConnected = false
+    this.active = false
     if (this.udpSocket) {
       this.udpSocket.removeAllListeners()
       try { this.udpSocket.close() } catch { /* ignore */ }
