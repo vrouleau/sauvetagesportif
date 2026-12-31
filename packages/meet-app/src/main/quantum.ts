@@ -93,6 +93,22 @@ export interface ScheduleEvent {
   }>
 }
 
+export interface TimingSession {
+  id: number
+  number: number
+  name: string
+}
+
+export interface QuantumStatus {
+  connected: boolean
+  active: boolean
+  version: string
+  transport: 'file' | 'tcp'
+  session: TimingSession | null
+}
+
+export type TimingResultHandler = (result: QuantumResult) => Promise<{ applied: boolean; changed: boolean }> | { applied: boolean; changed: boolean }
+
 export interface ActiveHeat {
   eventId: number
   eventNumber: number
@@ -397,9 +413,49 @@ export class QuantumBridge {
   private keepAliveTimer: ReturnType<typeof setInterval> | null = null
   private lastKeepAliveStatusKey = ''
   private lastConnectedLabel = ''
+  private connected = false
+  private active = false
+  private session: TimingSession | null = null
+  private resultHandler: TimingResultHandler | null = null
+  private lastActivityEmitAt = 0
 
   constructor(webContents: WebContents) {
     this.webContents = webContents
+  }
+
+  setResultHandler(handler: TimingResultHandler | null): void {
+    this.resultHandler = handler
+  }
+
+  setSession(session: TimingSession | null): void {
+    this.session = session
+  }
+
+  getStatus(): QuantumStatus {
+    return {
+      connected: this.connected,
+      active: this.active,
+      version: this.lastConnectedLabel,
+      transport: this.mode,
+      session: this.session,
+    }
+  }
+
+  private async emitResult(parsed: QuantumResult): Promise<void> {
+    if (this.resultHandler && parsed.heatId) {
+      try {
+        const outcome = await this.resultHandler(parsed)
+        this.webContents?.send('quantum:result', {
+          ...parsed,
+          persisted: outcome.applied,
+          changed: outcome.changed,
+        })
+        return
+      } catch (e) {
+        console.error('[Quantum] failed to persist timing results:', e)
+      }
+    }
+    this.webContents?.send('quantum:result', parsed)
   }
 
   /** Accepts either a folder path (file mode, legacy) or a QuantumConfig object. */
@@ -408,7 +464,8 @@ export class QuantumBridge {
     if (typeof folderOrConfig === 'string') {
       this.mode = 'file'
       this.folder = folderOrConfig
-      this.startFile()
+      this.active = Boolean(this.folder)
+      if (this.active) this.startFile()
       return
     }
     if (folderOrConfig.transport === 'tcp') {
@@ -418,11 +475,13 @@ export class QuantumBridge {
       this.tcpPort = folderOrConfig.tcpPort || QUANTUM_DEFAULT_TCP_PORT
       this.udpSendPort = folderOrConfig.udpSendPort || QUANTUM_DEFAULT_UDP_SEND_PORT
       this.udpListenPort = folderOrConfig.udpListenPort || QUANTUM_DEFAULT_UDP_LISTEN_PORT
+      this.active = true
       this.startTcp()
     } else {
       this.mode = 'file'
       this.folder = folderOrConfig.folder ?? ''
-      if (this.folder) this.startFile()
+      this.active = Boolean(this.folder)
+      if (this.active) this.startFile()
     }
   }
 
@@ -696,6 +755,7 @@ export class QuantumBridge {
     socket.on('close', () => {
       this.tcpConnected = false
       if (this.tcpSocket === socket) this.tcpSocket = null
+      this.emitDisconnected()
       if (this.mode === 'tcp' && this.udpSocket) {
         this.tcpReconnectTimer = setTimeout(() => {
           this.tcpReconnectTimer = null
@@ -711,6 +771,7 @@ export class QuantumBridge {
     if (!this.tcpSocket || !this.tcpConnected) return
     try {
       this.tcpSocket.write(encodeQuantumTcpFrame(xml))
+      this.emitActivity('tx')
       this.log('SENT', xml.split('\n')[0])
     } catch (e) {
       console.error('[Quantum TCP] write error:', e)
@@ -720,6 +781,7 @@ export class QuantumBridge {
   private handleTcpMessage(raw: string): void {
     const xml = raw.trim()
     if (!xml) return
+    this.emitActivity('rx')
 
     if (/^<ASKSCHEDULE\b/i.test(xml)) {
       const meet = this.buildMeetXml()
@@ -752,7 +814,7 @@ export class QuantumBridge {
       const parsed = parseQuantumResults(xml)
       if (parsed) {
         if (!parsed.heatId) parsed.heatId = this.lastAskedHeatId
-        this.webContents?.send('quantum:result', parsed)
+        void this.emitResult(parsed)
       } else {
         this.webContents?.send('quantum:results-not-found', { heatId: this.lastAskedHeatId })
       }
@@ -829,10 +891,25 @@ export class QuantumBridge {
   }
 
   private emitConnected(label: string): void {
+    this.connected = true
     if (label !== this.lastConnectedLabel) {
       this.lastConnectedLabel = label
       this.webContents?.send('quantum:connected', label)
     }
+  }
+
+  private emitDisconnected(): void {
+    if (!this.connected) return
+    this.connected = false
+    this.lastConnectedLabel = ''
+    this.webContents?.send('quantum:disconnected')
+  }
+
+  private emitActivity(direction: 'tx' | 'rx'): void {
+    const now = Date.now()
+    if (now - this.lastActivityEmitAt < 120) return
+    this.lastActivityEmitAt = now
+    this.webContents?.send('quantum:activity', { direction })
   }
 
   // ── File I/O (DH Splash File protocol) ──────────────────────────────────────
@@ -866,7 +943,10 @@ export class QuantumBridge {
       writeFileSync(this.sendFile, encodeCp1252(msg))
       this.lastWriteAt = Date.now()
       this.lastWritten = msg
-      if (!msg.startsWith('VERSION;')) this.log('SENT', msg.split('\n')[0])
+      if (!msg.startsWith('VERSION;')) {
+        this.emitActivity('tx')
+        this.log('SENT', msg.split('\n')[0])
+      }
     } catch (e) { console.error('[Quantum] write error:', e) }
   }
 
@@ -887,11 +967,19 @@ export class QuantumBridge {
 
   private handle(content: string): void {
     const lines = content.split(/\r?\n/)
+    const hasData = lines.some((l) => {
+      const t = l.trim()
+      return t.length > 0 && !t.startsWith('VERSION;')
+    })
+    if (hasData) this.emitActivity('rx')
+
     for (const line of lines) {
       const t = line.trim()
       if (!t) continue
 
       if (t.startsWith('VERSION;')) {
+        this.connected = true
+        this.lastConnectedLabel = t
         this.webContents?.send('quantum:connected', t)
         continue
       }
@@ -931,7 +1019,7 @@ export class QuantumBridge {
       const parsed = parseQuantumResults(content)
       if (parsed) {
         if (!parsed.heatId) parsed.heatId = this.lastAskedHeatId
-        this.webContents?.send('quantum:result', parsed)
+        void this.emitResult(parsed)
       }
     }
   }
@@ -974,6 +1062,7 @@ export class QuantumBridge {
       this.tcpSocket = null
     }
     this.tcpConnected = false
+    this.active = false
     if (this.udpSocket) {
       this.udpSocket.removeAllListeners()
       try { this.udpSocket.close() } catch { /* ignore */ }
@@ -981,6 +1070,8 @@ export class QuantumBridge {
     }
     this.lastKeepAliveStatusKey = ''
     this.lastConnectedLabel = ''
+    this.connected = false
+    this.session = null
   }
 
   destroy(): void {

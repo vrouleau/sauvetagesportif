@@ -307,7 +307,17 @@ const savedNav: {
   lane: number | null
 } = { sessions: new Set(), events: new Set(), heatId: null, eventId: null, sessionId: null, lane: null }
 
-export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportResults }: { refreshKey?: number; meetType?: string; onExportResults?: () => void }) {
+export default function HeatsPage({
+  refreshKey = 0,
+  meetType = 'POOL',
+  onExportResults,
+  onTimingStatusChange,
+}: {
+  refreshKey?: number
+  meetType?: string
+  onExportResults?: () => void
+  onTimingStatusChange?: (connected: boolean, label: string, active: boolean) => void
+}) {
   const { t, lang } = useLang()
   const isBeach = meetType === 'BEACH'
 
@@ -362,7 +372,17 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
   )
   const [uploadScheduleState, setUploadScheduleState] = useState<'idle' | 'uploading' | 'ok' | 'err'>('idle')
   const [quantumConnected, setQuantumConnected] = useState(false)
+  const [timingActive, setTimingActive] = useState(false)
   const [quantumVersion, setQuantumVersion] = useState('')
+  const [quantumSession, setQuantumSession] = useState<{ id: number; number: number; name: string } | null>(null)
+  const timingStatusHydratedRef = useRef(false)
+  const onTimingStatusChangeRef = useRef(onTimingStatusChange)
+  onTimingStatusChangeRef.current = onTimingStatusChange
+
+  useEffect(() => {
+    if (!timingStatusHydratedRef.current) return
+    onTimingStatusChangeRef.current?.(quantumConnected, quantumVersion, timingActive)
+  }, [quantumConnected, quantumVersion, timingActive])
   const [sendQuantumState, setSendQuantumState] = useState<'idle' | 'sent'>('idle')
   const [fetchQuantumState, setFetchQuantumState] = useState<'idle' | 'pending' | 'changed' | 'unchanged' | 'none'>('idle')
   const [autoFollowQuantum, setAutoFollowQuantum] = useState(false)
@@ -507,7 +527,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     const qApi = quantumApi()
     const oApi = omnisportApi()
 
-    const applyTimingResult = (result: { heatId: number; results: QuantumResultEntry[] }) => {
+    const applyTimingResult = (result: { heatId: number; results: QuantumResultEntry[]; persisted?: boolean; changed?: boolean }) => {
       const hid = result.heatId || selectedHeatIdRef.current
       if (!hid) return
       if (validatedHeatIdsRef.current.has(hid)) {
@@ -518,6 +538,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         return
       }
       let anyChanged = false
+      let anyStamped = false
       setHeatData((prev) => {
         const lanes = (prev[hid] ?? []).map((e) => {
           const r = result.results.find((x) => x.lane === e.lane)
@@ -548,18 +569,25 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           ) {
             anyChanged = true
           }
-          // Save to DB immediately
-          saveEntryResult(e, updated.finalTime, r.reactiontime, updated.status ?? null, updated.splitTimes, undefined, () => stampEffectiveTimeForHeat(hid))
-          const db = dbApi()
-          if (db?.saveBackupTimes) {
-            if (e.relayId) db.saveBackupTimes('relay', e.relayId, backupTimes, padTime ?? null).catch(console.error)
-            else if (e.swimresultId) db.saveBackupTimes('swimresult', e.swimresultId, backupTimes, padTime ?? null).catch(console.error)
+          if (updated.finalTime || updated.status) anyStamped = true
+          if (!result.persisted) {
+            // Fallback for older/non-persisted payloads: save from renderer
+            saveEntryResult(e, updated.finalTime, r.reactiontime, updated.status ?? null, updated.splitTimes, undefined, () => stampEffectiveTimeForHeat(hid))
+            const db = dbApi()
+            if (db?.saveBackupTimes) {
+              if (e.relayId) db.saveBackupTimes('relay', e.relayId, backupTimes, padTime ?? null).catch(console.error)
+              else if (e.swimresultId) db.saveBackupTimes('swimresult', e.swimresultId, backupTimes, padTime ?? null).catch(console.error)
+            }
           }
           return updated
         })
+        if (result.persisted && anyStamped) {
+          stampEffectiveTimeForHeat(hid)
+        }
         if (fetchPendingRef.current) {
           fetchPendingRef.current = false
-          setFetchQuantumState(anyChanged ? 'changed' : 'unchanged')
+          const didChange = result.changed !== undefined ? result.changed : anyChanged
+          setFetchQuantumState(didChange ? 'changed' : 'unchanged')
           if (quantumFeedbackTimerRef.current) clearTimeout(quantumFeedbackTimerRef.current)
           quantumFeedbackTimerRef.current = setTimeout(() => setFetchQuantumState('idle'), 2500)
         }
@@ -593,17 +621,25 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       }
     }
 
+    const cleanups: Array<() => void> = []
     if (qApi) {
       qApi.onConnected((version: string) => {
         setQuantumConnected(true)
         setQuantumVersion(version.replace('VERSION;', ''))
       })
+      if (qApi.onDisconnected) {
+        cleanups.push(
+          qApi.onDisconnected(() => {
+            setQuantumConnected(false)
+            setQuantumVersion('')
+          }),
+        )
+      }
       qApi.onResult(applyTimingResult)
       qApi.onResultsNotFound?.(() => applyResultsNotFound('Quantum'))
       qApi.onHeatStatus?.(applyHeatStatus)
     }
 
-    const cleanups: Array<() => void> = []
     if (oApi) {
       cleanups.push(
         oApi.onConnected((title: string) => {
@@ -619,7 +655,32 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       )
     }
 
+    let cancelled = false
+    Promise.all([
+      qApi?.getStatus?.() ?? Promise.resolve(null),
+      oApi?.getStatus?.() ?? Promise.resolve(null),
+    ]).then(([qStatus, oStatus]) => {
+      if (cancelled) return
+      if (oStatus?.connected || oStatus?.active) {
+        setTimingConsole('daktronics')
+        setTimingActive(true)
+        setQuantumConnected(Boolean(oStatus.connected))
+        setQuantumVersion(oStatus.connected ? (oStatus.version || 'OmniSport 2000') : '')
+        setQuantumSession(oStatus.session ?? null)
+        if (oStatus.meetFiles?.length) setOmnisportMeetFiles(oStatus.meetFiles)
+        if (oStatus.meetFile) setOmnisportMeetFile(oStatus.meetFile)
+      } else if (qStatus?.connected || qStatus?.active) {
+        setTimingConsole('quantum')
+        setTimingActive(true)
+        setQuantumConnected(Boolean(qStatus.connected))
+        setQuantumVersion(qStatus.connected ? (qStatus.version || '').replace('VERSION;', '') : '')
+        setQuantumSession(qStatus.session ?? null)
+      }
+      timingStatusHydratedRef.current = true
+    }).catch(() => { timingStatusHydratedRef.current = true })
+
     return () => {
+      cancelled = true
       if (qApi) {
         qApi.removeAllListeners('quantum:connected')
         qApi.removeAllListeners('quantum:result')
@@ -1273,7 +1334,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         gender: ev.gender,
         distance: ev.distance,
         order: i + 1,
-        round: ev.phase === 'Eliminatoire' ? 'PRE' : 'FIN',
+        round: ev.phase === 'Eliminatoire' ? 'PRE' : ev.phase === 'Finale directe' ? 'TIM' : 'FIN',
         status: ev.heats.length > 0 ? 'SEEDED' : undefined,
         daytime: quantumDaytime(ev),
         swimstyleName: ev.nameEn,
@@ -1306,47 +1367,69 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     if (next === timingConsole) return
     quantumApi()?.stop?.()
     omnisportApi()?.stop?.()
+    setTimingActive(false)
     setQuantumConnected(false)
     setQuantumVersion('')
+    setQuantumSession(null)
     setOmnisportMeetFiles([])
     setOmnisportMeetFile('')
     setTimingConsole(next)
     localStorage.setItem('timing-console-type', next)
   }
 
+  function handleDisconnectTimingConsole() {
+    quantumApi()?.stop?.()
+    omnisportApi()?.stop?.()
+    setTimingActive(false)
+    setQuantumConnected(false)
+    setQuantumVersion('')
+    setQuantumSession(null)
+    setOmnisportMeetFiles([])
+    setOmnisportMeetFile('')
+  }
+
   async function handleConnectTimingConsole() {
     // Both real Splash Quantum and Daktronics operate on one active session at a time.
     const activeSessionId = selectedSessionId ?? selectedSession?.id ?? sessions[0]?.id ?? null
+    const activeSession = activeSessionId != null ? sessions.find((s) => s.id === activeSessionId) ?? null : null
     const schedule = buildTimingSchedule(activeSessionId)
     if (timingConsole === 'quantum') {
       const api = quantumApi()
       if (!api) return
       setQuantumConnected(false)
       setQuantumVersion('')
+      const nextSession = activeSession ? { id: activeSession.id, number: activeSession.number, name: activeSession.name } : null
+      setQuantumSession(nextSession)
       if (quantumTransport === 'tcp') {
         const spec = quantumHost.trim()
         localStorage.setItem('quantum-host', spec)
         const m = spec.match(/^([^:]+):(\d+)$/)
         const host = m ? m[1] : spec
         const tcpPort = m ? parseInt(m[2], 10) : 2608
+        setTimingActive(true)
         api.setSchedule(schedule)
         api.configure({ transport: 'tcp', host, tcpPort })
+        api.setSession?.(nextSession)
       } else {
         if (!quantumFolder.trim()) return
         localStorage.setItem('quantum-folder', quantumFolder.trim())
+        setTimingActive(true)
         api.setSchedule(schedule)
         api.configure({ transport: 'file', folder: quantumFolder.trim() })
+        api.setSession?.(nextSession)
       }
     } else {
       const api = omnisportApi()
       if (!api) return
       setQuantumConnected(false)
       setQuantumVersion('')
+      setQuantumSession(null)
       let res: { ok?: boolean; error?: string } | undefined
       if (omnisportTransport === 'serial') {
         const serialPath = omnisportSerialPath.trim()
         if (!serialPath) return
         localStorage.setItem('omnisport-serial-path', serialPath)
+        setTimingActive(true)
         res = await api.configure({
           transport: 'serial',
           serialPath,
@@ -1361,6 +1444,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         const m = spec.match(/^([^:]+):(\d+)$/)
         const host = m ? m[1] : spec
         const port = m ? parseInt(m[2], 10) : 5001
+        setTimingActive(true)
         res = await api.configure({
           transport: 'udp',
           host,
@@ -1375,6 +1459,9 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
         return
       }
       api.setSchedule(schedule)
+      const nextSession = activeSession ? { id: activeSession.id, number: activeSession.number, name: activeSession.name } : null
+      setQuantumSession(nextSession)
+      api.setSession?.(nextSession)
     }
   }
 
@@ -1382,9 +1469,15 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
     const api = omnisportApi()
     if (!api) return
     const activeSessionId = selectedSessionId ?? selectedSession?.id ?? sessions[0]?.id ?? null
+    const activeSession = activeSessionId != null ? sessions.find((s) => s.id === activeSessionId) ?? null : null
     setUploadScheduleState('uploading')
     const res = await api.uploadSchedule(buildTimingSchedule(activeSessionId))
     setUploadScheduleState(res?.ok ? 'ok' : 'err')
+    if (res?.ok && activeSession) {
+      const nextSession = { id: activeSession.id, number: activeSession.number, name: activeSession.name }
+      setQuantumSession(nextSession)
+      api.setSession?.(nextSession)
+    }
     if (!res?.ok) alert(`Daktronics : échec de l'envoi du programme (${res?.error ?? 'erreur'})`)
     setTimeout(() => setUploadScheduleState('idle'), 2500)
   }
@@ -1413,7 +1506,7 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
       heatNumber: selectedPair.heat.number,
       gender: selectedEvent.gender,
       distance: selectedEvent.distance,
-      round: selectedEvent.phase === 'Eliminatoire' ? 'PRE' : 'FIN',
+      round: selectedEvent.phase === 'Eliminatoire' ? 'PRE' : selectedEvent.phase === 'Finale directe' ? 'TIM' : 'FIN',
       daytime: quantumDaytime(selectedEvent),
       swimstyleName: selectedEvent.nameEn,
       swimstyleId: selectedEvent.swimstyleId ?? undefined,
@@ -1675,8 +1768,6 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
               ✂️ {lang === 'fr' ? 'Scratches' : 'Scratches'}
             </button>
           )}
-          <span className="text-gray-500">{t.heats.timingSystems}</span>
-          <span className={`w-2 h-2 rounded-full ${quantumConnected ? 'bg-green-500' : 'bg-gray-300'}`} />
         </div>
       </div>
 
@@ -1691,10 +1782,6 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           <option value="quantum">QUANTUM</option>
           <option value="daktronics">DAKTRONICS</option>
         </select>
-        <span
-          title={quantumConnected ? quantumVersion : 'Disconnected'}
-          className={`w-2 h-2 rounded-full shrink-0 ${quantumConnected ? 'bg-green-400' : 'bg-gray-500'}`}
-        />
         {timingConsole === 'quantum' ? (
           <>
             <select
@@ -1702,8 +1789,10 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
               onChange={(e) => {
                 const next = e.target.value as 'file' | 'tcp'
                 quantumApi()?.stop?.()
+                setTimingActive(false)
                 setQuantumConnected(false)
                 setQuantumVersion('')
+                setQuantumSession(null)
                 setQuantumTransport(next)
                 localStorage.setItem('quantum-transport', next)
               }}
@@ -1740,8 +1829,10 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
               onChange={(e) => {
                 const next = e.target.value as 'serial' | 'udp'
                 omnisportApi()?.stop?.()
+                setTimingActive(false)
                 setQuantumConnected(false)
                 setQuantumVersion('')
+                setQuantumSession(null)
                 setOmnisportTransport(next)
                 localStorage.setItem('omnisport-transport', next)
               }}
@@ -1813,10 +1904,14 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           </>
         )}
         <button
-          onClick={handleConnectTimingConsole}
-          className="border border-blue-600 bg-blue-800 hover:bg-blue-700 px-2 py-0 text-xs"
+          onClick={quantumConnected ? handleDisconnectTimingConsole : handleConnectTimingConsole}
+          className={`border px-2 py-0 text-xs ${
+            quantumConnected
+              ? 'border-red-600 bg-red-800 hover:bg-red-700 text-white'
+              : 'border-blue-600 bg-blue-800 hover:bg-blue-700'
+          }`}
         >
-          Connect
+          {quantumConnected ? 'Disconnect' : 'Connect'}
         </button>
         {timingConsole === 'daktronics' && omnisportMeetFiles.length > 0 && (
           <select
@@ -1903,7 +1998,12 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
           Auto-follow
         </label>
         {quantumConnected && (
-          <span className="text-blue-400 text-2xs ml-1 truncate">{quantumVersion}</span>
+          <span
+            className="text-blue-400 text-2xs ml-1 truncate"
+            title={quantumSession ? `${quantumVersion} — Session ${quantumSession.number}${quantumSession.name ? ` - ${quantumSession.name}` : ''}` : quantumVersion}
+          >
+            {quantumVersion}{quantumSession ? ` · Session ${quantumSession.number}` : ''}
+          </span>
         )}
       </div>
 
@@ -1927,18 +2027,24 @@ export default function HeatsPage({ refreshKey = 0, meetType = 'POOL', onExportR
             <tbody>
               {sessions.map((session) => {
                 const sessExpanded = expandedSessions.has(session.id)
+                const isTimingSession = quantumConnected && quantumSession?.id === session.id
                 return (
                   <React.Fragment key={`s-${session.id}`}>
                     {/* Session row */}
                     <tr
-                      className="border-b border-gray-200 cursor-pointer select-none bg-gray-50 hover:bg-gray-100 font-medium"
+                      className={`border-b cursor-pointer select-none font-semibold ${
+                        isTimingSession
+                          ? 'bg-blue-200 hover:bg-blue-200 border-blue-300 text-blue-950'
+                          : 'bg-slate-200 hover:bg-slate-300 border-slate-300 text-slate-800'
+                      }`}
+                      title={isTimingSession ? `${timingConsole === 'daktronics' ? 'Daktronics' : 'Quantum'} — Session ${session.number}` : undefined}
                       onClick={() => { setSelectedSessionId(session.id); setSelectedEventId(null); toggleSession(session.id) }}
                     >
                       <td className="px-2 py-0.5">
-                        <span className="text-gray-500">{sessExpanded ? '▼' : '▶'}</span>
+                        <span className={isTimingSession ? 'text-blue-700' : 'text-slate-600'}>{sessExpanded ? '▼' : '▶'}</span>
                       </td>
                       <td className="px-2 py-0.5" colSpan={2}>
-                        <span className="text-gray-400 mr-1">
+                        <span className={`${isTimingSession ? 'text-blue-600' : 'text-slate-500'} mr-1`}>
                           <svg className="w-3 h-3 inline" fill="currentColor" viewBox="0 0 20 20">
                             <rect x="3" y="4" width="14" height="13" rx="1" />
                             <path d="M7 2v4M13 2v4M3 9h14" stroke="white" strokeWidth="1.5" fill="none" />

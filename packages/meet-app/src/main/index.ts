@@ -31,7 +31,7 @@ import { tmpdir } from 'os'
 // Use a separate name in dev to isolate appdata from the installed app
 app.setName(app.isPackaged ? 'SauvetageMeet' : 'SauvetageMeet-Dev')
 
-import { QuantumBridge, type ActiveHeat, type ScheduleEvent, type QuantumConfig } from './quantum'
+import { QuantumBridge, type ActiveHeat, type ScheduleEvent, type QuantumConfig, type TimingSession } from './quantum'
 import { OmnisportBridge, listSerialPorts, type OmnisportConfig } from './omnisport'
 import { initSecretStore } from './secretStore'
 import { assignLateBeachNumber } from './beachNumber'
@@ -39,6 +39,7 @@ import { resolveMatchingAge, getSeasonYear } from './ageGroupRules'
 import {
   getHeatListSessions, getSessions, getAthletes,
   saveResult,
+  applyTimingResultsToDb,
   ensureEventStartTimeEff, setEventStartTimeEff,
   removeFromHeat, assignToHeatLane, swapLanes, addLateEntry,
   pickAgeGroupForAthlete, athleteMatchingAge, upCategoryAllowed, listOffCategoryEntries,
@@ -202,6 +203,15 @@ ipcMain.handle('quantum:ask-results', (_event, eventId: number, heatId: number) 
   return { ok: true }
 })
 
+ipcMain.handle('quantum:get-status', () => {
+  return quantum?.getStatus() ?? { connected: false, version: '', transport: 'file' as const, session: null }
+})
+
+ipcMain.handle('quantum:set-session', (_event, session: TimingSession | null) => {
+  quantum?.setSession(session)
+  return { ok: true }
+})
+
 // ── Daktronics OmniSport 2000 IPC ─────────────────────────────────────────────
 
 ipcMain.handle('omnisport:list-serial-ports', async () => {
@@ -265,6 +275,22 @@ ipcMain.handle('omnisport:upload-schedule', async (_event, events?: ScheduleEven
 
 ipcMain.handle('omnisport:ask-results', (_event, eventId: number, heatId: number) => {
   omnisport?.askResults(eventId, heatId)
+  return { ok: true }
+})
+
+ipcMain.handle('omnisport:get-status', () => {
+  return omnisport?.getStatus() ?? {
+    connected: false,
+    version: '',
+    transport: 'serial' as const,
+    meetFiles: [],
+    meetFile: '',
+    session: null,
+  }
+})
+
+ipcMain.handle('omnisport:set-session', (_event, session: TimingSession | null) => {
+  omnisport?.setSession(session)
   return { ok: true }
 })
 
@@ -2407,7 +2433,9 @@ function createWindow(): void {
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
     quantum = new QuantumBridge(mainWindow.webContents)
+    quantum.setResultHandler((parsed) => applyTimingResultsToDb(parsed.heatId, parsed.results))
     omnisport = new OmnisportBridge(mainWindow.webContents)
+    omnisport.setResultHandler((parsed) => applyTimingResultsToDb(parsed.heatId, parsed.results))
   })
 
   // On Windows, a focus() called right after show() can lose a race against

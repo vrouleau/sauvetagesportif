@@ -160,7 +160,7 @@ describe('OmniSport 2000 builders & parsers', () => {
 describe('OmnisportStreamFramer (RS-232 serial byte stream)', () => {
   it('reassembles split chunks, coalesced frames, leading noise, and recovers from partial SYN', () => {
     const f1 = encodeFrame('0', 902, '')
-    const f2 = encodeFrame('0', 100, '00OMNISPORT 2000')
+    const f2 = encodeFrame('0', 100, '00 OMNISPORT 2000')
     const packets: Buffer[] = []
     const framer = new OmnisportStreamFramer((p) => packets.push(p))
 
@@ -177,7 +177,7 @@ describe('OmnisportStreamFramer (RS-232 serial byte stream)', () => {
 
     expect(packets).toHaveLength(2)
     expect(decodeFrame(packets[0])).toEqual({ dir: '0', cmd: 902, payload: '' })
-    expect(decodeFrame(packets[1])).toEqual({ dir: '0', cmd: 100, payload: '00OMNISPORT 2000' })
+    expect(decodeFrame(packets[1])).toEqual({ dir: '0', cmd: 100, payload: '00 OMNISPORT 2000' })
   })
 
   it('drives OmnisportBridge over a chunked serial stream transport', async () => {
@@ -201,7 +201,7 @@ describe('OmnisportStreamFramer (RS-232 serial byte stream)', () => {
     expect(decodeFrame(sent[0])?.cmd).toBe(200)
 
     // Feed cmd 100 response 1 byte at a time (simulating 9600 baud serial)
-    const reply100 = encodeFrame('0', 100, '00OMNISPORT 2000 SERIAL')
+    const reply100 = encodeFrame('0', 100, '00 OMNISPORT 2000 SERIAL')
     for (let i = 0; i < reply100.length; i++) {
       pushIncoming!(reply100.subarray(i, i + 1))
     }

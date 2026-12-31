@@ -1675,8 +1675,9 @@ export async function saveRelayResult(
   status: 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null,
   splits: Record<number, string> | undefined,
   dsqItemId?: number | null,
+  injectedDb?: ReturnType<typeof getLocalDb>,
 ): Promise<void> {
-  const db = getLocalDb()
+  const db = injectedDb ?? getLocalDb()
   assertRelayNotValidated(db, relayId)
   const swimtime = finalTime ? displayToMs(finalTime) : null
   const resultstatus = encodeResultStatus(status)
@@ -1701,6 +1702,150 @@ export async function saveRelayResult(
       if (ms != null) ins.run(relayId, Number(dist), ms)
     }
   }
+}
+
+export interface TimingResultEntry {
+  lane: number
+  swimtime: string
+  reactiontime: number | null
+  backuptimes?: string[]
+  status: string
+  splits: Array<{ distance: number; swimtime: string }>
+}
+
+export interface ApplyTimingResultsOutcome {
+  applied: boolean
+  changed: boolean
+  savedCount: number
+  reason?: 'no-heat' | 'validated'
+}
+
+/**
+ * Persist incoming Quantum / Daktronics timing results straight into the DB
+ * from the main process so results are never lost when the user switches tabs.
+ */
+export async function applyTimingResultsToDb(
+  heatId: number,
+  results: TimingResultEntry[],
+  injectedDb?: ReturnType<typeof getLocalDb>,
+): Promise<ApplyTimingResultsOutcome> {
+  if (!heatId) return { applied: false, changed: false, savedCount: 0, reason: 'no-heat' }
+  const db = injectedDb ?? getLocalDb()
+  const heatRow = db.prepare(`SELECT racestatus FROM heat WHERE heatid=?`).get(heatId) as
+    { racestatus: number | null } | undefined
+  if (heatRow && heatRow.racestatus === 5) {
+    return { applied: false, changed: false, savedCount: 0, reason: 'validated' }
+  }
+
+  const fmt = (t: string) => msToDisplay(displayToMs(t) ?? 0)
+  const validStatus = (s: string): 'DNS' | 'DNF' | 'WDR' | 'DSQ' | 'EXH' | null =>
+    (s === 'DNS' || s === 'DNF' || s === 'WDR' || s === 'DSQ' || s === 'EXH') ? s : null
+
+  const loadSplits = (table: 'split' | 'relaysplit', idCol: 'swimresultid' | 'relayid', id: number): Record<number, string> => {
+    const rows = db.prepare(`SELECT distance, swimtime FROM ${table} WHERE ${idCol}=? ORDER BY distance`).all(id) as
+      Array<{ distance: number; swimtime: number }>
+    const out: Record<number, string> = {}
+    for (const s of rows) {
+      const v = msToDisplay(s.swimtime)
+      if (v) out[s.distance] = v
+    }
+    return out
+  }
+
+  const individuals = db.prepare(`
+    SELECT swimresultid, lane, swimtime, padtime, backuptime1, backuptime2, backuptime3, reactiontime, resultstatus
+    FROM swimresult
+    WHERE heatid=? AND lane IS NOT NULL
+  `).all(heatId) as Array<{
+    swimresultid: number; lane: number; swimtime: number | null; padtime: number | null
+    backuptime1: number | null; backuptime2: number | null; backuptime3: number | null
+    reactiontime: number | null; resultstatus: number | null
+  }>
+
+  const relays = db.prepare(`
+    SELECT relayid, lane, swimtime, padtime, backuptime1, backuptime2, backuptime3, reactiontime, resultstatus
+    FROM relay
+    WHERE heatid=? AND lane IS NOT NULL
+  `).all(heatId) as Array<{
+    relayid: number; lane: number; swimtime: number | null; padtime: number | null
+    backuptime1: number | null; backuptime2: number | null; backuptime3: number | null
+    reactiontime: number | null; resultstatus: number | null
+  }>
+
+  let changed = false
+  let savedCount = 0
+
+  for (const row of individuals) {
+    const r = results.find((x) => x.lane === row.lane)
+    if (!r) continue
+    const padTime = fmt(r.swimtime) || undefined
+    const status = validStatus(r.status)
+    const splitTimes: Record<number, string> = {}
+    r.splits.forEach((s) => { const v = fmt(s.swimtime); if (v) splitTimes[s.distance] = v })
+    const backupTimes = (r.backuptimes ?? ['', '', '']).map((t) => (t ? fmt(t) : undefined))
+    const newRtMs = r.reactiontime != null ? Math.round(r.reactiontime * 1000) : undefined
+
+    const prevFinal = msToDisplay(row.swimtime)
+    const prevPad = msToDisplay(row.padtime)
+    const prevStatus = decodeResultStatus(row.resultstatus) ?? null
+    const prevRtMs = row.reactiontime != null ? row.reactiontime : undefined
+    const prevSplits = loadSplits('split', 'swimresultid', row.swimresultid)
+    const prevBackups = [row.backuptime1, row.backuptime2, row.backuptime3].map((t) => msToDisplay(t))
+    const normBackups = backupTimes.some(Boolean) ? backupTimes : undefined
+    const normPrevBackups = prevBackups.some(Boolean) ? prevBackups : undefined
+
+    if (
+      padTime !== prevFinal ||
+      padTime !== prevPad ||
+      status !== prevStatus ||
+      newRtMs !== prevRtMs ||
+      JSON.stringify(splitTimes) !== JSON.stringify(prevSplits) ||
+      JSON.stringify(normBackups) !== JSON.stringify(normPrevBackups)
+    ) {
+      changed = true
+    }
+
+    await saveResult(row.swimresultid, padTime, r.reactiontime, status, splitTimes, undefined, db)
+    await saveBackupTimes('swimresult', row.swimresultid, backupTimes, db, padTime ?? null)
+    savedCount++
+  }
+
+  for (const row of relays) {
+    const r = results.find((x) => x.lane === row.lane)
+    if (!r) continue
+    const padTime = fmt(r.swimtime) || undefined
+    const status = validStatus(r.status)
+    const splitTimes: Record<number, string> = {}
+    r.splits.forEach((s) => { const v = fmt(s.swimtime); if (v) splitTimes[s.distance] = v })
+    const backupTimes = (r.backuptimes ?? ['', '', '']).map((t) => (t ? fmt(t) : undefined))
+    const newRtMs = r.reactiontime != null ? Math.round(r.reactiontime * 1000) : undefined
+
+    const prevFinal = msToDisplay(row.swimtime)
+    const prevPad = msToDisplay(row.padtime)
+    const prevStatus = decodeResultStatus(row.resultstatus) ?? null
+    const prevRtMs = row.reactiontime != null ? row.reactiontime : undefined
+    const prevSplits = loadSplits('relaysplit', 'relayid', row.relayid)
+    const prevBackups = [row.backuptime1, row.backuptime2, row.backuptime3].map((t) => msToDisplay(t))
+    const normBackups = backupTimes.some(Boolean) ? backupTimes : undefined
+    const normPrevBackups = prevBackups.some(Boolean) ? prevBackups : undefined
+
+    if (
+      padTime !== prevFinal ||
+      padTime !== prevPad ||
+      status !== prevStatus ||
+      newRtMs !== prevRtMs ||
+      JSON.stringify(splitTimes) !== JSON.stringify(prevSplits) ||
+      JSON.stringify(normBackups) !== JSON.stringify(normPrevBackups)
+    ) {
+      changed = true
+    }
+
+    await saveRelayResult(row.relayid, padTime, r.reactiontime, status, splitTimes, undefined, db)
+    await saveBackupTimes('relay', row.relayid, backupTimes, db, padTime ?? null)
+    savedCount++
+  }
+
+  return { applied: true, changed, savedCount }
 }
 
 /** Remove a relay team from its heat/lane (unseed it, don't delete the team) */

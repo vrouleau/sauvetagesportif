@@ -66,14 +66,28 @@ const api = {
       ipcRenderer.invoke('quantum:set-schedule', events),
     askResults: (eventId: number, heatId: number) =>
       ipcRenderer.invoke('quantum:ask-results', eventId, heatId),
+    getStatus: () =>
+      ipcRenderer.invoke('quantum:get-status'),
+    setSession: (session: { id: number; number: number; name: string } | null) =>
+      ipcRenderer.invoke('quantum:set-session', session),
     onResultsNotFound: (cb: (info: unknown) => void) =>
       ipcRenderer.on('quantum:results-not-found', (_e, r) => cb(r)),
     onConnected: (cb: (version: string) => void) =>
       ipcRenderer.on('quantum:connected', (_e, v) => cb(v)),
+    onDisconnected: (cb: () => void) => {
+      const handler = () => cb()
+      ipcRenderer.on('quantum:disconnected', handler)
+      return () => { ipcRenderer.removeListener('quantum:disconnected', handler) }
+    },
     onResult: (cb: (result: unknown) => void) =>
       ipcRenderer.on('quantum:result', (_e, r) => cb(r)),
     onHeatStatus: (cb: (info: { eventId: string; heatId: string; status: string }) => void) =>
       ipcRenderer.on('quantum:heat-status', (_e, info) => cb(info)),
+    onActivity: (cb: (info: { direction: 'tx' | 'rx' }) => void) => {
+      const handler = (_e: unknown, info: { direction: 'tx' | 'rx' }) => cb(info)
+      ipcRenderer.on('quantum:activity', handler)
+      return () => { ipcRenderer.removeListener('quantum:activity', handler) }
+    },
     removeAllListeners: (channel: string) =>
       ipcRenderer.removeAllListeners(channel),
   },
@@ -108,6 +122,10 @@ const api = {
       ipcRenderer.invoke('omnisport:upload-schedule', events),
     askResults: (eventId: number, heatId: number) =>
       ipcRenderer.invoke('omnisport:ask-results', eventId, heatId),
+    getStatus: () =>
+      ipcRenderer.invoke('omnisport:get-status'),
+    setSession: (session: { id: number; number: number; name: string } | null) =>
+      ipcRenderer.invoke('omnisport:set-session', session),
     onConnected: (cb: (title: string) => void) => {
       const handler = (_e: unknown, title: string) => cb(title)
       ipcRenderer.on('omnisport:connected', handler)
@@ -132,6 +150,11 @@ const api = {
       const handler = (_e: unknown, info: { eventId: string; heatId: string; status: string }) => cb(info)
       ipcRenderer.on('omnisport:heat-status', handler)
       return () => { ipcRenderer.removeListener('omnisport:heat-status', handler) }
+    },
+    onActivity: (cb: (info: { direction: 'tx' | 'rx' }) => void) => {
+      const handler = (_e: unknown, info: { direction: 'tx' | 'rx' }) => cb(info)
+      ipcRenderer.on('omnisport:activity', handler)
+      return () => { ipcRenderer.removeListener('omnisport:activity', handler) }
     },
     removeAllListeners: (channel: string) =>
       ipcRenderer.removeAllListeners(channel),
