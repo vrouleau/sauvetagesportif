@@ -391,8 +391,32 @@ def masters_bracket_for_age(age: int) -> str | None:
 
 # ── Time estimation ──────────────────────────────────────────────────────────
 
-def estimate_time_ms(distance: int, skill: float, rng: random.Random) -> int:
-    pace = rng.uniform(1.3, 2.3)  # loose seconds-per-distance-unit approximation
+def estimate_time_ms(
+    distance: int,
+    skill: float,
+    rng: random.Random,
+    swimstyle_id: int | None = None,
+    gender: str | None = None,
+    bracket: str | None = None,
+) -> int:
+    """Estimate a realistic pool entry time (ms) anchored on POOL_RECORD_BASE_MS
+    (derived from real Quebec/Canadian meet results). Falls back to a distance-based
+    estimate only for unknown swimstyle IDs.
+    """
+    base_pair = POOL_RECORD_BASE_MS.get(swimstyle_id) if swimstyle_id is not None else None
+    if base_pair is not None:
+        if gender == "M":
+            base_ms = base_pair[0]
+        elif gender == "F":
+            base_ms = base_pair[1]
+        else:
+            base_ms = (base_pair[0] + base_pair[1]) // 2
+        age_factor = _RECORD_BRACKET_FACTOR.get(bracket or "Open", 1.0)
+        # Scale from fast-end record anchor (~p10) to typical meet entry times (~median).
+        seconds = (base_ms / 1000.0) * age_factor * 1.22 * skill * rng.uniform(0.95, 1.06)
+        return int(max(8.0, seconds) * 1000)
+
+    pace = rng.uniform(0.85, 1.15)
     seconds = max(distance, 5) * pace * skill
     seconds = max(8.0, seconds)
     return int(seconds * 1000)
@@ -977,7 +1001,14 @@ def build_lxf(gen: EntriesGenerator, meet_name: str, lanes: int = DEFAULT_LANES,
                 if gen.meet_type == "POOL":
                     entry_attrs["entrycourse"] = MEET_COURSE["POOL"]
                     if not athlete.no_entry_time:
-                        time_ms = estimate_time_ms(ev.distance, athlete.skill, gen.rng)
+                        time_ms = estimate_time_ms(
+                            ev.distance,
+                            athlete.skill,
+                            gen.rng,
+                            swimstyle_id=ev.swimstyleid,
+                            gender=athlete.gender,
+                            bracket=gen.entry_bracket(athlete, ev),
+                        )
                         lenex_time = ms_to_lenex_time(time_ms)
                         if lenex_time:
                             entry_attrs["entrytime"] = lenex_time

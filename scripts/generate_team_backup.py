@@ -275,7 +275,14 @@ def add_individual_entries(db, gen, meetsid: int, plan: EntryPlan) -> int:
         group = gen.entry_bracket(athlete, ev, bracket)   # a Masters athlete's 5-year group
         entrytime = None
         if pool and not athlete.no_entry_time:
-            entrytime = gel.estimate_time_ms(ev.distance, athlete.skill, gen.rng)
+            entrytime = gel.estimate_time_ms(
+                ev.distance,
+                athlete.skill,
+                gen.rng,
+                swimstyle_id=ev.swimstyleid,
+                gender=athlete.gender,
+                bracket=bracket,
+            )
         db.add(SwimResult(
             meetsid=meetsid, athleteid=athlete.athleteid, swimeventid=ev.eventid,
             agegroupid=ev.agegroup_ids[group], age_code="Masters" if athlete.masters else bracket,
