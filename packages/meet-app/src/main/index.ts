@@ -243,6 +243,11 @@ ipcMain.handle('omnisport:set-first-lane', (_event, firstLane: number) => {
   return { ok: true }
 })
 
+ipcMain.handle('omnisport:set-auto-poll', (_event, enabled: boolean) => {
+  omnisport?.setAutoPoll(enabled)
+  return { ok: true }
+})
+
 ipcMain.handle('omnisport:refresh-meet-files', () => {
   omnisport?.refreshMeetFiles()
   return { ok: true }
@@ -285,6 +290,7 @@ ipcMain.handle('omnisport:get-status', () => {
     transport: 'serial' as const,
     meetFiles: [],
     meetFile: '',
+    autoPoll: false,
     session: null,
   }
 })

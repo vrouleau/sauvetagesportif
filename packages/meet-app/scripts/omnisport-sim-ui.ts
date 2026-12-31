@@ -60,6 +60,7 @@ const sim = new OmnisportSimulator({
   replyHost,
   replyPort,
   laneCount,
+  autoGenerateOnStartList: false,
   verbose,
   onLog: (msg) => {
     const line = `[${new Date().toLocaleTimeString()}] ${msg}`

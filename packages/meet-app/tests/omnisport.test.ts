@@ -664,3 +664,76 @@ describe('OmnisportSimulator schedule & start-list parsers', () => {
     expect(rec2.slice(21, 29)).toBe('00:00.00')
   })
 })
+
+describe('OmnisportBridge conservative auto-poll', () => {
+  it('silently probes cmd 202 on 900 "05", chains 204/209 when times appear, then stops polling that heat', async () => {
+    const sentCmds: number[] = []
+    let pushFrame: ((frame: Buffer) => void) | null = null
+    const events: Array<{ channel: string; payload: unknown }> = []
+    const webContents = { send: (channel: string, payload: unknown) => events.push({ channel, payload }) }
+
+    const bridge = new OmnisportBridge(webContents as never)
+    await bridge.configure({
+      transport: 'serial',
+      serialPath: 'COM3',
+      autoPoll: true,
+      pollIntervalMs: 40,
+      timeoutMs: 1000,
+      customTransport: (onPacket) => {
+        pushFrame = onPacket
+        return {
+          send: (frame) => {
+            const decoded = decodeFrame(frame)
+            if (decoded) sentCmds.push(decoded.cmd)
+          },
+          close: () => {},
+        }
+      },
+    })
+
+    // Connect -> starts poll timer
+    pushFrame!(encodeFrame('0', 100, '00 OMNISPORT 2000'))
+    bridge.setActiveHeat({
+      eventId: 10,
+      eventNumber: 1,
+      heatId: 101,
+      heatNumber: 1,
+      gender: 'F',
+      distance: 50,
+      round: 'FIN',
+      entries: [],
+    })
+
+    // Wait for at least one poll cmd 202
+    await new Promise((r) => setTimeout(r, 70))
+    expect(sentCmds).toContain(202)
+    // Reply HEAT NOT FOUND (900 "05") -> must NOT emit results-not-found or send 204/209
+    pushFrame!(encodeFrame('0', 900, '05'))
+    expect(events.some((e) => e.channel === 'omnisport:results-not-found')).toBe(false)
+    expect(sentCmds).not.toContain(204)
+    expect(sentCmds).not.toContain(209)
+
+    // Wait for next poll cmd 202, then reply with a single primary packet (101)
+    await new Promise((r) => setTimeout(r, 70))
+    const key = buildEventKey(1, 'FIN', 1)
+    const header = `101${' '.repeat(10)}0001${key}`
+    pushFrame!(encodeFrame('0', 101, `${header}00:31.25  `))
+    // Bridge chains into 204 -> reply 169
+    expect(sentCmds).toContain(204)
+    pushFrame!(encodeFrame('0', 169, `${'169'}${' '.repeat(10)}0001${key}00:31.20 `))
+    // Bridge chains into 209 -> reply 181
+    expect(sentCmds).toContain(209)
+    pushFrame!(encodeFrame('0', 181, `${'181'}${' '.repeat(10)}0001${key}  +    0.65 `))
+
+    expect(events.some((e) => e.channel === 'omnisport:result')).toBe(true)
+
+    // Confirm polling stops for this heat after results arrive
+    const countBefore = sentCmds.filter((c) => c === 202).length
+    await new Promise((r) => setTimeout(r, 120))
+    expect(sentCmds.filter((c) => c === 202).length).toBe(countBefore)
+
+    bridge.setAutoPoll(false)
+    expect(bridge.getStatus().autoPoll).toBe(false)
+    bridge.destroy()
+  })
+})

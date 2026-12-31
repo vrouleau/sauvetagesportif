@@ -69,6 +69,7 @@ const CURRFILE = 'CURRFILE  ' // 10 chars
 const REQUEST_TIMEOUT_MS = 25_000
 const SCHEDULE_BATCH_SIZE = 50
 const MAX_STREAM_FRAME_BYTES = 8192
+const DEFAULT_POLL_INTERVAL_MS = 7_000
 
 export interface OmnisportTransport {
   send(frame: Buffer): void
@@ -106,6 +107,10 @@ export interface OmnisportConfig {
   firstLane?: number
   /** Timeout for synchronous result/upload requests in ms (default 25000). */
   timeoutMs?: number
+  /** Opt-in conservative polling of active heat results via cmd 202 (default false). */
+  autoPoll?: boolean
+  /** Interval in ms between cmd 202 polls when autoPoll is enabled (default 7000). */
+  pollIntervalMs?: number
   /** Optional injected transport factory for testing. */
   customTransport?: (onPacket: (raw: Buffer) => void) => OmnisportTransport
 }
@@ -518,6 +523,8 @@ interface PendingResultPull {
   dqLanes: Set<number>
   backupsByLane: Map<number, [string, string, string]>
   reactionByLane: Map<number, number>
+  /** True for background auto-poll pulls (suppresses results-not-found UI alerts). */
+  silent?: boolean
   timer: ReturnType<typeof setTimeout>
 }
 
@@ -528,6 +535,7 @@ export interface OmnisportStatus {
   transport: 'serial' | 'udp'
   meetFiles: Array<{ raw: string; label: string }>
   meetFile: string
+  autoPoll: boolean
   session: TimingSession | null
 }
 
@@ -545,6 +553,8 @@ export class OmnisportBridge {
     uppercase: boolean
     firstLane: number
     timeoutMs: number
+    autoPoll: boolean
+    pollIntervalMs: number
   } | null = null
   private activeHeat: ActiveHeat | null = null
   private schedule: ScheduleEvent[] = []
@@ -557,6 +567,9 @@ export class OmnisportBridge {
   private firstStatusSeen = false
   private pendingPull: PendingResultPull | null = null
   private uploadAckResolve: ((status: string) => void) | null = null
+  private uploadingSchedule = false
+  private polledHeatIds = new Set<number>()
+  private pollTimer: ReturnType<typeof setInterval> | null = null
   private connectProbeTimer: ReturnType<typeof setInterval> | null = null
   private lastActivityEmitAt = 0
 
@@ -580,6 +593,7 @@ export class OmnisportBridge {
       transport: this.config?.transport ?? 'serial',
       meetFiles: this.meetFiles,
       meetFile: this.config?.meetFile ?? '',
+      autoPoll: this.config?.autoPoll ?? false,
       session: this.session,
     }
   }
@@ -609,6 +623,8 @@ export class OmnisportBridge {
       uppercase: opts.uppercase ?? false,
       firstLane: opts.firstLane ?? 1,
       timeoutMs: opts.timeoutMs ?? REQUEST_TIMEOUT_MS,
+      autoPoll: opts.autoPoll ?? false,
+      pollIntervalMs: opts.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS,
     }
     this.connected = false
     this.active = true
@@ -727,6 +743,17 @@ export class OmnisportBridge {
     this.config.firstLane = Number.isInteger(firstLane) && firstLane >= 0 ? firstLane : 1
   }
 
+  /** Enable or disable conservative background cmd 202 polling for the active heat. */
+  setAutoPoll(enabled: boolean): void {
+    if (!this.config) return
+    this.config.autoPoll = enabled
+    if (enabled && this.connected) {
+      this.startPollTimer()
+    } else {
+      this.stopPollTimer()
+    }
+  }
+
   setSchedule(events: ScheduleEvent[]): void {
     this.schedule = events
   }
@@ -744,13 +771,18 @@ export class OmnisportBridge {
     if (events) this.schedule = events
     if (!this.transport || !this.config) return { ok: false, error: 'NOT CONNECTED' }
     const batches = buildScheduleBatches(this.schedule)
-    for (const batch of batches) {
-      const status = await this.sendAndWaitAck('1', 206, batch)
-      if (status !== '00') {
-        return { ok: false, error: status === 'TIMEOUT' ? 'TIMEOUT' : 'BUSY' }
+    this.uploadingSchedule = true
+    try {
+      for (const batch of batches) {
+        const status = await this.sendAndWaitAck('1', 206, batch)
+        if (status !== '00') {
+          return { ok: false, error: status === 'TIMEOUT' ? 'TIMEOUT' : 'BUSY' }
+        }
       }
+      return { ok: true }
+    } finally {
+      this.uploadingSchedule = false
     }
-    return { ok: true }
   }
 
   refreshMeetFiles(): void {
@@ -758,11 +790,13 @@ export class OmnisportBridge {
   }
 
   /** Pull primary times/splits (202), backup buttons (204), and reaction times (209) for a heat. */
-  askResults(eventId: number, heatId: number): void {
+  askResults(eventId: number, heatId: number, opts?: { silent?: boolean }): void {
     if (!this.transport || !this.config) return
     const heat = this.findHeatById(eventId, heatId)
     if (!heat) {
-      this.webContents?.send('omnisport:results-not-found', { heatId, reason: 'HEAT NOT FOUND' })
+      if (!opts?.silent) {
+        this.webContents?.send('omnisport:results-not-found', { heatId, reason: 'HEAT NOT FOUND' })
+      }
       return
     }
     this.cancelPendingPull()
@@ -776,6 +810,7 @@ export class OmnisportBridge {
       dqLanes: new Set(),
       backupsByLane: new Map(),
       reactionByLane: new Map(),
+      silent: opts?.silent,
       timer: setTimeout(() => this.onPullTimeout(), this.config.timeoutMs),
     }
     this.pendingPull = pull
@@ -871,6 +906,27 @@ export class OmnisportBridge {
     }
   }
 
+  private startPollTimer(): void {
+    this.stopPollTimer()
+    if (!this.config?.autoPoll) return
+    this.pollTimer = setInterval(() => this.pollActiveHeat(), this.config.pollIntervalMs)
+  }
+
+  private stopPollTimer(): void {
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer)
+      this.pollTimer = null
+    }
+  }
+
+  private pollActiveHeat(): void {
+    if (!this.connected || !this.config?.autoPoll) return
+    if (this.pendingPull || this.uploadingSchedule || this.uploadAckResolve) return
+    const heat = this.activeHeat
+    if (!heat || this.polledHeatIds.has(heat.heatId)) return
+    this.askResults(heat.eventId, heat.heatId, { silent: true })
+  }
+
   private onPullTimeout(): void {
     const pull = this.pendingPull
     if (!pull) return
@@ -878,12 +934,13 @@ export class OmnisportBridge {
     // If we already got primary times before backup/reaction timed out, still deliver what we have
     if (pull.stage !== 'primary' && (pull.splitsByLane.size > 0 || pull.dqLanes.size > 0)) {
       this.emitAggregatedResult(pull)
-    } else {
+    } else if (!pull.silent) {
       this.webContents?.send('omnisport:results-not-found', { heatId: pull.heatId, reason: 'TIMEOUT' })
     }
   }
 
   private emitAggregatedResult(pull: PendingResultPull): void {
+    this.polledHeatIds.add(pull.heatId)
     const allLanes = new Set<number>([
       ...pull.splitsByLane.keys(),
       ...pull.dqLanes.keys(),
@@ -960,6 +1017,9 @@ export class OmnisportBridge {
         this.firstStatusSeen = true
         this.send('0', 207)
       }
+      if (this.config?.autoPoll) {
+        this.startPollTimer()
+      }
       return
     }
 
@@ -975,6 +1035,7 @@ export class OmnisportBridge {
       if (!req) return
       const heat = this.findHeatByNumbers(req.eventNumber, req.heatNumber)
       if (heat) {
+        this.activeHeat = heat
         this.webContents?.send('omnisport:heat-status', {
           eventId: String(heat.eventId),
           heatId: String(heat.heatId),
@@ -999,7 +1060,7 @@ export class OmnisportBridge {
         this.cancelPendingPull()
         if (pull.stage !== 'primary' && (pull.splitsByLane.size > 0 || pull.dqLanes.size > 0)) {
           this.emitAggregatedResult(pull)
-        } else {
+        } else if (!pull.silent) {
           const reason = code === '04' ? 'MEET FILE NOT FOUND' : 'HEAT NOT FOUND'
           this.webContents?.send('omnisport:results-not-found', { heatId: pull.heatId, reason })
         }
@@ -1070,6 +1131,9 @@ export class OmnisportBridge {
   }
 
   stop(): void {
+    this.stopPollTimer()
+    this.polledHeatIds.clear()
+    this.uploadingSchedule = false
     this.cancelPendingPull()
     if (this.connectProbeTimer) {
       clearInterval(this.connectProbeTimer)

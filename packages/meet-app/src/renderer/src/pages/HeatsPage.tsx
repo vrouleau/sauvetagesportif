@@ -669,6 +669,10 @@ export default function HeatsPage({
         setQuantumSession(oStatus.session ?? null)
         if (oStatus.meetFiles?.length) setOmnisportMeetFiles(oStatus.meetFiles)
         if (oStatus.meetFile) setOmnisportMeetFile(oStatus.meetFile)
+        if (oStatus.autoPoll) {
+          setAutoFollowQuantum(true)
+          autoFollowQuantumRef.current = true
+        }
       } else if (qStatus?.connected || qStatus?.active) {
         setTimingConsole('quantum')
         setTimingActive(true)
@@ -1436,6 +1440,7 @@ export default function HeatsPage({
           baudRate: 9600,
           meetFile: omnisportMeetFile,
           firstLane: omnisportFirstLane,
+          autoPoll: autoFollowQuantum,
         })
       } else {
         const spec = omnisportHost.trim()
@@ -1452,6 +1457,7 @@ export default function HeatsPage({
           listenPort: 5001,
           meetFile: omnisportMeetFile,
           firstLane: omnisportFirstLane,
+          autoPoll: autoFollowQuantum,
         })
       }
       if (res && res.ok === false) {
@@ -1983,15 +1989,19 @@ export default function HeatsPage({
         <label
           className="flex items-center gap-1 text-xs text-blue-200 cursor-pointer select-none ml-1"
           title={timingConsole === 'daktronics'
-            ? "Ouvrir automatiquement la série sélectionnée sur l'OmniSport 2000 (cmd 171)"
+            ? "Ouvrir automatiquement la série active (cmd 171) et interroger ses résultats toutes les 7 s (cmd 202 uniquement; 204/209 dès réception des temps)"
             : "Ouvrir automatiquement la série chargée dans Quantum"}
         >
           <input
             type="checkbox"
             checked={autoFollowQuantum}
             onChange={(e) => {
-              setAutoFollowQuantum(e.target.checked)
-              autoFollowQuantumRef.current = e.target.checked
+              const next = e.target.checked
+              setAutoFollowQuantum(next)
+              autoFollowQuantumRef.current = next
+              if (timingConsole === 'daktronics') {
+                omnisportApi()?.setAutoPoll?.(next)
+              }
             }}
             className="accent-blue-500"
           />

@@ -104,6 +104,8 @@ const api = {
       meetFile?: string
       uppercase?: boolean
       firstLane?: number
+      autoPoll?: boolean
+      pollIntervalMs?: number
     }) =>
       ipcRenderer.invoke('omnisport:configure', opts),
     stop: () =>
@@ -112,6 +114,8 @@ const api = {
       ipcRenderer.invoke('omnisport:set-meet-file', meetFile),
     setFirstLane: (firstLane: number) =>
       ipcRenderer.invoke('omnisport:set-first-lane', firstLane),
+    setAutoPoll: (enabled: boolean) =>
+      ipcRenderer.invoke('omnisport:set-auto-poll', enabled),
     refreshMeetFiles: () =>
       ipcRenderer.invoke('omnisport:refresh-meet-files'),
     activateHeat: (data: unknown) =>
