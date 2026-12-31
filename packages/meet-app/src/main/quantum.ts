@@ -20,6 +20,7 @@ import { readFileSync, writeFileSync, existsSync, appendFileSync } from 'fs'
 import { join } from 'path'
 import net from 'net'
 import dgram from 'dgram'
+import os from 'os'
 import type { WebContents } from 'electron'
 import { buildQuantumRecordListsXml } from './records'
 import { getLocalDb } from './db'
@@ -307,6 +308,30 @@ const VERSION_STRING = 'VERSION;SPLASH Meet Manager 11.84087'
 const STALE_SEND_MS = 3000
 const KEEPALIVE_INTERVAL_MS = 1500
 const TCP_RECONNECT_MS = 2000
+
+/** Compute directed IPv4 subnet broadcast addresses for all non-internal interfaces,
+ *  plus 255.255.255.255 and 127.0.0.1 for local simulator testing. On Windows,
+ *  sending only to 255.255.255.255 leaves just one adapter (often a virtual NIC). */
+export function getUdpBroadcastTargets(
+  ifaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces(),
+): string[] {
+  const targets = new Set<string>()
+  for (const list of Object.values(ifaces)) {
+    if (!list) continue
+    for (const info of list) {
+      if (info.family !== 'IPv4' || info.internal || !info.address || !info.netmask) continue
+      const ipParts = info.address.split('.').map(Number)
+      const maskParts = info.netmask.split('.').map(Number)
+      if (ipParts.length !== 4 || maskParts.length !== 4) continue
+      if (ipParts.some(Number.isNaN) || maskParts.some(Number.isNaN)) continue
+      const bcast = ipParts.map((octet, i) => (octet | (~maskParts[i] & 0xff)) >>> 0).join('.')
+      targets.add(bcast)
+    }
+  }
+  targets.add('255.255.255.255')
+  targets.add('127.0.0.1')
+  return [...targets]
+}
 
 // ── Parsers ──────────────────────────────────────────────────────────────────
 
@@ -839,18 +864,26 @@ export class QuantumBridge {
       console.error('[Quantum UDP] socket error:', err.message)
     })
 
-    sock.bind(this.udpListenPort, () => {
+    sock.bind(this.udpListenPort, '0.0.0.0', () => {
       const isBroadcast = !this.tcpHost || this.tcpHost === 'auto' || this.tcpHost === '255.255.255.255'
       if (isBroadcast) {
         try { sock.setBroadcast(true) } catch { /* ignore */ }
       }
+      const frame = encodeQuantumTcpFrame('<KEEPALIVE />')
+      let lastTargetsKey = ''
       const sendPoll = () => {
         if (!this.udpSocket) return
-        const targetHost = isBroadcast ? '255.255.255.255' : this.tcpHost
-        const frame = encodeQuantumTcpFrame('<KEEPALIVE />')
-        sock.send(frame, this.udpSendPort, targetHost, (err) => {
-          if (err) console.error('[Quantum UDP] send error:', err.message)
-        })
+        const targets = isBroadcast ? getUdpBroadcastTargets() : [this.tcpHost]
+        const key = targets.join(',')
+        if (key !== lastTargetsKey) {
+          lastTargetsKey = key
+          console.log(`[Quantum UDP] polling ${targets.join(', ')} on :${this.udpSendPort} (listening :${this.udpListenPort})`)
+        }
+        for (const targetHost of targets) {
+          sock.send(frame, this.udpSendPort, targetHost, (err) => {
+            if (err) console.error(`[Quantum UDP] send error (${targetHost}:${this.udpSendPort}):`, err.message)
+          })
+        }
       }
       sendPoll()
       this.keepAliveTimer = setInterval(sendPoll, KEEPALIVE_INTERVAL_MS)
@@ -861,10 +894,14 @@ export class QuantumBridge {
     const ka = parseQuantumKeepAlive(xml)
     if (!ka) return
 
-    // Auto-discover Quantum's TCP endpoint when host wasn't fixed
-    const discoveredHost = ka.ip || remoteAddress
+    // Prefer the packet's actual source IP over <IPADDRESS ip="..."> because
+    // a multi-homed Quantum host (e.g. WSL/Docker/VPN/dual-NIC) may advertise
+    // an unreachable adapter IP while remoteAddress is guaranteed reachable.
+    const cleanRemote = remoteAddress.replace(/^::ffff:/, '')
+    const discoveredHost = cleanRemote || ka.ip
     const discoveredPort = ka.port || this.tcpPort
     if (!this.tcpSocket && discoveredHost) {
+      console.log(`[Quantum UDP] discovered ${discoveredHost}:${discoveredPort} (advertised ${ka.ip || 'none'})`)
       this.tcpHost = discoveredHost
       this.tcpPort = discoveredPort
       this.connectTcp(discoveredHost, discoveredPort)

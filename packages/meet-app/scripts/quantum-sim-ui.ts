@@ -949,8 +949,8 @@ const server = http.createServer(async (req, res) => {
 
 async function main() {
   await sim.start()
-  server.listen(uiPort, '127.0.0.1', () => {
-    console.log(`Quantum AQ Simulator Web UI: http://localhost:${uiPort}`)
+  server.listen(uiPort, '0.0.0.0', () => {
+    console.log(`Quantum AQ Simulator Web UI: http://0.0.0.0:${uiPort} (http://localhost:${uiPort})`)
     if (enableFile) console.log(`  DH Splash File: ${folder}`)
     if (enableTcp)  console.log(`  DH Splash TCP:  :${tcpPort}  (UDP KEEPALIVE :${udpListenPort})`)
   })

@@ -23,6 +23,7 @@ import {
   decodeCp1252,
   encodeCp1252,
   QuantumFrameDecoder,
+  getUdpBroadcastTargets,
 } from '../src/main/quantum.ts'
 
 const SAMPLE_STARTLIST = `<STARTLIST>
@@ -331,5 +332,24 @@ describe('QuantumSimulator DH Splash File & TCP transports', () => {
     } finally {
       await sim.stop()
     }
+  })
+
+  it('computes directed IPv4 subnet broadcast targets plus fallback limited broadcast and loopback', () => {
+    const targets = getUdpBroadcastTargets({
+      Ethernet: [
+        { address: '192.168.1.3', netmask: '255.255.255.0', family: 'IPv4', mac: '', internal: false, cidr: '192.168.1.3/24' },
+      ],
+      WiFi: [
+        { address: '10.20.30.40', netmask: '255.255.240.0', family: 'IPv4', mac: '', internal: false, cidr: '10.20.30.40/20' },
+      ],
+      Loopback: [
+        { address: '127.0.0.1', netmask: '255.0.0.0', family: 'IPv4', mac: '', internal: true, cidr: '127.0.0.1/8' },
+      ],
+    })
+    expect(targets).toContain('192.168.1.255')
+    expect(targets).toContain('10.20.31.255')
+    expect(targets).toContain('255.255.255.255')
+    expect(targets).toContain('127.0.0.1')
+    expect(targets).not.toContain('127.255.255.255')
   })
 })

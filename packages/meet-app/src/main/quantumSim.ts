@@ -29,6 +29,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from '
 import { join } from 'node:path'
 import net from 'node:net'
 import dgram from 'node:dgram'
+import os from 'node:os'
 // Standalone protocol constants & codecs (avoids importing electron/db via quantum.ts
 // so `node scripts/quantum-sim-ui.ts` runs directly without Vite/Electron bundling).
 export const QUANTUM_DEFAULT_TCP_PORT = 2608
@@ -1289,6 +1290,25 @@ export class QuantumSimulator {
 
   // ── DH Splash TCP + UDP Transport ───────────────────────────────────────────
 
+  private pickReplyIp(remoteAddress: string): string {
+    const cleanRemote = remoteAddress.replace(/^::ffff:/, '')
+    if (cleanRemote === '127.0.0.1' || cleanRemote === '::1') return '127.0.0.1'
+    const rParts = cleanRemote.split('.').map(Number)
+    const all = Object.values(os.networkInterfaces())
+      .flat()
+      .filter((i): i is os.NetworkInterfaceInfo => Boolean(i && i.family === 'IPv4' && !i.internal))
+    if (rParts.length === 4 && !rParts.some(Number.isNaN)) {
+      const sameSubnet = all.find((i) => {
+        const iParts = i.address.split('.').map(Number)
+        const mParts = i.netmask.split('.').map(Number)
+        if (iParts.length !== 4 || mParts.length !== 4) return false
+        return iParts.every((octet, idx) => (octet & mParts[idx]) === (rParts[idx] & mParts[idx]))
+      })
+      if (sameSubnet) return sameSubnet.address
+    }
+    return all[0]?.address ?? '127.0.0.1'
+  }
+
   private async startTcpTransport(): Promise<void> {
     await new Promise<void>((resolve) => {
       const srv = net.createServer((socket) => {
@@ -1339,10 +1359,11 @@ export class QuantumSimulator {
             const h = this.getActiveHeat()
             const ev = this.getActiveEvent()
             const statusStr = h?.status === 'O' ? 'OFFICIAL' : h?.status === 'S' ? 'START' : 'READY'
+            const replyIp = this.pickReplyIp(rinfo.address)
             const reply =
               `<KEEPALIVE name="${escXml(this.opts.name)}" version="${escXml(this.opts.version)}" role="${escXml(this.opts.role)}" isactiv="true">` +
               `<STATUS eventid="${ev?.eventId ?? ''}" heatid="${h?.heatId ?? ''}" status="${statusStr}" />` +
-              `<IPADDRESS ip="127.0.0.1" mask="255.255.255.0" port="${this.opts.tcpPort}" />` +
+              `<IPADDRESS ip="${replyIp}" mask="255.255.255.0" port="${this.opts.tcpPort}" />` +
               `</KEEPALIVE>`
             const frame = encodeQuantumTcpFrame(reply)
             const replyPorts = new Set<number>([this.opts.udpReplyPort])
