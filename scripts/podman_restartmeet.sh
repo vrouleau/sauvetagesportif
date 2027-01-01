@@ -77,7 +77,14 @@ podman pod create --name sauvetage-pod -p 80:80 --add-host backend:127.0.0.1
 echo "=== 5. Starting Backend Container inside Pod ==="
 podman run -d --pod sauvetage-pod \
   --name ubuntu_backend_1 \
-  -e ADMIN_PIN="${ADMIN_PIN}" \
+  -e ADMIN_PASSWORD="${ADMIN_PASSWORD:-}" \
+  -e ADMIN_SESSION_TTL_HOURS="${ADMIN_SESSION_TTL_HOURS:-12}" \
+  -e ADMIN_SESSION_IDLE_HOURS="${ADMIN_SESSION_IDLE_HOURS:-2}" \
+  -e COOKIE_SECURE="${COOKIE_SECURE:-}" \
+  -e TRUST_PROXY_HEADERS="${TRUST_PROXY_HEADERS:-false}" \
+  -e WEBAUTHN_RP_ID="${WEBAUTHN_RP_ID:-}" \
+  -e WEBAUTHN_ORIGIN="${WEBAUTHN_ORIGIN:-}" \
+  -e WEBAUTHN_RP_NAME="${WEBAUTHN_RP_NAME:-SauvetageTeam}" \
   -e RESEND_API_KEY="${RESEND_API_KEY:-}" \
   -e RESEND_FROM_EMAIL="${RESEND_FROM_EMAIL:-noreply@example.com}" \
   -e APP_BASE_URL="${APP_BASE_URL:-http://localhost}" \
