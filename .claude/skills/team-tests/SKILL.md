@@ -30,7 +30,8 @@ Any extra argument (path or `-k expr`) is appended to the pytest command.
 ## Safety rules (these have burned the user before)
 - Test stack MUST use compose project `-p team-app-test` (conftest does this). **Never** run `docker compose down -v` against the bare `docker-compose.yml` project — it shares the dev stack's volume and silently wipes the local dev database.
 - Tests never send real email (a fake Resend runs on `127.0.0.1:8025`).
-- Test creds come from `tests/test.env` (`ADMIN_PIN=314159`).
+- Test creds come from `tests/test.env` (admin now authenticates via `ADMIN_PASSWORD` / `POST /api/admin/auth/login` cookie session, not `ADMIN_PIN`).
+- Local dev stack setup lives in `packages/team-app/README.md` (`cp .env_template .env`, set `SECRET_KEY`, optional `ADMIN_PASSWORD`, `docker compose up --build -d`).
 
 ## Regenerating fixtures (only if generators changed)
 ```bash

@@ -108,9 +108,9 @@ double quotes on PowerShell — substitute the literal Linux username.)*
 2. Create `/home/<USER>/.env` before starting (or update it right after):
    - **`SECRET_KEY` MUST NOT be `change-me-to-a-random-string`** or the backend
      will crash-loop (`RuntimeError: SECRET_KEY must be changed from the default value`).
-   - Set `ADMIN_PIN`, `APP_BASE_URL=https://<domain>`, Resend, and Turnstile keys.
-   - *Note:* If restoring a SQLite backup, `bs_global.admin_pin` in `meetmgr.db`
-     takes priority over the `ADMIN_PIN` env var.
+   - Set `APP_BASE_URL=https://<domain>`, `TRUST_PROXY_HEADERS=true` (behind nginx/Cloudflare), Resend, and Turnstile keys.
+   - Optionally set `ADMIN_PASSWORD` (12+ chars) for **first-boot seeding only** — once hashed into `bsglobal["admin_password_hash"]`, the DB always wins and `ADMIN_PASSWORD` is ignored on restarts (remove it afterward, or omit to use the one-time setup token printed to backend logs).
+   - *Note:* Restoring a SQLite backup via Admin → Restore DB preserves the current admin password, passkeys, recovery codes, and active sessions.
 3. Strip CRLF (`sed -i 's/\r$//' ~/podman_restartmeet.sh && chmod +x ~/podman_restartmeet.sh`)
    and run `cd ~ && bash podman_restartmeet.sh`.
 4. **IPv6 nginx check:** Inspect `/etc/nginx/conf.d/default.conf` inside
