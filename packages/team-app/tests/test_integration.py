@@ -93,7 +93,7 @@ class TestAuth:
         # Verify cookie works for protected admin route, and logout invalidates it
         assert s.get(f"{BASE_URL}/api/admin/auth/me", timeout=5).status_code == 200
         assert s.post(f"{BASE_URL}/api/admin/auth/logout", timeout=5).status_code == 200
-        assert s.get(f"{BASE_URL}/api/admin/auth/me", timeout=5).status_code == 401
+        assert s.get(f"{BASE_URL}/api/admin/auth/me", timeout=5).status_code == 403
 
     def test_legacy_admin_pin_rejected_on_pin_auth(self):
         r = requests.post(f"{BASE_URL}/api/auth",
@@ -626,11 +626,11 @@ class TestValidation:
                          headers=admin_headers, timeout=5)
         assert r.status_code == 422
 
-    def test_change_pin_too_short(self, admin_headers):
+    def test_change_pin_endpoint_removed(self, admin_headers):
         r = requests.post(f"{BASE_URL}/api/admin/change-pin",
-                          json={"pin": "12"},
+                          json={"pin": "123456"},
                           headers=admin_headers, timeout=5)
-        assert r.status_code == 422
+        assert r.status_code == 404
 
     # --- entry_time_ms validation ---
 

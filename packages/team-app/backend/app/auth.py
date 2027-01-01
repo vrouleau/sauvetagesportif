@@ -444,7 +444,8 @@ def get_valid_admin_session(
     db: Session,
     touch: bool = True,
 ) -> AdminSession | None:
-    token = request.cookies.get(ADMIN_SESSION_COOKIE)
+    cookies = getattr(request, "cookies", None) or {}
+    token = cookies.get(ADMIN_SESSION_COOKIE)
     if not token:
         return None
     token_hash = _sha256_hex(token)
@@ -485,7 +486,8 @@ def revoke_all_admin_sessions(db: Session, except_token_hash: str | None = None)
 
 
 def delete_current_admin_session(request: Request, db: Session) -> None:
-    token = request.cookies.get(ADMIN_SESSION_COOKIE)
+    cookies = getattr(request, "cookies", None) or {}
+    token = cookies.get(ADMIN_SESSION_COOKIE)
     if not token:
         return
     sess = db.get(AdminSession, _sha256_hex(token))
