@@ -82,7 +82,7 @@ def session_idle_seconds() -> int:
 
 
 def app_base_url() -> str:
-    return os.environ.get("APP_BASE_URL", "http://localhost:8001").strip().rstrip("/")
+    return os.environ.get("APP_BASE_URL", "").strip().rstrip("/") or "http://localhost:8001"
 
 
 def cookie_secure() -> bool:
@@ -95,7 +95,7 @@ def cookie_secure() -> bool:
 
 
 def webauthn_origin() -> str:
-    return os.environ.get("WEBAUTHN_ORIGIN", app_base_url()).strip().rstrip("/")
+    return os.environ.get("WEBAUTHN_ORIGIN", "").strip().rstrip("/") or app_base_url()
 
 
 def webauthn_rp_id() -> str:

@@ -224,3 +224,30 @@ def test_cross_origin_mutating_request_rejected(env, monkeypatch):
         headers={"Origin": "https://evil.example.com"},
     )
     assert r.status_code == 403
+
+
+def test_empty_webauthn_origin_falls_back_to_app_base_url(env, monkeypatch):
+    """docker-compose passes WEBAUTHN_ORIGIN="" when unset; it must fall back to APP_BASE_URL."""
+    tc, SessionLocal = env
+    monkeypatch.setenv("ADMIN_PASSWORD", PW)
+    monkeypatch.setenv("WEBAUTHN_ORIGIN", "")
+    monkeypatch.setenv("APP_BASE_URL", "http://localhost:8001")
+    db = SessionLocal()
+    try:
+        ensure_admin_bootstrap(db)
+    finally:
+        db.close()
+
+    r_ok = tc.post(
+        "/api/admin/auth/login",
+        json={"password": PW},
+        headers={"Origin": "http://localhost:8001"},
+    )
+    assert r_ok.status_code == 200
+
+    r_bad = tc.post(
+        "/api/admin/auth/login",
+        json={"password": PW},
+        headers={"Origin": "https://evil.example.com"},
+    )
+    assert r_bad.status_code == 403
