@@ -19,12 +19,13 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "backend"))
 
+from app.auth import set_admin_password  # noqa: E402
 from app.database import get_db  # noqa: E402
 from app.models import Base, BsGlobal  # noqa: E402
 from app.models_team import Meet, TeamClub  # noqa: E402
-from app.routers import api  # noqa: E402
+from app.routers import admin_auth, api  # noqa: E402
 
-ADMIN_PIN = "999999"
+ADMIN_PASSWORD = "correct-horse-battery-staple"
 ORG_PIN = "222222"
 
 
@@ -44,7 +45,7 @@ def client():
     SessionLocal = sessionmaker(bind=engine)
 
     db = SessionLocal()
-    db.add(BsGlobal(name="admin_pin", data=ADMIN_PIN))
+    set_admin_password(db, ADMIN_PASSWORD)
     db.add(BsGlobal(name="current_meetsid", data="1"))
     db.add(Meet(meetsid=1, name="Test Meet", registration_open=True))
     db.add(TeamClub(clubsid=2, name="Org Club", code="ORG", pin=ORG_PIN))
@@ -54,6 +55,7 @@ def client():
     db.close()
 
     app = FastAPI()
+    app.include_router(admin_auth.router)
     app.include_router(api.router)
 
     def _override_db():
@@ -70,14 +72,17 @@ def client():
 
 
 def test_paid_gemini_key_omitted_for_organizer_included_for_admin(client):
+    login_r = client.post("/api/admin/auth/login", json={"password": ADMIN_PASSWORD})
+    assert login_r.status_code == 200
+
     r = client.post(
         "/api/admin/gemini-keys",
         json={"freeKey": "free-abc", "paidKey": "paid-xyz"},
-        headers={"X-Club-Pin": ADMIN_PIN},
     )
     assert r.status_code == 200
 
-    # Organizer export must NOT contain gemini_paid
+    # Organizer export (club PIN, separate client without admin cookie) must NOT contain gemini_paid
+    client.cookies.clear()
     org_r = client.get("/api/export/registrations-lxf", headers={"X-Club-Pin": ORG_PIN})
     assert org_r.status_code == 200
     with zipfile.ZipFile(io.BytesIO(org_r.content)) as z:
@@ -85,8 +90,9 @@ def test_paid_gemini_key_omitted_for_organizer_included_for_admin(client):
     assert org_keys.get("gemini_free") == "free-abc"
     assert "gemini_paid" not in org_keys
 
-    # Admin export may include gemini_paid
-    adm_r = client.get("/api/export/registrations-lxf", headers={"X-Club-Pin": ADMIN_PIN})
+    # Admin export (cookie session) may include gemini_paid
+    assert client.post("/api/admin/auth/login", json={"password": ADMIN_PASSWORD}).status_code == 200
+    adm_r = client.get("/api/export/registrations-lxf")
     assert adm_r.status_code == 200
     with zipfile.ZipFile(io.BytesIO(adm_r.content)) as z:
         adm_keys = json.loads(z.read(".keys").decode("utf-8"))

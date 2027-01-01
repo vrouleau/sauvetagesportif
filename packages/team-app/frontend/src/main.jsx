@@ -22,6 +22,7 @@ import { BrowserRouter, Routes, Route, Link, useLocation, useNavigate } from 're
 import './index.css'
 import { LangProvider, useLang } from './i18n'
 import Login from './pages/Login'
+import AdminLogin from './pages/AdminLogin'
 import EventsPageShared from '@shared/pages/EventsPage'
 import IndividualEntryPageShared from '@shared/pages/IndividualEntryPage'
 import RelayEntryPageShared from '@shared/pages/RelayEntryPage'
@@ -335,11 +336,31 @@ function AppInner() {
   useEffect(() => {
     const pin = localStorage.getItem('pin')
     const role = localStorage.getItem('role')
-    if (pin && role) {
+    if (pin && role && role !== 'admin') {
       const meets = JSON.parse(localStorage.getItem('meets') || '[]')
       setAuth({
         role, club_id: localStorage.getItem('club_id'), club_name: localStorage.getItem('club_name'),
         meets, meet_id: localStorage.getItem('meet_id') || '',
+      })
+    } else if (role === 'admin') {
+      api.get('/admin/auth/me').then(r => {
+        const meets = r.data.meets || []
+        const savedMeetId = localStorage.getItem('meet_id') || ''
+        const meetId = meets.some(m => String(m.meet_id) === String(savedMeetId))
+          ? savedMeetId
+          : (meets[0]?.meet_id ?? '')
+        localStorage.setItem('meets', JSON.stringify(meets))
+        if (meetId) localStorage.setItem('meet_id', String(meetId))
+        setAuth({
+          role: 'admin', club_id: null, club_name: 'Admin',
+          meets, meet_id: String(meetId),
+        })
+      }).catch(() => {
+        localStorage.removeItem('role')
+        localStorage.removeItem('club_id')
+        localStorage.removeItem('club_name')
+        localStorage.removeItem('meets')
+        localStorage.removeItem('meet_id')
       })
     }
     loadMeetInfo()
@@ -377,6 +398,9 @@ function AppInner() {
   }, [])
 
   function logout() {
+    if (auth?.role === 'admin') {
+      api.post('/admin/auth/logout', {}).catch(() => {})
+    }
     localStorage.removeItem('pin')
     localStorage.removeItem('role')
     localStorage.removeItem('club_id')
@@ -390,6 +414,7 @@ function AppInner() {
   if (!auth) return (
     <BrowserRouter>
       <Routes>
+        <Route path="/admin/login" element={<AdminLogin onLogin={setAuth} />} />
         <Route path="/secret/:token" element={<Secret />} />
         <Route path="/self-invite" element={<SelfInvite />} />
         <Route path="/results" element={<ResultsPage />} />

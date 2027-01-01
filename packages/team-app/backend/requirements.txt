@@ -9,3 +9,4 @@ httpx==0.29.0
 reportlab==5.2.0
 defusedxml==0.7.1
 pywebpush==2.5.0
+webauthn>=2.2.0,<3.0.0

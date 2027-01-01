@@ -31,6 +31,7 @@ ORG_EMAIL = "org@x.ca"
 class _Req:
     def __init__(self, pin: str):
         self.headers = {"X-Club-Pin": pin}
+        self.cookies = {}
 
 
 @pytest.fixture
@@ -48,7 +49,23 @@ def db():
 
 
 def _admin(db):
-    return _Req(api._get_admin_pin(db))
+    from datetime import datetime, timedelta
+    from app.auth import ADMIN_SESSION_COOKIE, _sha256_hex
+    from app.models import AdminSession
+
+    token = "test-admin-token"
+    now = datetime.utcnow()
+    db.add(AdminSession(
+        token_hash=_sha256_hex(token),
+        created_at=now,
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+        reauth_until=now + timedelta(minutes=5),
+    ))
+    db.commit()
+    req = _Req("")
+    req.cookies = {ADMIN_SESSION_COOKIE: token}
+    return req
 
 
 def _parties(db, req, support, monkeypatch):

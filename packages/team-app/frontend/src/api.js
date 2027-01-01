@@ -21,58 +21,61 @@ const API = '/api'
 export function headers(extra = {}) {
   const pin = localStorage.getItem('pin') || ''
   const meetId = localStorage.getItem('meet_id') || ''
-  return { 'X-Club-Pin': pin, 'X-Meet-Id': meetId, ...extra }
+  const h = { 'X-Meet-Id': meetId, ...extra }
+  if (pin) h['X-Club-Pin'] = pin
+  return h
+}
+
+async function handle(res) {
+  if (!res.ok) {
+    const err = new Error(`${res.status}`)
+    err.status = res.status
+    try { err.detail = (await res.json()).detail } catch {}
+    throw err
+  }
+  return { data: await res.json() }
 }
 
 const api = {
   async get(path) {
-    const res = await fetch(`${API}${path}`, { headers: headers() })
-    if (!res.ok) {
-      const err = new Error(`${res.status}`)
-      err.status = res.status
-      try { err.detail = (await res.json()).detail } catch {}
-      throw err
-    }
-    return { data: await res.json() }
+    const res = await fetch(`${API}${path}`, { headers: headers(), credentials: 'same-origin' })
+    return handle(res)
   },
   async post(path, body) {
     const isFormData = body instanceof FormData
     const res = await fetch(`${API}${path}`, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: isFormData ? headers() : headers({ 'Content-Type': 'application/json' }),
       body: isFormData ? body : JSON.stringify(body),
     })
-    if (!res.ok) {
-      const err = new Error(`${res.status}`)
-      err.status = res.status
-      try { err.detail = (await res.json()).detail } catch {}
-      throw err
-    }
-    return { data: await res.json() }
+    return handle(res)
+  },
+  async patch(path, body) {
+    const res = await fetch(`${API}${path}`, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(body),
+    })
+    return handle(res)
   },
   async delete(path) {
-    const res = await fetch(`${API}${path}`, { method: 'DELETE', headers: headers() })
-    if (!res.ok) {
-      const err = new Error(`${res.status}`)
-      err.status = res.status
-      try { err.detail = (await res.json()).detail } catch {}
-      throw err
-    }
-    return { data: await res.json() }
+    const res = await fetch(`${API}${path}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: headers(),
+    })
+    return handle(res)
   },
   async put(path, body) {
     const res = await fetch(`${API}${path}`, {
       method: 'PUT',
+      credentials: 'same-origin',
       headers: headers({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(body),
     })
-    if (!res.ok) {
-      const err = new Error(`${res.status}`)
-      err.status = res.status
-      try { err.detail = (await res.json()).detail } catch {}
-      throw err
-    }
-    return { data: await res.json() }
+    return handle(res)
   },
 }
 

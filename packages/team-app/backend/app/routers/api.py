@@ -67,12 +67,20 @@ from ..best_times import (
     get_relay_best_times, coach_best_time_date,
 )
 from ..export import generate_lxf
+from ..auth import (
+    require_admin,
+    require_admin_reauth,
+    require_authenticated,
+    require_organizer_or_admin,
+    resolve_request_role,
+    restore_admin_auth,
+    snapshot_admin_auth,
+)
 
 router = APIRouter(prefix="/api")
 _audit = logging.getLogger("audit")
 
 MEET_STORAGE = Path(os.environ.get("MEET_STORAGE", "/app/data/meet.lxf"))
-_DEFAULT_ADMIN_PIN = os.environ.get("ADMIN_PIN", "000000")
 _BEST_TIME_MAX_AGE_MONTHS = int(os.environ.get("BEST_TIME_MAX_AGE_MONTHS", "18"))
 
 
@@ -195,16 +203,9 @@ class ClosureDateUpdate(BaseModel):
         return v
 
 
-class PinChange(BaseModel):
-    pin: str = Field(..., min_length=4, max_length=20)
-
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-def _get_admin_pin(db: Session) -> str:
-    return _get_config(db, "admin_pin") or _DEFAULT_ADMIN_PIN
 
 
 _AGE_CODE_ORDER = ("10-", "11-12", "13-14", "15-18", "Open", "Masters")
@@ -427,40 +428,9 @@ def _reset_rate_limits():
 
 
 def _resolve_role(pin: str, db: Session) -> tuple[str, int | None]:
-    """Return (role, club_id) for a given PIN."""
-    if not pin:
-        return "none", None
-    if hmac.compare_digest(pin, _get_admin_pin(db)):
-        return "admin", None
-    club = db.query(TeamClub).filter(TeamClub.pin == pin).first()
-    if not club:
-        return "none", None
-    org_cfg = _get_organizer_club_id(db)
-    if org_cfg and org_cfg == str(club.clubsid):
-        return "organizer", club.clubsid
-    return "coach", club.clubsid
-
-
-def require_authenticated(request: Request, db: Session = Depends(get_db)) -> tuple[str, int | None]:
-    """Require any valid PIN (admin, organizer, or coach); reject missing/invalid with 401."""
-    pin = request.headers.get("X-Club-Pin", "")
-    role, caller_club = _resolve_role(pin, db)
-    if role == "none":
-        raise HTTPException(401, "Authentication required")
-    return role, caller_club
-
-
-def require_admin(request: Request, db: Session = Depends(get_db)):
-    pin = request.headers.get("X-Club-Pin", "")
-    if not pin or not hmac.compare_digest(pin, _get_admin_pin(db)):
-        raise HTTPException(403, "Admin access required")
-
-
-def require_organizer_or_admin(request: Request, db: Session = Depends(get_db)):
-    pin = request.headers.get("X-Club-Pin", "")
-    role, _ = _resolve_role(pin, db)
-    if role not in ("admin", "organizer"):
-        raise HTTPException(403, "Organizer or admin access required")
+    """Return (role, club_id) for a club PIN (never grants admin)."""
+    from ..auth import resolve_pin_role
+    return resolve_pin_role(pin, db)
 
 
 def _invoice_email_parties(request: Request, db: Session, meetsid: int | None) -> dict:
@@ -479,7 +449,7 @@ def _invoice_email_parties(request: Request, db: Session, meetsid: int | None) -
     org_cfg = _get_organizer_club_id(db, meetsid=meetsid)
     org_club = db.get(TeamClub, int(org_cfg)) if org_cfg else None
     org_email = ((org_club.email if org_club else "") or "").strip()
-    role, _ = _resolve_role(request.headers.get("X-Club-Pin", ""), db)
+    role, _ = resolve_request_role(request, db)
     support_contact = support if (role == "admin" or not org_club) else ""
     return {
         "org_club": org_club,
@@ -491,8 +461,8 @@ def _invoice_email_parties(request: Request, db: Session, meetsid: int | None) -
     }
 
 
-def _check_closure(db: Session, pin: str = ""):
-    if pin and hmac.compare_digest(pin, _get_admin_pin(db)):
+def _check_closure(db: Session, pin: str = "", role: str | None = None):
+    if role in ("admin", "organizer"):
         return
     if pin:
         club = db.query(TeamClub).filter(TeamClub.pin == pin).first()
@@ -508,53 +478,32 @@ def _check_closure(db: Session, pin: str = ""):
 
 
 # ---------------------------------------------------------------------------
-# Auth
+# Auth (coach & organizer PIN only — admin uses /api/admin/auth/*)
 # ---------------------------------------------------------------------------
 
 @router.post("/admin/reset-rate-limits", dependencies=[Depends(require_admin)])
 def reset_rate_limits():
     """Reset auth rate limit state (admin-only, used by tests)."""
+    from ..auth import reset_admin_rate_limits
     _reset_rate_limits()
+    reset_admin_rate_limits()
     return {"ok": True}
 
 
 @router.post("/auth")
 def auth(data: dict, request: Request, db: Session = Depends(get_db)):
-    """Validate PIN, return club info plus the caller's role for every
-    currently open meet (docs/CONCURRENT_MEETS_PLAN.md, Phase 2 stage 2).
-
-    Role is resolved per (club, meet), not once per login — the same club
-    can be organizer for one open meet and a plain coach for another. Today
-    there's always at most one `registration_open` meet in practice (stage
-    7's admin dashboard is what will let a second one open), so `meets` is
-    a single-item list — but the shape is already the multi-meet one the
-    frontend meet-switcher (stage 6) will read from.
-
-    The top-level `role`/`club_id`/`club_name` keys are kept for backward
-    compatibility: `role` mirrors the first meet's role (or "coach" when no
-    meet is open at all — the "empty meet state" case). No frontend change
-    lands with this stage; it keeps reading those top-level keys until
-    stage 5 wires up `meets[]`.
-    """
+    """Validate a club PIN (coach or organizer). Admin login is at /api/admin/auth/login."""
     ip = request.client.host if request.client else "?"
     _check_rate_limit(ip)
     pin = data.get("pin", "")
     if not isinstance(pin, str):
         raise HTTPException(401, "Invalid PIN")
-    admin_pin = _get_admin_pin(db)
     open_meets = (
         db.query(TeamMeet)
         .filter(TeamMeet.registration_open == True)  # noqa: E712
         .order_by(TeamMeet.meetsid)
         .all()
     )
-
-    if hmac.compare_digest(pin, admin_pin):
-        _audit.info(f"[admin] LOGIN  (ip={ip})")
-        return {
-            "role": "admin", "club_id": None, "club_name": "Admin",
-            "meets": [{"meet_id": m.meetsid, "name": m.name, "role": "admin"} for m in open_meets],
-        }
     club = db.query(TeamClub).filter(TeamClub.pin == pin).first()
     if not club:
         _audit.info(f"[?] LOGIN_FAILED  (ip={ip})")
@@ -1218,8 +1167,7 @@ def list_clubs(request: Request, db: Session = Depends(get_db)):
     from ..invoices import _club_line_items, _meet_fees
     from ..models_team import Relay, RelayPos, ClubMeetInvite
 
-    pin = request.headers.get("X-Club-Pin", "")
-    role, _ = _resolve_role(pin, db)
+    role, _ = resolve_request_role(request, db)
     meetsid = resolve_meetsid(request, db)
     clubs = db.query(TeamClub).order_by(TeamClub.name).all()
 
@@ -1585,8 +1533,7 @@ def _individual_entry_counts(db: Session, meetsid: int | None) -> dict[int, int]
 @router.get("/athletes/all-grouped")
 def list_athletes_grouped(request: Request, db: Session = Depends(get_db)):
     """Return all athletes grouped by club in a single response (avoids N+1 requests)."""
-    pin = request.headers.get("X-Club-Pin", "")
-    role, caller_club = _resolve_role(pin, db)
+    role, caller_club = resolve_request_role(request, db)
     if role == "none":
         raise HTTPException(401, "Authentication required")
 
@@ -1611,8 +1558,7 @@ def list_athletes_grouped(request: Request, db: Session = Depends(get_db)):
 
 @router.get("/athletes")
 def list_athletes(request: Request, club_id: int = None, db: Session = Depends(get_db)):
-    pin = request.headers.get("X-Club-Pin", "")
-    role, caller_club = _resolve_role(pin, db)
+    role, caller_club = resolve_request_role(request, db)
     if role == "none":
         raise HTTPException(401, "Authentication required")
     if role == "coach":
@@ -1636,7 +1582,7 @@ def list_athletes(request: Request, club_id: int = None, db: Session = Depends(g
 def create_athlete(data: AthleteCreate, request: Request, db: Session = Depends(get_db)):
     role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
-    _check_closure(db, pin)
+    _check_closure(db, pin, role=role)
     if role == "coach" and data.club_id != caller_club:
         raise HTTPException(403, "Cannot create athletes in another club")
     if not db.get(TeamClub, data.club_id):
@@ -1672,7 +1618,7 @@ def create_athlete(data: AthleteCreate, request: Request, db: Session = Depends(
 def delete_athlete(athlete_id: int, request: Request, db: Session = Depends(get_db)):
     role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
-    _check_closure(db, pin)
+    _check_closure(db, pin, role=role)
     member = db.get(Member, athlete_id)
     if not member:
         raise HTTPException(404)
@@ -1717,10 +1663,10 @@ def move_athlete_club(athlete_id: int, request: Request, body: dict = Body(defau
     live relay team, and — for a coach — while they have entries in the open
     meet (those would silently leave the old club's invoice and entries)."""
     pin = request.headers.get("X-Club-Pin", "")
-    role, caller_club = _resolve_role(pin, db)
+    role, caller_club = resolve_request_role(request, db)
     if role == "none":
         raise HTTPException(401, "Authentication required")
-    _check_closure(db, pin)
+    _check_closure(db, pin, role=role)
     member = db.get(Member, athlete_id)
     if not member:
         raise HTTPException(404)
@@ -1746,7 +1692,7 @@ def move_athlete_club(athlete_id: int, request: Request, body: dict = Body(defau
 def update_athlete(athlete_id: int, data: AthleteUpdate, request: Request, db: Session = Depends(get_db)):
     role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
-    _check_closure(db, pin)
+    _check_closure(db, pin, role=role)
     member = db.get(Member, athlete_id)
     if not member:
         raise HTTPException(404)
@@ -2856,7 +2802,7 @@ def _member_matching_age(db: Session, member: Member) -> int | None:
 def create_registration(data: RegistrationCreate, request: Request, db: Session = Depends(get_db)):
     role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
-    _check_closure(db, pin)
+    _check_closure(db, pin, role=role)
     athlete_id = data.athlete_id
     event_id = data.event_id
     age_code = data.age_code
@@ -2964,7 +2910,7 @@ def create_registration(data: RegistrationCreate, request: Request, db: Session 
 def delete_registration(reg_id: int, request: Request, db: Session = Depends(get_db)):
     role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
-    _check_closure(db, pin)
+    _check_closure(db, pin, role=role)
     reg = db.get(SwimResult, reg_id)
     if not reg:
         raise HTTPException(404)
@@ -3174,7 +3120,7 @@ def list_historical_meets(db: Session = Depends(get_db)):
     return result
 
 
-@router.delete("/admin/historical-meets/{meet_id}", dependencies=[Depends(require_admin)])
+@router.delete("/admin/historical-meets/{meet_id}", dependencies=[Depends(require_admin_reauth)])
 def delete_historical_meet(meet_id: int, db: Session = Depends(get_db)):
     """Delete a historical meet and all its results."""
     from ..models_team import Meet, Result, MemberMeet, Event
@@ -3475,13 +3421,6 @@ def reopen_meet_registration(meetsid: int, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
-@router.post("/admin/change-pin", dependencies=[Depends(require_admin)])
-def change_admin_pin(data: PinChange, db: Session = Depends(get_db)):
-    _set_config(db, "admin_pin", data.pin)
-    db.commit()
-    return {"ok": True}
-
-
 # ---------------------------------------------------------------------------
 # Gemini API Keys
 # ---------------------------------------------------------------------------
@@ -3499,7 +3438,7 @@ def get_gemini_keys(db: Session = Depends(get_db)):
     }
 
 
-@router.post("/admin/gemini-keys", dependencies=[Depends(require_admin)])
+@router.post("/admin/gemini-keys", dependencies=[Depends(require_admin_reauth)])
 def set_gemini_keys(data: dict, db: Session = Depends(get_db)):
     """Set Gemini API keys. Pass null to keep existing value."""
     free_key = data.get("freeKey")
@@ -3772,7 +3711,7 @@ def export_meet_lxf(request: Request, db: Session = Depends(get_db)):
 @router.get("/export/registrations-lxf", dependencies=[Depends(require_organizer_or_admin)])
 def export_registrations_lxf(request: Request, db: Session = Depends(get_db)):
     """Download registrations as a Lenex .lxf (entries file for import into meet-app)."""
-    role, _ = _resolve_role(request.headers.get("X-Club-Pin", ""), db)
+    role, _ = resolve_request_role(request, db)
     data = generate_lxf(db, meetsid=resolve_meetsid(request, db), include_paid_gemini=(role == "admin"))
     return Response(
         content=data,
@@ -3785,9 +3724,13 @@ def export_registrations_lxf(request: Request, db: Session = Depends(get_db)):
 # Database backup / restore (SQLite backup API)
 # ---------------------------------------------------------------------------
 
-@router.post("/admin/restore-db", dependencies=[Depends(require_admin)])
-async def restore_db(file: UploadFile = File(...)):
-    """Restore database from a SQLite .db backup file."""
+@router.post("/admin/restore-db", dependencies=[Depends(require_admin_reauth)])
+async def restore_db(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Restore database from a SQLite .db backup file.
+
+    Preserves current admin credentials, passkeys, recovery codes, and active
+    admin sessions so restoring an older backup never locks the admin out.
+    """
     content = await file.read()
     if len(content) > 50 * 1024 * 1024:
         raise HTTPException(413, "File too large (max 50MB)")
@@ -3800,6 +3743,9 @@ async def restore_db(file: UploadFile = File(...)):
     # Validate that the uploaded file is a valid SQLite database
     if not content[:16].startswith(b"SQLite format 3"):
         raise HTTPException(400, "Invalid SQLite database file")
+
+    auth_snap = snapshot_admin_auth(db)
+    db.close()
 
     # Write uploaded file to a temp path securely
     fd, tmp_name = tempfile.mkstemp(suffix=".db")
@@ -3834,7 +3780,15 @@ async def restore_db(file: UploadFile = File(...)):
         if tmp_path.exists():
             tmp_path.unlink()
 
-    return {"ok": True, "filename": file.filename, "migrations_applied": _upgrade_restored_schema()}
+    ran = _upgrade_restored_schema()
+    from ..database import SessionLocal
+    db_after = SessionLocal()
+    try:
+        restore_admin_auth(db_after, auth_snap)
+    finally:
+        db_after.close()
+
+    return {"ok": True, "filename": file.filename, "migrations_applied": ran}
 
 
 def _upgrade_restored_schema() -> list[str]:
@@ -3934,7 +3888,7 @@ def download_backup(filename: str):
     )
 
 
-@router.delete("/admin/backups/{filename}", dependencies=[Depends(require_admin)])
+@router.delete("/admin/backups/{filename}", dependencies=[Depends(require_admin_reauth)])
 def delete_backup(filename: str):
     """Delete a specific backup file."""
     filepath = _safe_backup_path(filename)
@@ -4005,8 +3959,7 @@ async def import_results_lxf(request: Request, file: UploadFile = File(...), for
     from ..lxf_to_team import import_lxf_as_meet
     from ..models_live import LiveResult, LiveSplit, LiveStartlist, LiveEvent
 
-    pin = request.headers.get("X-Club-Pin", "")
-    role, _ = _resolve_role(pin, db)
+    role, _ = resolve_request_role(request, db)
 
     # Only the closing path (organizer/admin) can wipe the wrong meet.
     if role in ("organizer", "admin") and not force_meet:
@@ -4077,8 +4030,7 @@ def close_meet_without_results(request: Request, db: Session = Depends(get_db)):
     if meetsid is None:
         raise HTTPException(400, "No meet is currently open to close")
     meet_name = _get_meet_config(db, meetsid, "meet_name") or ""
-    pin = request.headers.get("X-Club-Pin", "")
-    role, _ = _resolve_role(pin, db)
+    role, _ = resolve_request_role(request, db)
     # Coaches' entry times become their stored best times before the reset
     # deletes the registrations (no results to compare against here).
     capture_coach_best_times(db, meetsid, _BEST_TIME_MAX_AGE_MONTHS)
@@ -4714,7 +4666,7 @@ def create_relay_team(data: RelayTeamCreate, request: Request, db: Session = Dep
 
     role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
-    _check_closure(db, pin)
+    _check_closure(db, pin, role=role)
 
     # Determine target club
     if role == "coach":
@@ -4806,7 +4758,7 @@ def delete_relay_team(team_id: int, request: Request, db: Session = Depends(get_
 
     role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
-    _check_closure(db, pin)
+    _check_closure(db, pin, role=role)
 
     relay = db.get(Relay, team_id)
     if not relay:
@@ -4835,7 +4787,7 @@ def set_relay_team_member(
 
     role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
-    _check_closure(db, pin)
+    _check_closure(db, pin, role=role)
 
     relay = db.get(Relay, team_id)
     if not relay:
@@ -5033,7 +4985,7 @@ def set_relay_team_name(
 
     role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
-    _check_closure(db, pin)
+    _check_closure(db, pin, role=role)
 
     relay = db.get(Relay, team_id)
     if not relay:
@@ -5056,7 +5008,7 @@ def _owned_relay(team_id: int, request: Request, db: Session):
 
     role, caller_club = require_authenticated(request, db)
     pin = request.headers.get("X-Club-Pin", "")
-    _check_closure(db, pin)
+    _check_closure(db, pin, role=role)
     relay = db.get(Relay, team_id)
     if not relay:
         raise HTTPException(404, "Relay team not found")

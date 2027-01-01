@@ -33,6 +33,7 @@ from . import models_live  # noqa: F401 — register Live results tables with Ba
 from . import models_serc  # noqa: F401 — register SERC tables with Base.metadata
 from .events import load_events
 from .routers.api import router
+from .routers.admin_auth import router as admin_auth_router
 from .routers.live import router as live_router
 from .routers.results import router as results_router
 from .routers.push_notifications import router as push_router
@@ -40,6 +41,7 @@ from .routers.serc import router as serc_router
 from .routers.serc_print import router as serc_print_router
 from .routers.entries_print import router as entries_print_router
 from .routers.records import router as records_router
+from .auth import client_ip, ensure_admin_bootstrap, resolve_request_role
 
 app = FastAPI(title="Meet Manager", docs_url=None, redoc_url=None)
 
@@ -47,6 +49,7 @@ _cors_origin = os.environ.get("APP_BASE_URL", "http://localhost:8001")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[_cors_origin],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -65,39 +68,31 @@ _audit.propagate = False
 @app.middleware("http")
 async def audit_middleware(request: Request, call_next):
     response = await call_next(request)
-    if request.method in ("POST", "PUT", "DELETE"):
-        ip = request.client.host if request.client else "?"
+    if request.method in ("POST", "PUT", "DELETE", "PATCH"):
+        ip = client_ip(request)
         path = request.url.path
-        if path == "/api/auth":
+        if path == "/api/auth" or path.startswith("/api/admin/auth/") or path.startswith("/api/admin/passkeys/login/") or path.startswith("/api/admin/passkeys/reauth/"):
             pass  # handled in the endpoint itself
         elif response.status_code < 400:
-            pin = request.headers.get("X-Club-Pin", "")
-            user = _identify_user(pin)
+            user = _identify_request_user(request)
             _audit.info(f"[{user}] {request.method} {path}  (ip={ip})")
     return response
 
 
-def _identify_user(pin: str) -> str:
-    if not pin:
-        return "anonymous"
+def _identify_request_user(request: Request) -> str:
     db = SessionLocal()
     try:
-        import hmac
-        admin_pin_cfg = db.get(BsGlobal, "admin_pin")
-        admin_pin = admin_pin_cfg.data if admin_pin_cfg else os.environ.get("ADMIN_PIN", "000000")
-        if hmac.compare_digest(pin, admin_pin):
+        role, club_id = resolve_request_role(request, db)
+        if role == "admin":
             return "admin"
-        club = db.query(TeamClub).filter(TeamClub.pin == pin).first()
-        if not club:
-            return "unknown"
-        meetsid = get_active_meetsid(db)
-        org_cfg = _get_meet_config(db, meetsid, "organizer_club_id")
-        if org_cfg and org_cfg == str(club.clubsid):
-            return f"organizer/{club.name}"
-        return f"coach/{club.name}"
+        if role in ("organizer", "coach") and club_id is not None:
+            club = db.get(TeamClub, club_id)
+            return f"{role}/{club.name}" if club else role
+        return "anonymous" if not request.headers.get("X-Club-Pin") else "unknown"
     finally:
         db.close()
 
+app.include_router(admin_auth_router)
 app.include_router(router)
 app.include_router(live_router)
 app.include_router(results_router)
@@ -127,6 +122,13 @@ async def startup():
             conn.commit()
 
     Base.metadata.create_all(bind=engine)
+
+    # Seed admin password once from ADMIN_PASSWORD, or emit a one-time setup token
+    db_boot = SessionLocal()
+    try:
+        ensure_admin_bootstrap(db_boot)
+    finally:
+        db_boot.close()
 
     # Load events from pool template if events table is empty
     template_path = Path(os.environ.get("MEET_TEMPLATE_POOL",

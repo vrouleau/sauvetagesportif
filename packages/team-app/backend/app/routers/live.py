@@ -62,10 +62,9 @@ def require_live_secret(request: Request, db: Session = Depends(get_db)):
 
 
 def _require_organizer_or_admin(request: Request, db: Session = Depends(get_db)):
-    """Reuse the same PIN-based auth as the main API."""
-    from .api import _resolve_role, _get_admin_pin
-    pin = request.headers.get("X-Club-Pin", "")
-    role, _ = _resolve_role(pin, db)
+    """Reuse the centralized auth resolver (admin cookie or organizer PIN)."""
+    from ..auth import resolve_request_role
+    role, _ = resolve_request_role(request, db)
     if role not in ("admin", "organizer"):
         raise HTTPException(403, "Organizer or admin access required")
 

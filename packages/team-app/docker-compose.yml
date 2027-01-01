@@ -7,7 +7,14 @@ services:
       context: ../..
       dockerfile: packages/team-app/backend/Dockerfile
     environment:
-      ADMIN_PIN: "${ADMIN_PIN:-314159}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      ADMIN_SESSION_TTL_HOURS: "${ADMIN_SESSION_TTL_HOURS:-12}"
+      ADMIN_SESSION_IDLE_HOURS: "${ADMIN_SESSION_IDLE_HOURS:-2}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-}"
+      TRUST_PROXY_HEADERS: "${TRUST_PROXY_HEADERS:-false}"
+      WEBAUTHN_RP_ID: "${WEBAUTHN_RP_ID:-}"
+      WEBAUTHN_ORIGIN: "${WEBAUTHN_ORIGIN:-}"
+      WEBAUTHN_RP_NAME: "${WEBAUTHN_RP_NAME:-SauvetageTeam}"
       RESEND_API_KEY: "${RESEND_API_KEY:-}"
       RESEND_FROM_EMAIL: "${RESEND_FROM_EMAIL:-noreply@example.com}"
       APP_BASE_URL: "${APP_BASE_URL:-http://localhost:8001}"
