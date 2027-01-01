@@ -29,12 +29,7 @@ from __future__ import annotations
 import pytest
 import requests
 
-from conftest import BASE_URL, ADMIN_PIN
-
-
-@pytest.fixture(scope="module")
-def admin_headers():
-    return {"X-Club-Pin": ADMIN_PIN}
+from conftest import BASE_URL
 
 
 @pytest.fixture(scope="module")

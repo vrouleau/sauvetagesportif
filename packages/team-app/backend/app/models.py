@@ -28,7 +28,7 @@ from datetime import datetime
 from sqlalchemy import (
     Column, Integer, SmallInteger, String, Text, Date, DateTime,
     Float, ForeignKey, ForeignKeyConstraint, PrimaryKeyConstraint,
-    Boolean, UniqueConstraint,
+    Boolean, UniqueConstraint, LargeBinary,
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
 
