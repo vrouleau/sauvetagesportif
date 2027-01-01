@@ -23,6 +23,7 @@ import io
 import json
 import zipfile
 import xml.etree.ElementTree as ET
+from defusedxml.ElementTree import fromstring as _safe_fromstring
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -333,26 +334,44 @@ def delete_record(recordid: int, db: Session = Depends(get_db)):
 async def import_records_lxf(file: UploadFile = File(...), db: Session = Depends(get_db)):
     """Import <RECORDLISTS> from an uploaded .lxf or .lef XML file."""
     raw = await file.read()
+    if len(raw) > 25 * 1024 * 1024:
+        raise HTTPException(413, "File too large (max 25MB)")
     xml_bytes: bytes | None = None
     if raw[:2] == b"PK":
-        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-            for name in zf.namelist():
-                if name.lower().endswith(".lef") or name.lower().endswith(".xml"):
-                    xml_bytes = zf.read(name)
-                    break
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                for info in zf.infolist():
+                    name = info.filename
+                    if name.lower().endswith(".lef") or name.lower().endswith(".xml"):
+                        if info.file_size > 50 * 1024 * 1024:
+                            raise HTTPException(413, "Uncompressed XML too large (max 50MB)")
+                        xml_bytes = zf.read(name)
+                        break
+        except zipfile.BadZipFile as exc:
+            raise HTTPException(400, f"Invalid ZIP archive: {exc}")
     else:
         xml_bytes = raw
     if not xml_bytes:
         raise HTTPException(400, "No LENEX XML found in uploaded file")
 
     try:
-        root = ET.fromstring(xml_bytes)
+        root = _safe_fromstring(xml_bytes)
     except ET.ParseError as exc:
         raise HTTPException(400, f"Invalid XML: {exc}")
+    except Exception as exc:
+        raise HTTPException(400, f"Unsafe or invalid XML: {exc}")
 
     rls_elem = root.find("RECORDLISTS")
     if rls_elem is None:
         return {"lists_created": 0, "records_created": 0}
+
+    def _safe_int(val: str | None, default: int | None = None) -> int | None:
+        if val in (None, "", "-1"):
+            return default
+        try:
+            return int(val)
+        except ValueError:
+            return default
 
     styles_by_id = {s.swimstyleid: s for s in db.query(SwimStyle).all()}
     styles_by_key = {
@@ -375,11 +394,11 @@ async def import_records_lxf(file: UploadFile = File(...), db: Session = Depends
         rl_code = (rl_el.get("code") or rl_name[:8]).strip()
         rl_type = (rl_el.get("type") or "CR").strip()
         rl_gender = LENEX_GENDER.get((rl_el.get("gender") or "M").upper(), 1)
-        updatemode = int(rl_el.get("updatemode") or 1)
+        updatemode = _safe_int(rl_el.get("updatemode"), 1) or 1
 
         ag_el = rl_el.find("AGEGROUP")
-        agemin = int(ag_el.get("agemin")) if ag_el is not None and ag_el.get("agemin") not in (None, "", "-1") else None
-        agemax = int(ag_el.get("agemax")) if ag_el is not None and ag_el.get("agemax") not in (None, "", "-1") else None
+        agemin = _safe_int(ag_el.get("agemin")) if ag_el is not None else None
+        agemax = _safe_int(ag_el.get("agemax")) if ag_el is not None else None
         ag_name = ag_el.get("name") if ag_el is not None else None
 
         key = (rl_name, course)
@@ -415,8 +434,8 @@ async def import_records_lxf(file: UploadFile = File(...), db: Session = Depends
                 if cand and cand.swimstyleid < 600:
                     style = cand
             if not style:
-                dist = int(ss_el.get("distance") or 0)
-                rc = int(ss_el.get("relaycount") or 1)
+                dist = _safe_int(ss_el.get("distance"), 0) or 0
+                rc = _safe_int(ss_el.get("relaycount"), 1) or 1
                 st = stroke_map.get((ss_el.get("stroke") or "FREE").upper(), 1)
                 style = styles_by_key.get((dist, rc, st))
             if not style:

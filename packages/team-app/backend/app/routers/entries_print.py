@@ -364,9 +364,10 @@ def print_entries(request: Request, lang: str = Query("fr"),
     """
     if section not in SECTIONS:
         raise HTTPException(400, f"section must be one of {', '.join(SECTIONS)}")
+    lang = "en" if lang == "en" else "fr"
     role, caller_club = _resolve_role(request.headers.get("X-Club-Pin", ""), db)
     if role == "none":
-        raise HTTPException(403, "Authentication required")
+        raise HTTPException(401, "Authentication required")
     club_id = caller_club if role == "coach" else None
     return HTMLResponse(build_entries_html(db, resolve_meetsid(request, db), lang,
                                            club_id=club_id, section=section))

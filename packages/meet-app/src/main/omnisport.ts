@@ -776,7 +776,10 @@ export class OmnisportBridge {
       for (const batch of batches) {
         const status = await this.sendAndWaitAck('1', 206, batch)
         if (status !== '00') {
-          return { ok: false, error: status === 'TIMEOUT' ? 'TIMEOUT' : 'BUSY' }
+          return {
+            ok: false,
+            error: status === 'TIMEOUT' ? 'TIMEOUT' : status === 'ABORT' ? 'ABORT' : 'BUSY',
+          }
         }
       }
       return { ok: true }

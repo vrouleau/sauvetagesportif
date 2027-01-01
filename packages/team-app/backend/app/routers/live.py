@@ -51,9 +51,10 @@ router = APIRouter(prefix="/api/live")
 
 def require_live_secret(request: Request, db: Session = Depends(get_db)):
     """Validate X-Live-Secret header and ensure live mode is active."""
+    import hmac
     secret = request.headers.get("X-Live-Secret", "")
     cfg = db.get(BsGlobal, "LIVE_PUSH_SECRET")
-    if not cfg or not cfg.data or secret != cfg.data:
+    if not cfg or not cfg.data or not hmac.compare_digest(secret, cfg.data):
         raise HTTPException(401, "Invalid live secret")
     enabled = db.get(BsGlobal, "LIVE_ENABLED")
     if not enabled or enabled.data != "T":
@@ -72,21 +73,38 @@ def _require_organizer_or_admin(request: Request, db: Session = Depends(get_db))
 # ── WebSocket connection manager ──────────────────────────────────────────────
 
 class ConnectionManager:
-    def __init__(self, max_connections: int = 500):
+    def __init__(self, max_connections: int = 500, max_per_ip: int = 10):
         self.active: list[WebSocket] = []
+        self._ip_counts: dict[str, int] = {}
         self.max_connections = max_connections
+        self.max_per_ip = max_per_ip
+
+    def _client_ip(self, ws: WebSocket) -> str:
+        return ws.client.host if ws.client else ""
 
     async def connect(self, ws: WebSocket) -> bool:
         if len(self.active) >= self.max_connections:
             await ws.close(code=1013)  # Try Again Later
             return False
+        ip = self._client_ip(ws)
+        if ip and self._ip_counts.get(ip, 0) >= self.max_per_ip:
+            await ws.close(code=1013)
+            return False
         await ws.accept()
         self.active.append(ws)
+        if ip:
+            self._ip_counts[ip] = self._ip_counts.get(ip, 0) + 1
         return True
 
     def disconnect(self, ws: WebSocket):
         if ws in self.active:
             self.active.remove(ws)
+            ip = self._client_ip(ws)
+            if ip and ip in self._ip_counts:
+                if self._ip_counts[ip] <= 1:
+                    del self._ip_counts[ip]
+                else:
+                    self._ip_counts[ip] -= 1
 
     async def broadcast(self, message: dict):
         dead: list[WebSocket] = []
@@ -96,8 +114,7 @@ class ConnectionManager:
             except Exception:
                 dead.append(ws)
         for ws in dead:
-            if ws in self.active:
-                self.active.remove(ws)
+            self.disconnect(ws)
 
     @property
     def count(self) -> int:
@@ -105,7 +122,8 @@ class ConnectionManager:
 
 
 manager = ConnectionManager(
-    max_connections=int(os.environ.get("LIVE_WS_MAX", "500"))
+    max_connections=int(os.environ.get("LIVE_WS_MAX", "500")),
+    max_per_ip=int(os.environ.get("LIVE_WS_MAX_PER_IP", "10")),
 )
 
 

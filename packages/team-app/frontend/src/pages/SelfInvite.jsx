@@ -115,8 +115,8 @@ export default function SelfInvite() {
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
         const detail = data.detail || ''
-        if (detail.startsWith('email_mismatch|')) {
-          const orgEmail = detail.split('|')[1] || ''
+        if (detail === 'email_mismatch' || detail.startsWith('email_mismatch|')) {
+          const orgEmail = detail.includes('|') ? detail.split('|')[1] || '' : ''
           setOrganizerEmail(orgEmail)
           setError(t.self_invite_email_mismatch)
         } else {

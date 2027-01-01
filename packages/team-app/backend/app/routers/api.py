@@ -409,11 +409,16 @@ _RATE_WINDOW = 60
 
 def _check_rate_limit(ip: str):
     now = _time.time()
-    attempts = _auth_attempts[ip]
-    _auth_attempts[ip] = [t for t in attempts if now - t < _RATE_WINDOW]
-    if len(_auth_attempts[ip]) >= _RATE_LIMIT:
+    cutoff = now - _RATE_WINDOW
+    # Prune stale entries so inactive IPs don't grow the dict unboundedly
+    for stale_ip in [k for k, v in _auth_attempts.items() if not v or v[-1] < cutoff]:
+        del _auth_attempts[stale_ip]
+    attempts = [t for t in _auth_attempts.get(ip, []) if t >= cutoff]
+    if len(attempts) >= _RATE_LIMIT:
+        _auth_attempts[ip] = attempts
         raise HTTPException(429, "Too many attempts. Try again later.")
-    _auth_attempts[ip].append(now)
+    attempts.append(now)
+    _auth_attempts[ip] = attempts
 
 
 def _reset_rate_limits():
@@ -534,6 +539,8 @@ def auth(data: dict, request: Request, db: Session = Depends(get_db)):
     ip = request.client.host if request.client else "?"
     _check_rate_limit(ip)
     pin = data.get("pin", "")
+    if not isinstance(pin, str):
+        raise HTTPException(401, "Invalid PIN")
     admin_pin = _get_admin_pin(db)
     open_meets = (
         db.query(TeamMeet)
@@ -542,7 +549,7 @@ def auth(data: dict, request: Request, db: Session = Depends(get_db)):
         .all()
     )
 
-    if pin == admin_pin:
+    if hmac.compare_digest(pin, admin_pin):
         _audit.info(f"[admin] LOGIN  (ip={ip})")
         return {
             "role": "admin", "club_id": None, "club_name": "Admin",
@@ -1119,7 +1126,7 @@ def set_meet_config(entries: dict, request: Request, db: Session = Depends(get_d
         elif key == "DEADLINE" and value:
             # Convert YYYYMMDDHHMMSSMMM → YYYY-MM-DD
             raw = value
-            if len(raw) >= 8:
+            if len(raw) >= 8 and raw[:8].isdigit():
                 _set_closure_date(db, f"{raw[:4]}-{raw[4:6]}-{raw[6:8]}", meetsid=meetsid)
             else:
                 _set_closure_date(db, "", meetsid=meetsid)
@@ -1295,11 +1302,18 @@ def create_club(data: ClubCreate, db: Session = Depends(get_db)):
 
 @router.delete("/clubs/{club_id}", dependencies=[Depends(require_admin)])
 def delete_club(club_id: int, db: Session = Depends(get_db)):
+    from ..models_team import RelayPos
     if not db.query(TeamClub.clubsid).filter(TeamClub.clubsid == club_id).first():
         raise HTTPException(404)
     athlete_ids = [aid for (aid,) in db.query(Member.membersid).filter(Member.clubsid == club_id).all()]
     if athlete_ids:
+        db.query(RelayPos).filter(RelayPos.membersid.in_(athlete_ids)).update(
+            {RelayPos.membersid: None}, synchronize_session=False
+        )
         db.query(SwimResult).filter(SwimResult.athleteid.in_(athlete_ids)).delete(synchronize_session=False)
+    org_cfg = db.get(BsGlobal, "organizer_club_id")
+    if org_cfg and org_cfg.data == str(club_id):
+        org_cfg.data = ""
     db.query(Member).filter(Member.clubsid == club_id).delete(synchronize_session=False)
     db.query(SecretLink).filter(SecretLink.club_id == club_id).delete(synchronize_session=False)
     db.query(TeamClub).filter(TeamClub.clubsid == club_id).delete(synchronize_session=False)
@@ -1507,15 +1521,9 @@ def self_invite(data: dict, request: Request, db: Session = Depends(get_db)):
     if club.email:
         # Club has a configured email — validate it matches
         if email != club.email.strip().lower():
-            org_cfg = _get_organizer_club_id(db)
-            org_email = ""
-            if org_cfg:
-                org_club = db.get(TeamClub, int(org_cfg))
-                if org_club:
-                    org_email = org_club.email or ""
-            raise HTTPException(403, f"email_mismatch|{org_email}")
+            raise HTTPException(403, "email_mismatch")
     else:
-        # Club has no email configured — save the provided one
+        # Club has no email configured — save the provided one (by design)
         club.email = email
         db.commit()
 
@@ -1631,6 +1639,8 @@ def create_athlete(data: AthleteCreate, request: Request, db: Session = Depends(
     _check_closure(db, pin)
     if role == "coach" and data.club_id != caller_club:
         raise HTTPException(403, "Cannot create athletes in another club")
+    if not db.get(TeamClub, data.club_id):
+        raise HTTPException(404, "Club not found")
     from datetime import date as d
     if not data.force:
         from ..athlete_dupes import find_similar_members
@@ -1707,10 +1717,10 @@ def move_athlete_club(athlete_id: int, request: Request, body: dict = Body(defau
     live relay team, and — for a coach — while they have entries in the open
     meet (those would silently leave the old club's invoice and entries)."""
     pin = request.headers.get("X-Club-Pin", "")
-    _check_closure(db, pin)
     role, caller_club = _resolve_role(pin, db)
     if role == "none":
         raise HTTPException(401, "Authentication required")
+    _check_closure(db, pin)
     member = db.get(Member, athlete_id)
     if not member:
         raise HTTPException(404)
@@ -3035,7 +3045,8 @@ async def upload_entries(request: Request, file: UploadFile = File(...), force: 
     from ..meet_parser import parse_meet_lxf
     try:
         events_meet = parse_meet_lxf(content)
-    except Exception:
+    except Exception as exc:
+        _audit.warning(f"upload_entries: parse_meet_lxf failed: {exc}")
         events_meet = None
 
     needs_reload = False
@@ -3519,7 +3530,9 @@ def invoices_pdf_zip(data: dict, request: Request, db: Session = Depends(get_db)
     if not club_ids:
         raise HTTPException(400, "No clubs selected")
 
+    import re as _re
     buf = BytesIO()
+    written = 0
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for cid in club_ids:
             try:
@@ -3527,11 +3540,13 @@ def invoices_pdf_zip(data: dict, request: Request, db: Session = Depends(get_db)
             except ValueError:
                 continue
             club = db.get(TeamClub, cid)
-            name = club.name.replace(" ", "_") if club else f"club_{cid}"
+            raw_name = club.name if club else f"club_{cid}"
+            name = _re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name).strip("_") or f"club_{cid}"
             total = items_total_cents(_club_line_items(db, club, meet_fees, meetsid=meetsid, lang=lang))
             zf.writestr(f"invoice_{invoice_number(db, cid, meetsid, total)}_{name}.pdf", pdf)
+            written += 1
 
-    if buf.tell() == 0:
+    if written == 0:
         raise HTTPException(400, "No billable clubs in selection")
     buf.seek(0)
     return Response(content=buf.getvalue(), media_type="application/zip",
@@ -3693,7 +3708,10 @@ def notify_organizer_invoices_sent(data: dict, request: Request, db: Session = D
     from ..emailing import build_organizer_invoice_summary, send_email
 
     lang = (data or {}).get("lang", "fr")
-    club_ids = [int(c) for c in (data or {}).get("club_ids", [])]
+    try:
+        club_ids = [int(c) for c in (data or {}).get("club_ids", [])]
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Invalid club_ids")
     meetsid = resolve_meetsid(request, db)
     if not club_ids or not meetsid:
         raise HTTPException(400, "No clubs")
@@ -3783,13 +3801,19 @@ async def restore_db(file: UploadFile = File(...)):
     if not content[:16].startswith(b"SQLite format 3"):
         raise HTTPException(400, "Invalid SQLite database file")
 
-    # Write uploaded file to a temp path
-    tmp_path = Path(tempfile.mktemp(suffix=".db"))
-    tmp_path.write_bytes(content)
-
+    # Write uploaded file to a temp path securely
+    fd, tmp_name = tempfile.mkstemp(suffix=".db")
+    tmp_path = Path(tmp_name)
+    src_conn = None
+    raw_conn = None
     try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(content)
         # Open the source (uploaded backup) using raw sqlite3
         src_conn = _sqlite3.connect(str(tmp_path))
+        check = src_conn.execute("PRAGMA integrity_check").fetchone()
+        if not check or check[0] != "ok":
+            raise HTTPException(400, "Uploaded SQLite database failed integrity check")
 
         # Get a raw connection to the LIVE database through SQLAlchemy's pool
         from ..database import engine
@@ -3798,9 +3822,15 @@ async def restore_db(file: UploadFile = File(...)):
 
         # Use SQLite backup API: copies source into destination (overwrites all data)
         src_conn.backup(dst_conn)
-        src_conn.close()
-        raw_conn.close()
+    except HTTPException:
+        raise
+    except _sqlite3.Error as exc:
+        raise HTTPException(400, f"Invalid SQLite database file: {exc}")
     finally:
+        if src_conn is not None:
+            src_conn.close()
+        if raw_conn is not None:
+            raw_conn.close()
         if tmp_path.exists():
             tmp_path.unlink()
 
@@ -3871,35 +3901,47 @@ def create_backup_now():
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")
     filename = f"manual-{timestamp}.db"
+    suffix = 1
+    while (BACKUP_DIR / filename).exists():
+        filename = f"manual-{timestamp}-{suffix}.db"
+        suffix += 1
     content = sqlite_snapshot_bytes()
     (BACKUP_DIR / filename).write_bytes(content)
     return {"filename": filename, "size_bytes": len(content)}
 
 
+def _safe_backup_path(filename: str) -> Path:
+    safe_name = Path(filename).name
+    if not safe_name.endswith(".db"):
+        raise HTTPException(404, "Backup not found")
+    base = BACKUP_DIR.resolve()
+    filepath = (BACKUP_DIR / safe_name).resolve()
+    if not filepath.is_relative_to(base):
+        raise HTTPException(404, "Backup not found")
+    return filepath
+
+
 @router.get("/admin/backups/{filename}", dependencies=[Depends(require_admin)])
 def download_backup(filename: str):
     """Download a specific backup file."""
-    # Sanitize filename to prevent path traversal
-    safe_name = Path(filename).name
-    filepath = BACKUP_DIR / safe_name
+    filepath = _safe_backup_path(filename)
     if not filepath.exists() or not filepath.is_file():
         raise HTTPException(404, "Backup not found")
     return Response(
         content=filepath.read_bytes(),
         media_type="application/octet-stream",
-        headers={"Content-Disposition": f"attachment; filename={safe_name}"},
+        headers={"Content-Disposition": f'attachment; filename="{filepath.name}"'},
     )
 
 
 @router.delete("/admin/backups/{filename}", dependencies=[Depends(require_admin)])
 def delete_backup(filename: str):
     """Delete a specific backup file."""
-    safe_name = Path(filename).name
-    filepath = BACKUP_DIR / safe_name
-    if not filepath.exists():
+    filepath = _safe_backup_path(filename)
+    if not filepath.exists() or not filepath.is_file():
         raise HTTPException(404, "Backup not found")
     filepath.unlink()
-    return {"deleted": safe_name}
+    return {"deleted": filepath.name}
 
 
 @router.post("/import-results-lxf", dependencies=[Depends(require_organizer_or_admin)])
@@ -3980,18 +4022,6 @@ async def import_results_lxf(request: Request, file: UploadFile = File(...), for
                 ),
             })
 
-    # LXF import is authoritative — clear any live results if present
-    db.query(LiveSplit).delete()
-    db.query(LiveResult).delete()
-    db.query(LiveStartlist).delete()
-    db.query(LiveEvent).delete()
-    # Clear live mode keys
-    for key in ("LIVE_PUSH_SECRET", "LIVE_ENABLED", "LIVE_LAST_PUSH"):
-        cfg = db.get(BsGlobal, key)
-        if cfg:
-            db.delete(cfg)
-    db.flush()
-
     # Coaches' entry times become their stored best times — captured before the
     # results are imported (so "unchanged default" is judged against the best
     # time the coach saw) and before the reset below deletes the registrations.
@@ -4011,15 +4041,23 @@ async def import_results_lxf(request: Request, file: UploadFile = File(...), for
             "styles": counts["new_swimstyles"],
         })
 
+    # LXF import succeeded — clear live results/keys before committing reset
+    db.query(LiveSplit).delete()
+    db.query(LiveResult).delete()
+    db.query(LiveStartlist).delete()
+    db.query(LiveEvent).delete()
+    for key in ("LIVE_PUSH_SECRET", "LIVE_ENABLED", "LIVE_LAST_PUSH"):
+        cfg = db.get(BsGlobal, key)
+        if cfg:
+            db.delete(cfg)
+
     did_reset = False
     if role in ("organizer", "admin"):
         _reset_for_next_meet(db, target_meetsid)
-        # Admin stays connected — restore organizer_club_id clearing only for organizer
-        if role == "admin":
-            # Admin doesn't lose their session; no organizer role to clear
-            pass
         db.commit()
         did_reset = True
+    else:
+        db.commit()
 
     return {"ok": True, **counts, "filename": file.filename, "reset": did_reset, "role": role}
 

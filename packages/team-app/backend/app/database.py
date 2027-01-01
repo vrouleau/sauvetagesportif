@@ -64,14 +64,24 @@ def sqlite_snapshot_bytes(db_path: str = DB_PATH) -> bytes:
     import tempfile
     if not Path(db_path).exists():
         raise FileNotFoundError(f"Database file not found: {db_path}")
-    tmp_path = Path(tempfile.mktemp(suffix=".db"))
+    fd, tmp_name = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    src_conn = None
+    dst_conn = None
     try:
         src_conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
         dst_conn = sqlite3.connect(str(tmp_path))
         src_conn.backup(dst_conn)
         dst_conn.close()
+        dst_conn = None
         src_conn.close()
+        src_conn = None
         return tmp_path.read_bytes()
     finally:
+        if dst_conn is not None:
+            dst_conn.close()
+        if src_conn is not None:
+            src_conn.close()
         if tmp_path.exists():
             tmp_path.unlink()

@@ -70,19 +70,31 @@ const api = {
       ipcRenderer.invoke('quantum:get-status'),
     setSession: (session: { id: number; number: number; name: string } | null) =>
       ipcRenderer.invoke('quantum:set-session', session),
-    onResultsNotFound: (cb: (info: unknown) => void) =>
-      ipcRenderer.on('quantum:results-not-found', (_e, r) => cb(r)),
-    onConnected: (cb: (version: string) => void) =>
-      ipcRenderer.on('quantum:connected', (_e, v) => cb(v)),
+    onResultsNotFound: (cb: (info: unknown) => void) => {
+      const handler = (_e: unknown, r: unknown) => cb(r)
+      ipcRenderer.on('quantum:results-not-found', handler)
+      return () => { ipcRenderer.removeListener('quantum:results-not-found', handler) }
+    },
+    onConnected: (cb: (version: string) => void) => {
+      const handler = (_e: unknown, v: string) => cb(v)
+      ipcRenderer.on('quantum:connected', handler)
+      return () => { ipcRenderer.removeListener('quantum:connected', handler) }
+    },
     onDisconnected: (cb: () => void) => {
       const handler = () => cb()
       ipcRenderer.on('quantum:disconnected', handler)
       return () => { ipcRenderer.removeListener('quantum:disconnected', handler) }
     },
-    onResult: (cb: (result: unknown) => void) =>
-      ipcRenderer.on('quantum:result', (_e, r) => cb(r)),
-    onHeatStatus: (cb: (info: { eventId: string; heatId: string; status: string }) => void) =>
-      ipcRenderer.on('quantum:heat-status', (_e, info) => cb(info)),
+    onResult: (cb: (result: unknown) => void) => {
+      const handler = (_e: unknown, r: unknown) => cb(r)
+      ipcRenderer.on('quantum:result', handler)
+      return () => { ipcRenderer.removeListener('quantum:result', handler) }
+    },
+    onHeatStatus: (cb: (info: { eventId: string; heatId: string; status: string }) => void) => {
+      const handler = (_e: unknown, info: { eventId: string; heatId: string; status: string }) => cb(info)
+      ipcRenderer.on('quantum:heat-status', handler)
+      return () => { ipcRenderer.removeListener('quantum:heat-status', handler) }
+    },
     onActivity: (cb: (info: { direction: 'tx' | 'rx' }) => void) => {
       const handler = (_e: unknown, info: { direction: 'tx' | 'rx' }) => cb(info)
       ipcRenderer.on('quantum:activity', handler)

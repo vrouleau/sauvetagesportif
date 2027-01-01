@@ -140,7 +140,9 @@ export class PgBackend implements DbBackend {
     if (!this._closed) {
       this._closed = true
       this.worker.postMessage({ type: 'close' })
-      setTimeout(() => this.worker.terminate(), 1000)
+      const timer = setTimeout(() => this.worker.terminate(), 1000)
+      timer.unref?.()
+      this.worker.once('exit', () => clearTimeout(timer))
     }
   }
 

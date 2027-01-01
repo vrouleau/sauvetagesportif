@@ -45,9 +45,10 @@ async function encryptPayload(plain: Record<SecretKey, string>): Promise<{ encry
       const buf = await safeStorage.encryptStringAsync(json)
       return { encrypted: true, data: buf.toString('base64') }
     }
-  } catch {
-    // Fall through to unencrypted fallback only if OS keychain is unavailable
+  } catch (err) {
+    console.warn('[secretStore] OS keychain encryption failed; falling back to plaintext file:', err)
   }
+  console.warn('[secretStore] OS keychain encryption unavailable; storing secrets with mode 0o600')
   return { encrypted: false, data: json }
 }
 
@@ -71,7 +72,7 @@ export function persistSecrets(): Promise<void> {
       const path = getUserDataPath(SECRETS_FILE)
       if (!path) return
       const payload = await encryptPayload(snapshot)
-      writeFileSync(path, JSON.stringify(payload, null, 2), 'utf-8')
+      writeFileSync(path, JSON.stringify(payload, null, 2), { encoding: 'utf-8', mode: 0o600 })
     })
     .catch((err) => {
       console.error('[secretStore] Failed to persist secrets:', err)
