@@ -373,7 +373,7 @@ export default function Organizer() {
   return (
     <div className="flex flex-col h-full">
       {/* Toolbar */}
-      <div className="flex items-center gap-3 px-3 py-2 bg-white border-b border-gray-300 shrink-0 flex-wrap">
+      <div data-tour="org-header" className="flex items-center gap-3 px-3 py-2 bg-white border-b border-gray-300 shrink-0 flex-wrap">
         {/* Meet info compact */}
         {meetInfo?.filename && (
           <span className="text-xs text-gray-600">
@@ -402,7 +402,7 @@ export default function Organizer() {
       </div>
 
       {/* Actions bar */}
-      <div className="flex items-center gap-2 px-3 py-1.5 bg-gray-50 border-b border-gray-200 shrink-0">
+      <div data-tour="org-actions" className="flex items-center gap-2 px-3 py-1.5 bg-gray-50 border-b border-gray-200 shrink-0">
         {mode === 'invite' ? (
           <button onClick={sendSelectedInvites} disabled={!checkedCount}
             className="text-white px-3 py-1 rounded text-xs disabled:opacity-50 bg-green-600 hover:bg-green-700">
@@ -423,24 +423,26 @@ export default function Organizer() {
           </>
         )}
         <div className="w-px h-4 bg-gray-300" />
-        <button onClick={exportLxf} className="px-3 py-1 bg-green-600 text-white text-xs rounded hover:bg-green-700">{t.download_lxf}</button>
-        {/* Beach meets are closed without results: positions, not times —
-            nothing for best times (the backend refuses beach results too). */}
-        {meetInfo?.meet_type !== 'BEACH' && (
-          <>
-            <input ref={importResultsRef} type="file" accept=".lxf" className="hidden" onChange={importResults} />
-            <button
-              onClick={() => setShowImportConfirm(true)}
-              className="px-3 py-1 bg-indigo-600 text-white text-xs rounded hover:bg-indigo-700">
-              {lang === 'fr' ? 'Importer résultats' : 'Import Results'}
-            </button>
-          </>
-        )}
-        <button
-          onClick={() => setShowCloseConfirm(true)}
-          className="px-3 py-1 bg-gray-500 text-white text-xs rounded hover:bg-gray-600">
-          {lang === 'fr' ? 'Fermer sans résultats' : 'Close without results'}
-        </button>
+        <button data-tour="org-export-lxf" onClick={exportLxf} className="px-3 py-1 bg-green-600 text-white text-xs rounded hover:bg-green-700">{t.download_lxf}</button>
+        <span data-tour="org-close-meet" className="inline-flex items-center gap-2">
+          {/* Beach meets are closed without results: positions, not times —
+              nothing for best times (the backend refuses beach results too). */}
+          {meetInfo?.meet_type !== 'BEACH' && (
+            <>
+              <input ref={importResultsRef} type="file" accept=".lxf" className="hidden" onChange={importResults} />
+              <button
+                onClick={() => setShowImportConfirm(true)}
+                className="px-3 py-1 bg-indigo-600 text-white text-xs rounded hover:bg-indigo-700">
+                {lang === 'fr' ? 'Importer résultats' : 'Import Results'}
+              </button>
+            </>
+          )}
+          <button
+            onClick={() => setShowCloseConfirm(true)}
+            className="px-3 py-1 bg-gray-500 text-white text-xs rounded hover:bg-gray-600">
+            {lang === 'fr' ? 'Fermer sans résultats' : 'Close without results'}
+          </button>
+        </span>
         <div className="flex-1" />
         {msg && <span className={`text-xs max-w-xl truncate ${msgError ? 'text-red-600' : 'text-green-700'}`} title={msg}>{msg}</span>}
       </div>
@@ -449,7 +451,7 @@ export default function Organizer() {
       <LiveModeSection lang={lang} />
 
       {/* Clubs table */}
-      <div className="flex-1 overflow-auto">
+      <div data-tour="org-clubs-table" className="flex-1 overflow-auto">
         <table className="w-full text-xs border-collapse">
           <thead className="sticky top-0 bg-gray-100 z-10">
             <tr>
@@ -662,7 +664,7 @@ function LiveModeSection({ lang }) {
   if (loading) return null
 
   return (
-    <div className="px-3 py-2 bg-gray-50 border-b flex items-center gap-3 text-xs">
+    <div data-tour="org-live-mode" className="px-3 py-2 bg-gray-50 border-b flex items-center gap-3 text-xs">
       <span className="font-medium text-gray-700">
         {lang === 'fr' ? 'Mode direct' : 'Live Mode'}:
       </span>
@@ -711,7 +713,7 @@ function FeeSummary({ meetInfo, t, lang }) {
   const meetFeeEntries = Object.entries(meetFees)
 
   return (
-    <div className="border-t border-gray-300 bg-gray-50 px-3 py-2 shrink-0">
+    <div data-tour="org-fee-summary" className="border-t border-gray-300 bg-gray-50 px-3 py-2 shrink-0">
       <details className="text-xs">
         <summary className="font-medium text-gray-700 cursor-pointer">{t.fee_summary} ({currency})</summary>
         <div className="mt-2 max-h-40 overflow-y-auto font-mono text-xs bg-white border border-gray-200 rounded p-2">

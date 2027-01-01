@@ -219,7 +219,7 @@ export default function RegistrationPanel({
   return (
     <div className="flex flex-col h-full">
       {/* Category bar */}
-      <div className="px-3 py-1.5 bg-gray-50 border-b border-gray-200 flex items-center gap-3 shrink-0">
+      <div data-tour="ind-category-bar" className="px-3 py-1.5 bg-gray-50 border-b border-gray-200 flex items-center gap-3 shrink-0">
         <label className="text-xs font-medium text-gray-700">{tr.category}:</label>
         {categoryFixed ? (
           <span className="text-xs font-semibold text-gray-800">{activeCategory}</span>
@@ -254,7 +254,7 @@ export default function RegistrationPanel({
         {/* Individual Events */}
         <div className="mb-4">
           <h3 className="text-xs font-semibold text-gray-700 mb-1 uppercase tracking-wide">{tr.individualEvents}</h3>
-          <table className="w-full text-xs border-collapse border border-gray-300">
+          <table data-tour="ind-events-table" className="w-full text-xs border-collapse border border-gray-300">
             <thead>
               <tr className="bg-gray-100">
                 <th className="border border-gray-300 px-2 py-1 w-6 text-center">

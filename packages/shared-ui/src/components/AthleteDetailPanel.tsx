@@ -53,7 +53,7 @@ export default function AthleteDetailPanel({ athlete, athleteId, onSave, clubs, 
   }
 
   return (
-    <div className="px-3 py-2 bg-white border-b border-gray-300">
+    <div data-tour="ind-athlete-details" className="px-3 py-2 bg-white border-b border-gray-300">
       <div className="flex items-center gap-3 flex-wrap">
         <EditableField
           key={`${athleteId}-last_name`}

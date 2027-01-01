@@ -42,6 +42,7 @@ import SelfInvite from './pages/SelfInvite'
 import ResultsPage from './pages/ResultsPage'
 import Workflow from './pages/Workflow'
 import Footer from './Footer'
+import GuidedTour from './components/GuidedTour'
 import logoSrc from '@shared/assets/icon.png'
 
 // Wrap the shared EventsPage with its required providers
@@ -153,9 +154,36 @@ function RelayEntryPage({ role, clubId }) {
   )
 }
 
-function AuthLayout({ children, canOrganizer, canAdmin, meetName, organizerName, toggle, lang, logout, auth, setAuth, t }) {
+function AuthLayout({ children, canOrganizer, canAdmin, meetName, meetType, organizerName, toggle, lang, logout, auth, setAuth, t }) {
   const location = useLocation()
   const navigate = useNavigate()
+  const [activeTour, setActiveTour] = useState(null)
+  const defaultTourKey = canOrganizer ? 'organizer' : 'coach'
+  const [showWelcomePrompt, setShowWelcomePrompt] = useState(() => {
+    if (canAdmin) return false
+    try { return !localStorage.getItem(`tour_dismissed_${defaultTourKey}`) } catch { return false }
+  })
+
+  useEffect(() => {
+    if (canAdmin) {
+      setShowWelcomePrompt(false)
+      return
+    }
+    setShowWelcomePrompt(() => {
+      try { return !localStorage.getItem(`tour_dismissed_${defaultTourKey}`) } catch { return false }
+    })
+  }, [defaultTourKey, canAdmin])
+
+  function dismissWelcome(key) {
+    try { localStorage.setItem(`tour_dismissed_${key}`, '1') } catch {}
+    setShowWelcomePrompt(false)
+  }
+
+  function startTour(key) {
+    setShowWelcomePrompt(false)
+    setActiveTour(key)
+  }
+
   const standalone = location.pathname === '/results'
   if (standalone) return children
 
@@ -171,12 +199,12 @@ function AuthLayout({ children, canOrganizer, canAdmin, meetName, organizerName,
   }
 
   const tabs = [
-    { to: '/meet', label: t.tab_meet || 'Compétition', show: canOrganizer },
-    { to: '/invitation', label: t.tab_invitation || 'Invitation', show: canOrganizer },
-    { to: '/', label: t.tab_individual_entries || 'Individual Entries', show: true },
-    { to: '/relay-entries', label: t.tab_relay_entries || 'Relay Entries', show: true },
-    { to: '/serc', label: 'SERC', show: canOrganizer },
-    { to: '/admin', label: t.admin, show: canAdmin },
+    { to: '/meet', label: t.tab_meet || 'Compétition', show: canOrganizer, tourId: 'tab-meet' },
+    { to: '/invitation', label: t.tab_invitation || 'Invitation', show: canOrganizer, tourId: 'tab-invitation' },
+    { to: '/', label: t.tab_individual_entries || 'Individual Entries', show: true, tourId: 'tab-individual' },
+    { to: '/relay-entries', label: t.tab_relay_entries || 'Relay Entries', show: true, tourId: 'tab-relay' },
+    { to: '/serc', label: 'SERC', show: canOrganizer, tourId: 'tab-serc' },
+    { to: '/admin', label: t.admin, show: canAdmin, tourId: 'tab-admin' },
   ]
 
   return (
@@ -194,7 +222,7 @@ function AuthLayout({ children, canOrganizer, canAdmin, meetName, organizerName,
             </span>
           )}
         </span>
-        <div className="ml-auto flex items-center gap-2 pr-3">
+        <div data-tour="titlebar-controls" className="ml-auto flex items-center gap-2 pr-3">
           {auth.meets && auth.meets.length > 1 && (
             <select
               value={auth.meet_id}
@@ -230,6 +258,7 @@ function AuthLayout({ children, canOrganizer, canAdmin, meetName, organizerName,
             <Link
               key={tab.to}
               to={tab.to}
+              data-tour={tab.tourId}
               className={`px-5 h-full flex items-center text-xs font-medium border-r border-gray-600 transition-colors ${
                 active
                   ? 'bg-white text-gray-900 shadow-inner'
@@ -243,11 +272,55 @@ function AuthLayout({ children, canOrganizer, canAdmin, meetName, organizerName,
       </div>
 
       {/* Page content */}
-      <div className="flex-1 overflow-hidden">
+      <div data-tour="page-content" className="flex-1 overflow-hidden">
         {children}
       </div>
 
-      <Footer showUsage={true} />
+      {/* First-visit tour banner */}
+      {showWelcomePrompt && !activeTour && (
+        <div className="fixed bottom-12 right-4 z-40 max-w-sm bg-white border border-blue-200 rounded-lg shadow-xl p-3 flex items-start gap-3">
+          <div className="shrink-0 w-7 h-7 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-sm font-bold">
+            ?
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="text-xs font-semibold text-gray-900">
+              {lang === 'fr' ? 'Nouveau sur SauvetageTeam ?' : 'New to SauvetageTeam?'}
+            </div>
+            <p className="text-[11px] text-gray-600 mt-0.5 leading-snug">
+              {canOrganizer
+                ? (lang === 'fr'
+                    ? 'Suivez la visite guidée pour découvrir le cycle complet (épreuves, invitations, export et résultats).'
+                    : 'Take a quick guided tour of the full lifecycle (events, invites, export, and results).')
+                : (lang === 'fr'
+                    ? 'Suivez la visite guidée pour apprendre à inscrire vos athlètes et vos relais.'
+                    : 'Take a quick guided tour to learn how to register athletes and relays.')}
+            </p>
+            <div className="flex items-center gap-2 mt-2">
+              <button
+                onClick={() => startTour(defaultTourKey)}
+                className="px-2.5 py-1 bg-blue-600 text-white text-[11px] font-medium rounded hover:bg-blue-700"
+              >
+                {lang === 'fr' ? 'Démarrer la visite' : 'Start tour'}
+              </button>
+              <button
+                onClick={() => dismissWelcome(defaultTourKey)}
+                className="px-2 py-1 text-[11px] text-gray-500 hover:text-gray-700"
+              >
+                {lang === 'fr' ? 'Plus tard' : 'Not now'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <GuidedTour
+        tourKey={activeTour}
+        meetType={meetType}
+        onClose={() => setActiveTour(null)}
+        onComplete={(key) => dismissWelcome(key)}
+      />
+
+      <Footer showUsage={true} onStartTour={startTour} canPreviewCoachTour={canOrganizer} />
     </div>
   )
 }
@@ -255,6 +328,7 @@ function AuthLayout({ children, canOrganizer, canAdmin, meetName, organizerName,
 function AppInner() {
   const [auth, setAuth] = useState(null)
   const [meetName, setMeetName] = useState('')
+  const [meetType, setMeetType] = useState('POOL')
   const [organizerName, setOrganizerName] = useState('')
   const { t, lang, toggle } = useLang()
 
@@ -274,6 +348,7 @@ function AppInner() {
   function loadMeetInfo() {
     import('./api').then(m => m.default.get('/meet-info').then(r => {
       setMeetName(r.data.meet_name || '')
+      setMeetType((r.data.meet_type || 'POOL').toUpperCase())
       setOrganizerName(r.data.organizer_club_name || '')
     }).catch(() => {}))
   }
@@ -332,7 +407,7 @@ function AppInner() {
 
   return (
     <BrowserRouter>
-      <AuthLayout canOrganizer={canOrganizer} canAdmin={canAdmin} meetName={meetName} organizerName={organizerName} toggle={toggle} lang={lang} logout={logout} auth={auth} setAuth={setAuth} t={t}>
+      <AuthLayout canOrganizer={canOrganizer} canAdmin={canAdmin} meetName={meetName} meetType={meetType} organizerName={organizerName} toggle={toggle} lang={lang} logout={logout} auth={auth} setAuth={setAuth} t={t}>
         {/* Keyed on meet_id: pages like EventsPage/Organizer fetch their data
             once on mount (empty-deps useEffect) and have no reason to know
             about meet switching — remounting the whole routed subtree when

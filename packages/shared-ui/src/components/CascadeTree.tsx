@@ -152,6 +152,8 @@ export default function CascadeTree({
           <div key={club.id}>
             {/* Club node */}
             <div
+              data-tour="ind-club-row"
+              data-expanded={expanded ? 'true' : 'false'}
               className={`flex items-center h-6 px-2 cursor-pointer border-b border-gray-100 ${
                 enteredCount > 0
                   ? 'bg-green-100 text-green-900 hover:bg-green-200'
@@ -179,6 +181,8 @@ export default function CascadeTree({
                 return (
                   <div
                     key={athlete.id}
+                    data-tour="ind-athlete-row"
+                    data-selected={isSelected ? 'true' : 'false'}
                     className={`flex items-center h-6 pl-7 pr-2 cursor-pointer border-b border-gray-50 ${
                       isSelected
                         ? 'bg-blue-600 text-white'

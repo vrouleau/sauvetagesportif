@@ -683,42 +683,46 @@ export default function IndividualEntryPage({ role, clubId, refreshKey, onImport
   return (
     <div className="flex flex-col h-full overflow-hidden">
       {/* Toolbar: search + add/delete buttons + import/export */}
-      <div className="flex items-center h-7 bg-gray-100 border-b border-gray-300 px-2 gap-1 shrink-0 text-xs select-none">
+      <div data-tour="ind-toolbar" className="flex items-center h-7 bg-gray-100 border-b border-gray-300 px-2 gap-1 shrink-0 text-xs select-none">
         <input
+          data-tour="ind-search"
           type="text"
           placeholder={tr.search}
           value={state.filterText}
           onChange={e => setFilterText(e.target.value)}
           className="border border-gray-300 px-2 py-0.5 rounded text-xs w-64"
         />
-        <span className="text-gray-500 bg-white border border-gray-300 rounded px-2 py-0.5">
+        <span data-tour="ind-count" className="text-gray-500 bg-white border border-gray-300 rounded px-2 py-0.5">
           {tr.entriesCount(entriesCount)}
         </span>
-        <button
-          disabled={!selectedClubId}
-          onClick={handleAddAthleteFromToolbar}
-          className={`px-2 py-0.5 border rounded text-xs transition-colors ${
-            selectedClubId
-              ? 'border-gray-300 text-gray-700 bg-white hover:bg-gray-50'
-              : 'border-gray-200 text-gray-300 bg-white cursor-not-allowed'
-          }`}
-        >
-          {tr.addAthlete}
-        </button>
-        <button
-          disabled={!state.selectedAthleteId}
-          onClick={handleDeleteAthleteFromToolbar}
-          className={`px-2 py-0.5 border rounded text-xs transition-colors ${
-            state.selectedAthleteId
-              ? 'border-red-300 text-red-600 bg-white hover:bg-red-50'
-              : 'border-gray-200 text-gray-300 bg-white cursor-not-allowed'
-          }`}
-        >
-          {tr.delete}
-        </button>
+        <span data-tour="ind-add-delete" className="inline-flex items-center gap-1">
+          <button
+            disabled={!selectedClubId}
+            onClick={handleAddAthleteFromToolbar}
+            className={`px-2 py-0.5 border rounded text-xs transition-colors ${
+              selectedClubId
+                ? 'border-gray-300 text-gray-700 bg-white hover:bg-gray-50'
+                : 'border-gray-200 text-gray-300 bg-white cursor-not-allowed'
+            }`}
+          >
+            {tr.addAthlete}
+          </button>
+          <button
+            disabled={!state.selectedAthleteId}
+            onClick={handleDeleteAthleteFromToolbar}
+            className={`px-2 py-0.5 border rounded text-xs transition-colors ${
+              state.selectedAthleteId
+                ? 'border-red-300 text-red-600 bg-white hover:bg-red-50'
+                : 'border-gray-200 text-gray-300 bg-white cursor-not-allowed'
+            }`}
+          >
+            {tr.delete}
+          </button>
+        </span>
         <div className="flex-1" />
         {onPrint && (
           <button
+            data-tour="ind-print"
             onClick={onPrint}
             className="px-3 py-0.5 bg-gray-600 text-white text-xs rounded hover:bg-gray-700"
           >
@@ -746,47 +750,51 @@ export default function IndividualEntryPage({ role, clubId, refreshKey, onImport
       {/* Split-panel layout with draggable divider */}
       <SplitPanel
         topPanel={
-          <CascadeTree
-            clubs={state.clubs}
-            athletesByClub={filteredAthletesByClub}
-            selectedAthleteId={state.selectedAthleteId}
-            enteredAthleteIds={enteredAthleteIds}
-            filterText={debouncedFilter}
-            defaultExpanded={false}
-            onSelectAthlete={handleSelectAthlete}
-            onSelectClub={handleSelectClub}
-            onAddAthlete={handleAddAthlete}
-            onDeleteAthlete={handleDeleteAthlete}
-            role={role}
-          />
+          <div data-tour="ind-tree" className="h-full overflow-auto">
+            <CascadeTree
+              clubs={state.clubs}
+              athletesByClub={filteredAthletesByClub}
+              selectedAthleteId={state.selectedAthleteId}
+              enteredAthleteIds={enteredAthleteIds}
+              filterText={debouncedFilter}
+              defaultExpanded={false}
+              onSelectAthlete={handleSelectAthlete}
+              onSelectClub={handleSelectClub}
+              onAddAthlete={handleAddAthlete}
+              onDeleteAthlete={handleDeleteAthlete}
+              role={role}
+            />
+          </div>
         }
         bottomPanel={
-          state.selectedAthleteId && filteredRegistrationData ? (
-            <>
-              <AthleteDetailPanel
-                athlete={filteredRegistrationData.athlete}
-                athleteId={state.selectedAthleteId}
-                onSave={handleSaveAthleteField}
-                clubs={state.clubs}
-                canChangeClub={role === 'admin' || role === 'organizer'}
-                showException={!filteredRegistrationData.masters_from_category}
-              />
-              <div className="flex-1 overflow-auto">
-                <RegistrationPanel
-                  data={filteredRegistrationData}
+          <div data-tour="ind-bottom" className="flex flex-col h-full">
+            {state.selectedAthleteId && filteredRegistrationData ? (
+              <>
+                <AthleteDetailPanel
+                  athlete={filteredRegistrationData.athlete}
                   athleteId={state.selectedAthleteId}
-                  onRegister={handleRegister}
-                  onUnregister={handleUnregister}
-                  onUpdateEntryTime={handleUpdateEntryTime}
-                  onSetHC={handleSetHC}
+                  onSave={handleSaveAthleteField}
+                  clubs={state.clubs}
+                  canChangeClub={role === 'admin' || role === 'organizer'}
+                  showException={!filteredRegistrationData.masters_from_category}
                 />
+                <div className="flex-1 overflow-auto">
+                  <RegistrationPanel
+                    data={filteredRegistrationData}
+                    athleteId={state.selectedAthleteId}
+                    onRegister={handleRegister}
+                    onUnregister={handleUnregister}
+                    onUpdateEntryTime={handleUpdateEntryTime}
+                    onSetHC={handleSetHC}
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center justify-center h-full text-gray-400 text-xs italic">
+                {tr.noAthleteSelected}
               </div>
-            </>
-          ) : (
-            <div className="flex items-center justify-center h-full text-gray-400 text-xs italic">
-              {tr.noAthleteSelected}
-            </div>
-          )
+            )}
+          </div>
         }
       />
 
