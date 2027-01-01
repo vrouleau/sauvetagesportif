@@ -52,7 +52,12 @@ const api = {
   },
   async delete(path) {
     const res = await fetch(`${API}${path}`, { method: 'DELETE', headers: headers() })
-    if (!res.ok) throw new Error(`${res.status}`)
+    if (!res.ok) {
+      const err = new Error(`${res.status}`)
+      err.status = res.status
+      try { err.detail = (await res.json()).detail } catch {}
+      throw err
+    }
     return { data: await res.json() }
   },
   async put(path, body) {

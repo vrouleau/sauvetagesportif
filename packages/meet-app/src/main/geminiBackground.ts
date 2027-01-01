@@ -91,6 +91,11 @@ export function startGeminiBackground(): void {
   processLoop()
 }
 
+/** Stop the background processing loop */
+export function stopGeminiBackground(): void {
+  running = false
+}
+
 /** Enable/disable background processing */
 export function setGeminiBackgroundEnabled(value: boolean): void {
   enabled = value
@@ -151,7 +156,8 @@ async function processLoop(): Promise<void> {
         await sleep(5000)
         continue
       }
-      // Mark as recognized with empty times so we don't retry
+      // Log non-rate-limit error and mark recognized with empty times so we don't loop forever
+      console.error('[geminiBackground] OCR failed for scan', next.scanId, e)
       updateScanOcrResult(next.scanId, {
         recognizedTime1: '',
         recognizedTime2: '',

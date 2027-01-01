@@ -101,7 +101,7 @@ import { isBlankScan, findBlankSheetCandidates, findBlankSheetAlternatives, list
 import { generatePositionSheetsHtml, type PositionSheetEvent } from './positionSheets'
 import { generateMarshallingSheetsHtml, buildMarshallingEvents } from './marshallingSheets'
 import { type OcrEngine } from './ocrEngine'
-import { startGeminiBackground, setGeminiBackgroundEnabled, isGeminiBackgroundEnabled, resetGeminiAttempted, recognizeScan } from './geminiBackground'
+import { startGeminiBackground, stopGeminiBackground, setGeminiBackgroundEnabled, isGeminiBackgroundEnabled, resetGeminiAttempted, recognizeScan } from './geminiBackground'
 import { GeminiOcrEngine, getCurrentGeminiTier, loadGeminiKeys, saveGeminiKeys } from './ocrGemini'
 import {
   connectToPg, disconnectPg, getConnectionInfo, restoreSavedConnection, isPgConnected,
@@ -1656,24 +1656,14 @@ ipcMain.handle('file:import-lenex', async (event, filePath: string, lang?: strin
       }
     }
 
-    // Wipe all meet data (clubs, athletes, and event structure)
-    db.exec(`DELETE FROM relaysplit`)
-    db.exec(`DELETE FROM relayposition`)
-    db.exec(`DELETE FROM relay`)
-    db.exec(`DELETE FROM split`)
-    db.exec(`DELETE FROM swimresult`)
-    db.exec(`DELETE FROM heat`)
-    db.exec(`DELETE FROM agegroup`)
-    db.exec(`DELETE FROM swimevent`)
-    db.exec(`DELETE FROM swimsession`)
-    db.exec(`DELETE FROM swimstyle`)
-    db.exec(`DELETE FROM athlete`)
-    db.exec(`DELETE FROM club`)
-    db.exec(`DELETE FROM dsqitem`)
-    clearMeetBsglobal(db)  // keeps Splash's own keys — a shared Splash DB is refused without them
-
-    const summary = importLenex(filePath, db)
-    summary.errors.push(...validateImportedEventNumbers(db))
+    // Wipe all meet data and import atomically so a corrupt/failed import
+    // never leaves the database irreversibly wiped.
+    const summary = db.transaction(() => {
+      wipeMeetTables(db)
+      const s = importLenex(filePath, db)
+      s.errors.push(...validateImportedEventNumbers(db))
+      return s
+    })()
 
     // Seed DSQ codes if the dsqitem table is empty after import
     const dsqCount = db.prepare(`SELECT COUNT(*) AS c FROM dsqitem`).get() as { c: number }
@@ -1690,8 +1680,9 @@ ipcMain.handle('file:import-lenex', async (event, filePath: string, lang?: strin
     livePush.reload(db)
     const meetTypeRow2 = db.prepare(`SELECT data FROM bsglobal WHERE name = 'MEET_TYPE'`).get() as { data: string } | undefined
     const detectedMeetType = (meetTypeRow2?.data || 'POOL').toUpperCase()
+    const scansCleared = await flushScansForReplacedMeet(BrowserWindow.fromWebContents(event.sender))
     event.sender.send('file:meet-type-changed', detectedMeetType)
-    return { ok: true, summary, meetType: detectedMeetType }
+    return { ok: true, summary, meetType: detectedMeetType, scansCleared }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
@@ -1788,26 +1779,27 @@ ipcMain.handle('file:restore-smb', async (event) => {
   }
 })
 
-ipcMain.handle('file:new-meet', async (event, meetType?: string, lang?: string) => {
+function wipeMeetTables(db: ReturnType<typeof getLocalDb>): void {
+  db.exec(`DELETE FROM relaysplit`)
+  db.exec(`DELETE FROM relayposition`)
+  db.exec(`DELETE FROM relay`)
+  db.exec(`DELETE FROM split`)
+  db.exec(`DELETE FROM swimresult`)
+  db.exec(`DELETE FROM heat`)
+  db.exec(`DELETE FROM agegroup`)
+  db.exec(`DELETE FROM swimevent`)
+  db.exec(`DELETE FROM swimsession`)
+  db.exec(`DELETE FROM swimstyle`)
+  db.exec(`DELETE FROM athlete`)
+  db.exec(`DELETE FROM club`)
+  db.exec(`DELETE FROM dsqitem`)
+  clearMeetBsglobal(db)  // keeps Splash's own keys — a shared Splash DB is refused without them
+}
+
+ipcMain.handle('file:new-meet', async (event, meetType: string, lang?: string) => {
   try {
     const type = (meetType || 'pool').toLowerCase()
     const db = getLocalDb()
-
-    // Wipe all meet data (clubs, athletes, and event structure)
-    db.exec(`DELETE FROM relaysplit`)
-    db.exec(`DELETE FROM relayposition`)
-    db.exec(`DELETE FROM relay`)
-    db.exec(`DELETE FROM split`)
-    db.exec(`DELETE FROM swimresult`)
-    db.exec(`DELETE FROM heat`)
-    db.exec(`DELETE FROM agegroup`)
-    db.exec(`DELETE FROM swimevent`)
-    db.exec(`DELETE FROM swimsession`)
-    db.exec(`DELETE FROM swimstyle`)
-    db.exec(`DELETE FROM athlete`)
-    db.exec(`DELETE FROM club`)
-    db.exec(`DELETE FROM dsqitem`)
-    clearMeetBsglobal(db)  // keeps Splash's own keys — a shared Splash DB is refused without them
 
     // Resolve template path based on meet type
     const templateFile = type === 'beach' ? 'template_beach.lxf' : 'template_pool.lxf'
@@ -1815,16 +1807,19 @@ ipcMain.handle('file:new-meet', async (event, meetType?: string, lang?: string) 
       ? join(process.resourcesPath, templateFile)
       : join(__dirname, '../../../../config', templateFile)
 
-    // Import the template lenex file — this seeds the swimstyle catalog (each style is
-    // declared via a stub EVENT, since Lenex has no standalone style catalog outside of
-    // events) but we don't want the template's stub session/events in the new meet.
-    const summary = importLenex(templatePath, db)
-    db.exec(`DELETE FROM agegroup`)
-    db.exec(`DELETE FROM swimevent`)
-    db.exec(`DELETE FROM swimsession`)
-    summary.sessions = 0
-    summary.events = 0
-    summary.ageGroups = 0
+    // Wipe and seed the swimstyle catalog atomically so a failure never leaves
+    // the database half-wiped.
+    const summary = db.transaction(() => {
+      wipeMeetTables(db)
+      const s = importLenex(templatePath, db)
+      db.exec(`DELETE FROM agegroup`)
+      db.exec(`DELETE FROM swimevent`)
+      db.exec(`DELETE FROM swimsession`)
+      s.sessions = 0
+      s.events = 0
+      s.ageGroups = 0
+      return s
+    })()
     // The template's own <AGEDATE> is a stale year: a new meet takes Dec 31 of
     // this year until its first session gets a date (#157, followCompetitionYear)
     setDefaultAgeDate(db, competitionYear(db))
@@ -2754,9 +2749,9 @@ app.whenReady().then(async () => {
     app.setAppUserModelId('com.sauvetagemeet')
   }
 
-  // macOS blocks getUserMedia without this — grant camera permission explicitly
-  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    callback(permission === 'media')
+  // macOS blocks getUserMedia without this — grant camera permission only to the app window
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    callback(permission === 'media' && Boolean(mainWindow) && webContents === mainWindow?.webContents)
   })
 
   // Try to restore saved PG connection (falls back to SQLite silently)
@@ -2778,6 +2773,7 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
+  stopGeminiBackground()
   livePush.destroy()
   closeLocalDb()
   closeScanDb()

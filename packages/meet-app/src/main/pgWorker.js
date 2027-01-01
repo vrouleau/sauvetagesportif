@@ -125,7 +125,12 @@ parentPort.on('message', async (msg) => {
     if (msg.type === 'tx-begin') {
       const client = await ensurePinnedClient(p)
       if (txDepth === 0) {
-        await client.query('BEGIN')
+        try {
+          await client.query('BEGIN')
+        } catch (beginErr) {
+          maybeReleasePinnedClient(true)
+          throw beginErr
+        }
       } else {
         await client.query(`SAVEPOINT sp_${txDepth}`)
       }
@@ -135,10 +140,14 @@ parentPort.on('message', async (msg) => {
       if (txDepth > 0) {
         txDepth--
         if (txDepth === 0) {
+          let failed = false
           try {
             await pinnedClient.query('COMMIT')
+          } catch (commitErr) {
+            failed = true
+            throw commitErr
           } finally {
-            maybeReleasePinnedClient()
+            maybeReleasePinnedClient(failed)
           }
         } else {
           await pinnedClient.query(`RELEASE SAVEPOINT sp_${txDepth}`)

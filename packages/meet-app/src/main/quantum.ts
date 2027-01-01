@@ -163,7 +163,8 @@ function toQuantumTime(t?: string): string {
   return 'NT'
 }
 
-const xmlAttr = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+const xmlAttr = (v: string) =>
+  v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 /** LENEX SWIMSTYLE for a Quantum start list. Our events are all custom styles
  *  (stroke UNKNOWN); LENEX names a custom style with `code` (max 6 chars), so
@@ -192,19 +193,20 @@ export function daytimeAttr(ev: { daytime?: string }): string {
 
 function entryXml(e: ScheduleEntry, indent: string, collapseRelayToPair = false): string {
   const entrytime = toQuantumTime(e.entryTime)
-  const clubname  = (e.clubCode || e.clubName || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+  const clubname  = xmlAttr(e.clubCode || e.clubName || '')
+  const clubCode  = xmlAttr(e.clubCode ?? '')
   const relayLegs = (e.relayMembers ?? []).filter((m) => m.athleteId && m.athleteId > 0)
   if (relayLegs.length > 1 && !collapseRelayToPair) {
     const athletes = relayLegs.map((m) => {
-      const fn = (m.firstName ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
-      const ln = (m.lastName ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+      const fn = xmlAttr(m.firstName ?? '')
+      const ln = xmlAttr(m.lastName ?? '')
       return `${indent}  <ATHLETE firstname="${fn}" lastname="${ln}"` +
         (m.birthYear && m.birthYear > 0 ? ` birthdate="${m.birthYear}-01-01"` : '') +
-        (m.gender ? ` gender="${m.gender}"` : '') +
-        ` nation="${m.nation ?? ''}" athleteid="${m.athleteId}" number="${m.position}" />`
+        (m.gender ? ` gender="${xmlAttr(m.gender)}"` : '') +
+        ` nation="${xmlAttr(m.nation ?? '')}" athleteid="${m.athleteId}" number="${m.position}" />`
     }).join('\n')
     return [
-      `${indent}<ENTRY lane="${e.lane}" entrytime="${entrytime}" clubname="${clubname}" code="${e.clubCode}">`,
+      `${indent}<ENTRY lane="${e.lane}" entrytime="${entrytime}" clubname="${clubname}" code="${clubCode}">`,
       athletes,
       `${indent}</ENTRY>`,
     ].join('\n')
@@ -212,15 +214,15 @@ function entryXml(e: ScheduleEntry, indent: string, collapseRelayToPair = false)
   const pairLabel = collapseRelayToPair && relayLegs.length > 1
     ? (e.lastName || relayLegs.map((m) => m.lastName).filter(Boolean).join('/'))
     : ''
-  const firstname = (pairLabel ? '' : e.firstName).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
-  const lastname  = (pairLabel || e.lastName).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
-  const nation    = (e.nation || (collapseRelayToPair ? relayLegs[0]?.nation : '') || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+  const firstname = xmlAttr(pairLabel ? '' : (e.firstName ?? ''))
+  const lastname  = xmlAttr(pairLabel || (e.lastName ?? ''))
+  const nation    = xmlAttr(e.nation || (collapseRelayToPair ? relayLegs[0]?.nation : '') || '')
   const athleteId = e.athleteId || (collapseRelayToPair ? relayLegs[0]?.athleteId ?? 0 : 0)
   return [
-    `${indent}<ENTRY lane="${e.lane}" entrytime="${entrytime}" clubname="${clubname}" code="${e.clubCode}">`,
+    `${indent}<ENTRY lane="${e.lane}" entrytime="${entrytime}" clubname="${clubname}" code="${clubCode}">`,
     `${indent}  <ATHLETE firstname="${firstname}" lastname="${lastname}"` +
-      (e.birthdate ? ` birthdate="${e.birthdate}"` : '') +
-      (e.gender    ? ` gender="${e.gender}"`        : '') +
+      (e.birthdate ? ` birthdate="${xmlAttr(e.birthdate)}"` : '') +
+      (e.gender    ? ` gender="${xmlAttr(e.gender)}"`       : '') +
       ` nation="${nation}" athleteid="${athleteId}">`,
     `${indent}    <HANDICAP />`,
     `${indent}  </ATHLETE>`,
@@ -865,6 +867,7 @@ export class QuantumBridge {
     })
 
     sock.bind(this.udpListenPort, '0.0.0.0', () => {
+      if (this.udpSocket !== sock) return
       const isBroadcast = !this.tcpHost || this.tcpHost === 'auto' || this.tcpHost === '255.255.255.255'
       if (isBroadcast) {
         try { sock.setBroadcast(true) } catch { /* ignore */ }
@@ -872,7 +875,7 @@ export class QuantumBridge {
       const frame = encodeQuantumTcpFrame('<KEEPALIVE />')
       let lastTargetsKey = ''
       const sendPoll = () => {
-        if (!this.udpSocket) return
+        if (this.udpSocket !== sock) return
         const targets = isBroadcast ? getUdpBroadcastTargets() : [this.tcpHost]
         const key = targets.join(',')
         if (key !== lastTargetsKey) {

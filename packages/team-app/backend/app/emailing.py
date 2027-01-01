@@ -100,16 +100,19 @@ def build_footer(lang: str, *, is_organizer: bool, org_club_name: str, org_email
     `no_reply=False` drops the "do not reply" line, for emails that set
     Reply-To to the organizer.
     """
+    from html import escape
     support_email = os.environ.get("SUPPORT_EMAIL", "")
     footer = ""
     lines = []
     if not is_organizer and org_email:
-        lines.append(t("email.footer.organizer_contact", lang, org=org_club_name)
-                     + f"<a href=\"mailto:{org_email}\">{org_email}</a>")
+        safe_org_email = escape(org_email, quote=True)
+        lines.append(t("email.footer.organizer_contact", lang, org=escape(org_club_name or ""))
+                     + f"<a href=\"mailto:{safe_org_email}\">{safe_org_email}</a>")
     if support_email:
+        safe_support_email = escape(support_email, quote=True)
         prefix = t("email.footer.support_organizer" if is_organizer
                    else "email.footer.support_portal", lang)
-        lines.append(prefix + f"<a href=\"mailto:{support_email}\">{support_email}</a>")
+        lines.append(prefix + f"<a href=\"mailto:{safe_support_email}\">{safe_support_email}</a>")
     if lines:
         footer += "<p>" + "<br>".join(lines) + "</p>"
     if no_reply:
@@ -126,13 +129,14 @@ def build_invite_email(*, lang: str, is_organizer: bool, meet_name: str, club_na
     teams, it doesn't register athletes like a team does. `footer` is
     `build_footer(...)`, appended last.
     """
+    from html import escape
     kind = "org" if is_organizer else "team"
-    deadline = t(f"email.invite.{kind}.deadline", lang, date=closure_date) if closure_date else ""
-    organized_by = (t("email.invite.team.organized_by", lang, org=org_club_name)
+    deadline = t(f"email.invite.{kind}.deadline", lang, date=escape(closure_date or "")) if closure_date else ""
+    organized_by = (t("email.invite.team.organized_by", lang, org=escape(org_club_name or ""))
                     if org_club_name and not is_organizer else "")
-    html = t(f"email.invite.{kind}.body", lang, meet=meet_name, club=club_name,
-             organized_by=organized_by, deadline=deadline, secret_url=secret_url,
-             base_url=base_url, manual_url=manual_url)
+    html = t(f"email.invite.{kind}.body", lang, meet=escape(meet_name or ""), club=escape(club_name or ""),
+             organized_by=organized_by, deadline=deadline, secret_url=escape(secret_url or "", quote=True),
+             base_url=escape(base_url or "", quote=True), manual_url=escape(manual_url or "", quote=True))
     return t(f"email.invite.{kind}.subject", lang, meet=meet_name), html + footer
 
 

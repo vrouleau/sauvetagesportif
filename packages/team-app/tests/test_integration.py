@@ -340,7 +340,7 @@ class TestExport:
 
     def test_print_entries_requires_auth(self):
         r = requests.get(f"{BASE_URL}/api/print/entries", timeout=10)
-        assert r.status_code == 403
+        assert r.status_code == 401
 
     def test_print_entries_coach_sees_only_own_club(self, with_registrations, clubs):
         """Individual / Relay entries pages: a coach's report is their club only."""

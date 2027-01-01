@@ -624,10 +624,12 @@ export default function HeatsPage({
 
     const cleanups: Array<() => void> = []
     if (qApi) {
-      qApi.onConnected((version: string) => {
-        setQuantumConnected(true)
-        setQuantumVersion(version.replace('VERSION;', ''))
-      })
+      cleanups.push(
+        qApi.onConnected((version: string) => {
+          setQuantumConnected(true)
+          setQuantumVersion(version.replace('VERSION;', ''))
+        }),
+      )
       if (qApi.onDisconnected) {
         cleanups.push(
           qApi.onDisconnected(() => {
@@ -636,9 +638,13 @@ export default function HeatsPage({
           }),
         )
       }
-      qApi.onResult(applyTimingResult)
-      qApi.onResultsNotFound?.(() => applyResultsNotFound('Quantum'))
-      qApi.onHeatStatus?.(applyHeatStatus)
+      cleanups.push(qApi.onResult(applyTimingResult))
+      if (qApi.onResultsNotFound) {
+        cleanups.push(qApi.onResultsNotFound(() => applyResultsNotFound('Quantum')))
+      }
+      if (qApi.onHeatStatus) {
+        cleanups.push(qApi.onHeatStatus(applyHeatStatus))
+      }
     }
 
     if (oApi) {
@@ -683,12 +689,6 @@ export default function HeatsPage({
 
     return () => {
       cancelled = true
-      if (qApi) {
-        qApi.removeAllListeners('quantum:connected')
-        qApi.removeAllListeners('quantum:result')
-        qApi.removeAllListeners('quantum:results-not-found')
-        qApi.removeAllListeners('quantum:heat-status')
-      }
       cleanups.forEach((fn) => fn())
     }
   }, [])

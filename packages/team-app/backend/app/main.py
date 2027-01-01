@@ -82,9 +82,10 @@ def _identify_user(pin: str) -> str:
         return "anonymous"
     db = SessionLocal()
     try:
+        import hmac
         admin_pin_cfg = db.get(BsGlobal, "admin_pin")
         admin_pin = admin_pin_cfg.data if admin_pin_cfg else os.environ.get("ADMIN_PIN", "000000")
-        if pin == admin_pin:
+        if hmac.compare_digest(pin, admin_pin):
             return "admin"
         club = db.query(TeamClub).filter(TeamClub.pin == pin).first()
         if not club:

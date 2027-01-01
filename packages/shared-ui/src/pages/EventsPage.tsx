@@ -95,7 +95,10 @@ function usePromptDialog() {
 
   const prompt = useCallback((title: string, defaultValue = ''): Promise<string | null> => {
     return new Promise((resolve) => {
-      setState({ title, defaultValue, resolve })
+      setState((prev) => {
+        prev?.resolve(null)
+        return { title, defaultValue, resolve }
+      })
     })
   }, [])
 
