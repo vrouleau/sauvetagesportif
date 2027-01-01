@@ -41,9 +41,15 @@ export function selectMeet(meetId) {
  * state (same pattern as the existing 'meet-changed' event).
  */
 export async function refreshAuth() {
-  const pin = localStorage.getItem('pin')
-  if (!pin) return null
-  const r = await api.post('/auth', { pin })
+  const role = localStorage.getItem('role')
+  let r
+  if (role === 'admin') {
+    r = await api.get('/admin/auth/me')
+  } else {
+    const pin = localStorage.getItem('pin')
+    if (!pin) return null
+    r = await api.post('/auth', { pin })
+  }
   localStorage.setItem('meets', JSON.stringify(r.data.meets || []))
   const meets = r.data.meets || []
   const currentId = localStorage.getItem('meet_id')

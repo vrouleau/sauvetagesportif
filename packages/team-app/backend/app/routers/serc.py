@@ -61,12 +61,11 @@ def _get_or_create_judge_token(db: Session) -> str:
 
 
 def require_serc_judge_or_organizer(request: Request, db: Session = Depends(get_db)):
-    """Allow organizers/admins (via X-Club-Pin) or pool-deck judges (via QR token)."""
-    pin = request.headers.get("X-Club-Pin", "")
-    if pin:
-        role, _ = _resolve_role(pin, db)
-        if role in ("admin", "organizer"):
-            return
+    """Allow organizers (via X-Club-Pin), admins (via session cookie), or pool-deck judges (via QR token)."""
+    from ..auth import resolve_request_role
+    role, _ = resolve_request_role(request, db)
+    if role in ("admin", "organizer"):
+        return
     token = request.headers.get("X-Serc-Token") or request.query_params.get("token") or ""
     if token:
         row = db.get(BsGlobal, _SERC_JUDGE_TOKEN_KEY)

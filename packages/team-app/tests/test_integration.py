@@ -36,6 +36,7 @@ import requests
 
 from conftest import (
     BASE_URL, MEET_TEMPLATE, ENTRIES_FILE, RESULTS_FILE,
+    ADMIN_PASSWORD, LEGACY_ADMIN_PIN,
     get_registration, post_registration, delete_registration,
     export_lxf, export_registrations_lxf, export_meet_lxf,
     exec_in_backend,
@@ -82,11 +83,32 @@ class TestAuth:
         requests.post(f"{BASE_URL}/api/admin/reset-rate-limits",
                       headers=admin_headers, timeout=5)
 
-    def test_admin_login(self, admin_headers):
-        r = requests.post(f"{BASE_URL}/api/auth",
-                          json={"pin": admin_headers["X-Club-Pin"]}, timeout=5)
+    def test_admin_login(self):
+        s = requests.Session()
+        r = s.post(f"{BASE_URL}/api/admin/auth/login",
+                   json={"password": ADMIN_PASSWORD}, timeout=5)
         assert r.status_code == 200
         assert r.json()["role"] == "admin"
+        assert s.cookies.get("st_admin_session")
+        # Verify cookie works for protected admin route, and logout invalidates it
+        assert s.get(f"{BASE_URL}/api/admin/auth/me", timeout=5).status_code == 200
+        assert s.post(f"{BASE_URL}/api/admin/auth/logout", timeout=5).status_code == 200
+        assert s.get(f"{BASE_URL}/api/admin/auth/me", timeout=5).status_code == 403
+
+    def test_legacy_admin_pin_rejected_on_pin_auth(self):
+        r = requests.post(f"{BASE_URL}/api/auth",
+                          json={"pin": LEGACY_ADMIN_PIN}, timeout=5)
+        assert r.status_code == 401
+
+    def test_legacy_admin_pin_header_rejected_on_admin_endpoints(self):
+        r = requests.get(f"{BASE_URL}/api/admin/backup-config",
+                         headers={"X-Club-Pin": LEGACY_ADMIN_PIN}, timeout=5)
+        assert r.status_code in (401, 403)
+
+    def test_admin_wrong_password_rejected(self):
+        r = requests.post(f"{BASE_URL}/api/admin/auth/login",
+                          json={"password": "definitely-wrong-password"}, timeout=5)
+        assert r.status_code == 401
 
     def test_invalid_pin_rejected(self):
         r = requests.post(f"{BASE_URL}/api/auth",
@@ -102,11 +124,11 @@ class TestAuth:
         assert body["role"] == "coach"
         assert body["club_id"] == clubs[0]["id"]
 
-    def test_admin_login_includes_meets_with_admin_role(self, admin_headers, uploaded):
-        """Phase 2 stage 2: /auth returns meets: [{meet_id, name, role}] —
+    def test_admin_login_includes_meets_with_admin_role(self, uploaded):
+        """Phase 2 stage 2: /admin/auth/login returns meets: [{meet_id, name, role}] —
         admin's role is the same ("admin") for every open meet."""
-        r = requests.post(f"{BASE_URL}/api/auth",
-                          json={"pin": admin_headers["X-Club-Pin"]}, timeout=5)
+        r = requests.post(f"{BASE_URL}/api/admin/auth/login",
+                          json={"password": ADMIN_PASSWORD}, timeout=5)
         assert r.status_code == 200
         body = r.json()
         assert len(body["meets"]) == 1, "expected exactly one open meet in the test stack"
@@ -604,11 +626,11 @@ class TestValidation:
                          headers=admin_headers, timeout=5)
         assert r.status_code == 422
 
-    def test_change_pin_too_short(self, admin_headers):
+    def test_change_pin_endpoint_removed(self, admin_headers):
         r = requests.post(f"{BASE_URL}/api/admin/change-pin",
-                          json={"pin": "12"},
+                          json={"pin": "123456"},
                           headers=admin_headers, timeout=5)
-        assert r.status_code == 422
+        assert r.status_code == 404
 
     # --- entry_time_ms validation ---
 
@@ -1910,12 +1932,12 @@ class TestLiveNotifications:
         )
         assert r.status_code == 401
 
-    def test_subscribe_admin_pin_rejected(self, live_secret, admin_headers):
-        """Admin PIN (no club) returns 400 — must use a team PIN."""
+    def test_subscribe_admin_pin_rejected(self, live_secret):
+        """Legacy admin PIN is no longer valid — returns 401 (must use a team PIN)."""
         r = requests.post(
             f"{BASE_URL}/api/live/subscribe",
             json={
-                "pin": admin_headers["X-Club-Pin"],
+                "pin": LEGACY_ADMIN_PIN,
                 "subscription": {
                     "endpoint": "https://example.com/admin-fake",
                     "keys": {"p256dh": "x", "auth": "y"},
@@ -1923,7 +1945,7 @@ class TestLiveNotifications:
             },
             timeout=5,
         )
-        assert r.status_code == 400
+        assert r.status_code == 401
 
     def test_subscribe_upsert_same_endpoint(self, subscribed, club_pin):
         """Re-subscribing the same endpoint updates rather than duplicates."""

@@ -365,7 +365,8 @@ def print_entries(request: Request, lang: str = Query("fr"),
     if section not in SECTIONS:
         raise HTTPException(400, f"section must be one of {', '.join(SECTIONS)}")
     lang = "en" if lang == "en" else "fr"
-    role, caller_club = _resolve_role(request.headers.get("X-Club-Pin", ""), db)
+    from ..auth import resolve_request_role
+    role, caller_club = resolve_request_role(request, db)
     if role == "none":
         raise HTTPException(401, "Authentication required")
     club_id = caller_club if role == "coach" else None

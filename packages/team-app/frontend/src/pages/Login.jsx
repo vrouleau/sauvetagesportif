@@ -158,6 +158,10 @@ export default function Login({ onLogin }) {
             <a href="/results" target="_blank" rel="noopener noreferrer" className="text-xs text-gray-500 hover:underline">
               {t.results_link}
             </a>
+            <span className="mx-2 text-gray-300">·</span>
+            <Link to="/admin/login" className="text-xs text-gray-500 hover:underline">
+              {t.admin}
+            </Link>
           </div>
           {window.__SUPPORT_EMAIL__ && (
             <div className="mt-3 text-center">

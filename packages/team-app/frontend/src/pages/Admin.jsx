@@ -25,6 +25,7 @@ import { BUILD_TIMESTAMP } from '../buildInfo'
 import { newSwimstylesDetail, confirmNewSwimstyles } from '../newSwimstylesConfirm'
 import { getNationOptions, getRegionOptions } from '@shared/data/nationsRegions'
 import RecordListsSection from '../components/RecordListsSection'
+import AdminSecuritySection from '../components/AdminSecuritySection'
 
 export default function Admin() {
   const [status, setStatus] = useState(null)
@@ -193,22 +194,8 @@ export default function Admin() {
             className="file:border file:border-gray-300 file:rounded file:px-2 file:py-0.5 file:text-xs file:bg-white file:cursor-pointer text-xs" />
         </Section>
 
-        {/* Change Admin PIN */}
-        <Section title={t.change_admin_pin}>
-          <form onSubmit={async e => {
-            e.preventDefault()
-            const newPin = e.target.pin.value
-            if (newPin.length < 4) { setMsg('PIN must be at least 4 characters'); return }
-            await api.post('/admin/change-pin', { pin: newPin })
-            localStorage.setItem('pin', newPin)
-            setMsg('Admin PIN changed.')
-            e.target.reset()
-          }} className="flex gap-2 items-center">
-            <input name="pin" type="text" placeholder="New PIN"
-              className="border border-gray-300 px-2 py-0.5 rounded text-xs w-28" required />
-            <button type="submit" className="px-3 py-1 bg-gray-700 text-white text-xs rounded hover:bg-gray-800">Change</button>
-          </form>
-        </Section>
+        {/* Admin Security (password, passkeys, recovery codes, sessions) */}
+        <AdminSecuritySection onMessage={setMsg} />
 
         {/* Gemini API Keys */}
         <Section title="Clés API Gemini (OCR)" desc="Clés pour la reconnaissance automatique des temps manuscrits. Obtenir sur aistudio.google.com/apikey">

@@ -12,15 +12,20 @@ docker compose up -d     # builds images, starts DB + backend + frontend
 ```
 
 **Access:** http://localhost:8001 — also http://127.0.0.1:8001 with WSL2 mirrored networking (`networkingMode=mirrored` in `~/.wslconfig`)
-**Default admin PIN:** `314159`
+**Admin login:** `/admin/login` (password, WebAuthn passkey, or recovery code — **no** default PIN; coaches/organizers still use 6-digit club PINs)
 
 **Key .env variables** (see `.env_template` for full list):
 | Variable | Purpose | Default |
 |---|---|---|
 | `SECRET_KEY` | Session encryption — **change this** | `change-me-to-a-random-string` |
-| `ADMIN_PIN` | Admin login PIN | `314159` |
+| `ADMIN_PASSWORD` | First-boot seed only (ignored once set in DB; if omitted, a setup token is logged once) | empty |
+| `ADMIN_SESSION_TTL_HOURS` / `_IDLE_HOURS` | Admin session absolute / idle timeouts | `12` / `2` |
+| `COOKIE_SECURE` | Force `Secure` cookie flag (auto from `APP_BASE_URL` scheme) | auto |
+| `WEBAUTHN_RP_ID` / `_ORIGIN` | Passkey relying party ID & origin (defaults from `APP_BASE_URL`; `localhost` works in dev) | auto |
 | `RESEND_API_KEY` | Email delivery (optional) | empty |
 | `TURNSTILE_SITE_KEY` / `_SECRET_KEY` | Cloudflare CAPTCHA (optional) | empty |
+
+Lockout recovery inside the container: `docker compose exec backend python -m app.cli reset-admin`.
 
 **Common operations:**
 ```bash

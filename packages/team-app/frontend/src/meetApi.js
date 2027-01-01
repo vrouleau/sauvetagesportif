@@ -105,7 +105,7 @@ export const meetApiHttp = {
   },
 
   async getAthletes() {
-    const r = await api.get('/athletes', { headers: { 'X-Club-Pin': localStorage.getItem('pin') } })
+    const r = await api.get('/athletes')
     return (r.data || []).map(a => ({
       id: a.id,
       lastName: a.last_name || '',

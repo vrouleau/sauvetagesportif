@@ -40,7 +40,8 @@ BASE_URL = os.environ.get("MEETMGR_URL", "http://127.0.0.1:8000")
 # Fake Resend (tests/fake_resend, docker-compose.test.yml) — records every
 # email the backend "sends"; no real email ever leaves the test stack.
 FAKE_RESEND_URL = os.environ.get("MEETMGR_FAKE_RESEND_URL", "http://127.0.0.1:8025")
-ADMIN_PIN = os.environ.get("ADMIN_PIN", "314159")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "test-admin-password-1234")
+LEGACY_ADMIN_PIN = "314159"
 
 
 class FakeResend:
@@ -120,8 +121,24 @@ def stack():
 
 
 @pytest.fixture(scope="session")
-def admin_headers() -> dict:
-    return {"X-Club-Pin": ADMIN_PIN}
+def admin_session(stack) -> requests.Session:
+    """Authenticated requests.Session carrying the admin HttpOnly cookie."""
+    s = requests.Session()
+    r = s.post(
+        f"{BASE_URL}/api/admin/auth/login",
+        json={"password": ADMIN_PASSWORD},
+        timeout=10,
+    )
+    assert r.status_code == 200, f"admin login failed: {r.status_code} {r.text}"
+    return s
+
+
+@pytest.fixture(scope="session")
+def admin_headers(admin_session) -> dict:
+    """Cookie header dict so existing tests passing headers=admin_headers work."""
+    token = admin_session.cookies.get("st_admin_session")
+    assert token, "st_admin_session cookie missing after admin login"
+    return {"Cookie": f"st_admin_session={token}"}
 
 
 @pytest.fixture(scope="session")

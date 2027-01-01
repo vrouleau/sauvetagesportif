@@ -28,7 +28,7 @@ from datetime import datetime
 from sqlalchemy import (
     Column, Integer, SmallInteger, String, Text, Date, DateTime,
     Float, ForeignKey, ForeignKeyConstraint, PrimaryKeyConstraint,
-    Boolean, UniqueConstraint,
+    Boolean, UniqueConstraint, LargeBinary,
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
 
@@ -426,6 +426,51 @@ class Record(Base):
     meetcity = Column(String(30))
     meetdate = Column(String(10))  # YYYY-MM-DD
     relay_positions_json = Column(Text)  # JSON list of {firstname, lastname, birthdate, gender}
+
+
+# ---------------------------------------------------------------------------
+# Admin authentication (sessions, WebAuthn passkeys, recovery codes)
+# ---------------------------------------------------------------------------
+
+class AdminSession(Base):
+    __tablename__ = "admin_sessions"
+    token_hash = Column(String(64), primary_key=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    last_seen_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    expires_at = Column(DateTime, nullable=False)
+    reauth_until = Column(DateTime, nullable=True)
+    ip = Column(String(64), default="")
+    user_agent = Column(String(255), default="")
+
+
+class AdminPasskey(Base):
+    __tablename__ = "admin_passkeys"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    credential_id = Column(Text, unique=True, nullable=False)
+    public_key = Column(LargeBinary, nullable=False)
+    sign_count = Column(Integer, nullable=False, default=0)
+    name = Column(String(100), nullable=False, default="Passkey")
+    transports = Column(Text, default="")
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    last_used_at = Column(DateTime, nullable=True)
+
+
+class AdminRecoveryCode(Base):
+    __tablename__ = "admin_recovery_codes"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code_hash = Column(String(64), unique=True, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class AdminWebAuthnChallenge(Base):
+    __tablename__ = "admin_webauthn_challenges"
+    id = Column(String(64), primary_key=True)
+    challenge = Column(Text, nullable=False)
+    kind = Column(String(20), nullable=False)  # register | login | reauth
+    expires_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
 
 
 # ---------------------------------------------------------------------------

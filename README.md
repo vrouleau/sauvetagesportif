@@ -57,11 +57,32 @@ npm run dev
 
 ### Web app (team-app)
 
+**Prerequisites:** Docker + Docker Compose (on Windows, run from a **WSL** terminal).
+
 ```bash
 cd packages/team-app
-cp .env_template .env   # edit SECRET_KEY
-docker compose up -d    # runs on http://localhost:8001
+cp .env_template .env
+# Edit .env:
+#   - SECRET_KEY=<random string>            (required — backend refuses the default)
+#   - ADMIN_PASSWORD=<12+ char password>    (optional, first-boot seed only)
+docker compose up --build -d
 ```
+
+- **App URL:** `http://localhost:8001`
+- **Admin login:** `http://localhost:8001/admin/login` (password, WebAuthn passkey, or recovery code — there is no default admin PIN).
+  - If `ADMIN_PASSWORD` is set in `.env` on **first boot**, it is hashed into the DB and ignored on later restarts (remove it from `.env` afterward).
+  - If `ADMIN_PASSWORD` is omitted on first boot, check the logs for the one-time setup token:
+    ```bash
+    docker compose logs backend | grep -A 5 "INITIAL ADMIN SETUP"
+    ```
+  - **Passkeys work locally** on `http://localhost:8001` out of the box (browsers treat `localhost` as a secure context — no HTTPS or bypass flag needed).
+  - **Lockout recovery:** `docker compose exec backend python -m app.cli reset-admin`
+- **Coaches & organizers:** log in at `http://localhost:8001` with their 6-digit club PIN (NIP).
+- **Useful commands** (always run from `packages/team-app/`):
+  - `docker compose logs -f backend` — tail logs
+  - `docker compose restart backend` — restart after backend changes
+  - `docker compose down` — stop (keeps data volume)
+  - `docker compose down -v` — stop and wipe local dev DB volume
 
 ### Integration tests (team-app)
 
