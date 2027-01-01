@@ -16,14 +16,28 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with Sauvetage Sportif. If not, see <https://www.gnu.org/licenses/>.
 
+import { useState, useEffect, useRef } from 'react'
 import { useLang } from './i18n'
 
-export default function Footer({ showUsage = false }) {
-  const { t } = useLang()
+export default function Footer({ showUsage = false, onStartTour, canPreviewCoachTour = false }) {
+  const { t, lang } = useLang()
   const email = window.__SUPPORT_EMAIL__ || ''
+  const [showTourMenu, setShowTourMenu] = useState(false)
+  const tourMenuRef = useRef(null)
+
+  useEffect(() => {
+    if (!showTourMenu) return
+    function onDocClick(e) {
+      if (tourMenuRef.current && !tourMenuRef.current.contains(e.target)) {
+        setShowTourMenu(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocClick)
+    return () => document.removeEventListener('mousedown', onDocClick)
+  }, [showTourMenu])
 
   return (
-    <footer className="text-center text-sm text-gray-500 py-4 px-4 border-t mt-8">
+    <footer data-tour="footer" className="text-center text-sm text-gray-500 py-4 px-4 border-t mt-8">
       <a href="/results" target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:underline">
         {t.results_link}
       </a>
@@ -41,6 +55,36 @@ export default function Footer({ showUsage = false }) {
           <a href="/usage" target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:underline">
             {t.footer_usage}
           </a>
+        </span>
+      )}
+      {onStartTour && (
+        <span className="relative inline-block" ref={tourMenuRef}>
+          <span className="mx-2">·</span>
+          <button
+            type="button"
+            onClick={() => canPreviewCoachTour ? setShowTourMenu(v => !v) : onStartTour('coach')}
+            className="text-blue-500 hover:underline cursor-pointer"
+          >
+            {lang === 'fr' ? 'Visite guidée' : 'Guided tour'}
+          </button>
+          {canPreviewCoachTour && showTourMenu && (
+            <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 bg-white text-gray-800 rounded-md shadow-lg border border-gray-200 py-1 z-50 text-left">
+              <button
+                type="button"
+                onClick={() => { setShowTourMenu(false); onStartTour('organizer') }}
+                className="w-full text-left px-3 py-1.5 text-xs hover:bg-blue-50 hover:text-blue-700"
+              >
+                {lang === 'fr' ? 'Guide organisateur' : 'Organizer Tour'}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setShowTourMenu(false); onStartTour('coach') }}
+                className="w-full text-left px-3 py-1.5 text-xs hover:bg-blue-50 hover:text-blue-700"
+              >
+                {lang === 'fr' ? 'Guide entraîneur (aperçu)' : 'Coach Tour (preview)'}
+              </button>
+            </div>
+          )}
         </span>
       )}
     </footer>

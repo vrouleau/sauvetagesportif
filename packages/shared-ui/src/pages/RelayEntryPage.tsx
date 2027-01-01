@@ -127,7 +127,7 @@ function RelayEventCard({
   const maxTeamsReached = teams.length >= 26
 
   return (
-    <div className="border border-gray-300 rounded p-3 bg-white">
+    <div data-tour="relay-event-card" className="border border-gray-300 rounded p-3 bg-white">
       {/* Event header */}
       <div className="flex items-center justify-between mb-2">
         <h4 className="text-sm font-medium text-gray-800">
@@ -278,13 +278,14 @@ function RelayTeamRow({
 
   return (
     <div
+      data-tour="relay-team-row"
       className={`border rounded px-3 py-2 ${isComplete ? 'bg-gray-50 border-gray-200' : 'bg-amber-50 border-amber-300'}`}
       title={isComplete ? undefined : t.relay.incompleteTeam}
     >
       {/* Team header with team number, editable name, and delete button.
           No age-group label here — it's redundant with the event card's own
           age category shown in the header (a team always anchors to that). */}
-      <div className="flex items-center gap-2 mb-2">
+      <div data-tour="relay-team-controls" className="flex items-center gap-2 mb-2">
         <span className="text-xs font-semibold text-blue-700 shrink-0">
           {team.teamNumber}
         </span>
@@ -342,7 +343,7 @@ function RelayTeamRow({
       </div>
 
       {/* Member position dropdowns */}
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      <div data-tour="relay-team-positions" className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         {Array.from({ length: event.relaycount }, (_, i) => {
           const position = i + 1
           const currentMember = team.members.find(m => m.position === position)
@@ -797,7 +798,7 @@ export default function RelayEntryPage({ role, clubId, refreshKey, onPrint }: Re
   return (
     <div className="flex flex-col h-full overflow-hidden">
       {/* Header */}
-      <div className="px-4 py-3 bg-white border-b border-gray-300 shrink-0 flex items-center justify-between">
+      <div data-tour="relay-header" className="px-4 py-3 bg-white border-b border-gray-300 shrink-0 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-semibold text-gray-800">{t.relay.pageTitle}</h2>
           <span className="text-xs text-gray-500 bg-white border border-gray-300 rounded px-2 py-0.5">
@@ -827,6 +828,7 @@ export default function RelayEntryPage({ role, clubId, refreshKey, onPrint }: Re
           )}
           {onPrint && (
             <button
+              data-tour="relay-print"
               onClick={onPrint}
               className="px-3 py-1 bg-gray-600 text-white text-xs rounded hover:bg-gray-700"
             >

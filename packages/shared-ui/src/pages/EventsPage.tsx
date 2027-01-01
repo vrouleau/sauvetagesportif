@@ -1118,7 +1118,7 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
   return (
     <div className="flex flex-col h-full">
       {/* ── Contextual toolbar ── */}
-      <div className="flex items-center h-7 bg-gray-100 border-b border-gray-300 px-2 gap-1 shrink-0 text-xs select-none">
+      <div data-tour="events-toolbar" className="flex items-center h-7 bg-gray-100 border-b border-gray-300 px-2 gap-1 shrink-0 text-xs select-none">
         <ToolbarBtn
           label={t.events.toolbar.addSession}
           enabled={canAddSession}
@@ -1182,7 +1182,7 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
       <div className="flex flex-1 min-h-0">
         {/* ── Left: tree ── */}
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEndWrapper} onDragOver={handleDragOver}>
-        <div style={{ width: leftPanelWidth }} className="shrink-0 border-r border-gray-300 overflow-y-auto bg-white select-none text-xs">
+        <div data-tour="events-tree" style={{ width: leftPanelWidth }} className="shrink-0 border-r border-gray-300 overflow-y-auto bg-white select-none text-xs">
           {/* Column headers */}
           <div className="flex items-center h-6 bg-gray-100 border-b border-gray-300 text-gray-500 font-medium px-2 sticky top-0 z-10">
             <span className="flex-1">{t.events.columns.name}</span>
@@ -1193,6 +1193,7 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
 
           {/* Competition root */}
           <div
+            data-tour="events-comp-root"
             className={`flex items-center h-6 px-1 cursor-pointer tree-node ${selected.type === 'competition' ? 'bg-blue-600 text-white' : ''}`}
             onClick={() => setSelected({ type: 'competition' })}
             onContextMenu={(e) => openContextMenu(e, { type: 'competition' })}
@@ -1312,7 +1313,7 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
         />
 
         {/* ── Right: properties panel ── */}
-        <div className="flex-1 overflow-y-auto bg-white">
+        <div data-tour="events-properties" className="flex-1 overflow-y-auto bg-white">
           <PropertiesPanel selected={selected} sessions={localSessions} onUpdateSession={handleUpdateSession} onUpdateEvent={handleUpdateEvent} onMoveAgeGroup={handleMoveAgeGroup} onUpdateAgeGroup={handleUpdateAgeGroup} onMeetNameChange={setMeetName} configVersion={configVersion} />
         </div>
       </div>

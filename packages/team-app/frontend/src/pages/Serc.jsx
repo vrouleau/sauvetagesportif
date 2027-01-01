@@ -218,42 +218,44 @@ export default function Serc() {
   return (
     <div className="flex h-full">
       {/* Sidebar */}
-      <div className="w-44 bg-gray-800 text-white text-xs flex flex-col shrink-0">
+      <div data-tour="serc-sidebar" className="w-44 bg-gray-800 text-white text-xs flex flex-col shrink-0">
         <div className="px-3 py-2 font-bold border-b border-gray-700">
           SERC
           <div className="text-gray-400 font-normal text-[10px] mt-0.5">{teams.length} {lang === 'fr' ? 'équipes' : 'teams'}</div>
         </div>
         <div className="text-gray-500 text-[10px] uppercase px-3 pt-2">{lang === 'fr' ? 'Configuration' : 'Configuration'}</div>
-        <NavItem label={lang === 'fr' ? 'Configuration et facteurs' : 'Setup & Factors'} active={page === 'setup'} onClick={() => handleSetPage('setup')} />
+        <NavItem label={lang === 'fr' ? 'Configuration et facteurs' : 'Setup & Factors'} active={page === 'setup'} onClick={() => handleSetPage('setup')} tourId="serc-nav-setup" />
         <div className="text-gray-500 text-[10px] uppercase px-3 pt-3">{lang === 'fr' ? 'Saisie des pointages' : 'Score Entry'}</div>
-        <NavItem label={lang === 'fr' ? 'Pointages' : 'Scoring'} active={page === 'scoring'} onClick={() => handleSetPage('scoring')} />
+        <NavItem label={lang === 'fr' ? 'Pointages' : 'Scoring'} active={page === 'scoring'} onClick={() => handleSetPage('scoring')} tourId="serc-nav-scoring" />
         <div className="text-gray-500 text-[10px] uppercase px-3 pt-3">{lang === 'fr' ? 'Résultats' : 'Output'}</div>
-        <NavItem label={lang === 'fr' ? 'Résultats' : 'Results'} active={page === 'results'} onClick={() => handleSetPage('results')} />
-        <div className="text-gray-500 text-[10px] uppercase px-3 pt-3">{lang === 'fr' ? "Feuilles d'impression" : 'Print Sheets'}</div>
-        {PRINT_OPTIONS.map(option => (
+        <NavItem label={lang === 'fr' ? 'Résultats' : 'Results'} active={page === 'results'} onClick={() => handleSetPage('results')} tourId="serc-nav-results" />
+        <div data-tour="serc-print-section">
+          <div className="text-gray-500 text-[10px] uppercase px-3 pt-3">{lang === 'fr' ? "Feuilles d'impression" : 'Print Sheets'}</div>
+          {PRINT_OPTIONS.map(option => (
+            <a
+              key={option.value}
+              className="block px-3 py-1.5 pl-5 text-xs leading-4 text-gray-300 hover:bg-gray-700"
+              href={`/api/serc/print/sheets?lang=${option.value}${judgeToken ? `&token=${encodeURIComponent(judgeToken)}` : ''}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {option.labels[lang]}
+            </a>
+          ))}
+          <div className="text-gray-500 text-[10px] uppercase px-3 pt-3">{lang === 'fr' ? 'Rapport des résultats' : 'Results Report'}</div>
           <a
-            key={option.value}
             className="block px-3 py-1.5 pl-5 text-xs leading-4 text-gray-300 hover:bg-gray-700"
-            href={`/api/serc/print/sheets?lang=${option.value}${judgeToken ? `&token=${encodeURIComponent(judgeToken)}` : ''}`}
+            href={`/api/serc/print/results?lang=${lang}`}
             target="_blank"
             rel="noreferrer"
           >
-            {option.labels[lang]}
+            {lang === 'fr' ? 'Imprimer les résultats' : 'Print results'}
           </a>
-        ))}
-        <div className="text-gray-500 text-[10px] uppercase px-3 pt-3">{lang === 'fr' ? 'Rapport des résultats' : 'Results Report'}</div>
-        <a
-          className="block px-3 py-1.5 pl-5 text-xs leading-4 text-gray-300 hover:bg-gray-700"
-          href={`/api/serc/print/results?lang=${lang}`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          {lang === 'fr' ? 'Imprimer les résultats' : 'Print results'}
-        </a>
+        </div>
       </div>
 
       {/* Main content */}
-      <div className={`flex-1 min-w-0 min-h-0 p-4 ${page === 'scoring' ? 'overflow-hidden' : 'overflow-auto'}`}>
+      <div data-tour="serc-main" className={`flex-1 min-w-0 min-h-0 p-4 ${page === 'scoring' ? 'overflow-hidden' : 'overflow-auto'}`}>
         {page === 'setup' && <SetupPage config={config} onSave={loadAll} lang={lang} registerSave={registerPendingSave} />}
         {page === 'scoring' && <ScoringPage teams={teams} config={config} judgeToken={judgeToken} lang={lang} />}
         {page === 'results' && <ResultsPage lang={lang} />}
@@ -262,9 +264,10 @@ export default function Serc() {
   )
 }
 
-function NavItem({ label, active, onClick }) {
+function NavItem({ label, active, onClick, tourId }) {
   return (
     <div
+      data-tour={tourId}
       className={`px-3 py-1.5 cursor-pointer text-xs ${active ? 'bg-blue-600 font-bold' : 'hover:bg-gray-700'}`}
       onClick={onClick}
     >
