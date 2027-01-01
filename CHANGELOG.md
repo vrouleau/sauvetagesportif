@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.9.0] - 2027-01-01
+
+### ✨ Features
+
+- lock down admin auth with password, passkeys, recovery codes, and session cookies (#241) (`333e03e`)
+
+### 🐛 Bug Fixes
+
+- address code review findings across team-app, meet-app, and shared-ui (#240) (`2b4d09c`)
+- use directed UDP subnet broadcasts and bind Quantum sim UI to 0.0.0.0 (`3b2c314`)
+
+### 📝 Documentation
+
+- document UDP auto-discovery networking and Ubuntu tsx workaround (`df75d3c`)
+
+### Other
+
+- Add interactive guided tours for team-app coaches and organizers (#242) (`fd6211b`)
+
 ## [0.8.3] - 2026-12-31
 
 ### ✨ Features
