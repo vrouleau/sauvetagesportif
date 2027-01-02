@@ -2406,7 +2406,7 @@ function UpCategoryFieldRow() {
   )
 }
 
-function SelectFieldRow({ label, fieldKey, options, type }: { label: string; fieldKey: string; options: { value: string; label: string }[]; type?: string }) {
+function SelectFieldRow({ label, fieldKey, options, type, defaultValue }: { label: string; fieldKey: string; options: { value: string; label: string }[]; type?: string; defaultValue?: string }) {
   const { meetValues, saveField } = useContext(MeetConfigContext)
   return (
     <tr className="border-b border-gray-100 hover:bg-gray-50">
@@ -2414,7 +2414,7 @@ function SelectFieldRow({ label, fieldKey, options, type }: { label: string; fie
       <td className="px-2 py-0.5">
         <select
           className="border border-gray-200 rounded px-1 py-0 text-xs focus:border-blue-400 focus:outline-none"
-          value={meetValues[fieldKey] ?? ''}
+          value={meetValues[fieldKey] ?? defaultValue ?? ''}
           onChange={(e) => saveField(fieldKey, e.target.value, type ?? 'I')}
         >
           {options.map((o) => (
@@ -2620,7 +2620,7 @@ function CompetitionPropertiesPanel({ sessions, onMeetNameChange }: { sessions: 
           <SectionHeader title={t.events.meetPanel.seeding} />
           {!collapsed.has(t.events.meetPanel.seeding) && (
             <>
-              <SelectFieldRow label={t.events.meetPanel.seedingMethod} fieldKey="SEEDMETHOD" options={[
+              <SelectFieldRow label={t.events.meetPanel.seedingMethod} fieldKey="SEEDMETHOD" defaultValue="1" options={[
                 { value: '0', label: t.events.meetPanel.seedingCircle },
                 { value: '1', label: t.events.meetPanel.seedingPyramid },
                 { value: '2', label: t.events.meetPanel.seedingStraight },

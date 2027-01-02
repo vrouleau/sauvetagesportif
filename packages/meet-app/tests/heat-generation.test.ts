@@ -293,6 +293,7 @@ describe.each(BACKENDS)('Heat generation [%s]', (kind) => {
   describe('fast heat count (FINA last-N-heats rule)', () => {
     it('circle-seeds only the last N heats when fastheatcount is set', async () => {
       setLanes(1, 4)
+      setMeetValues('SEEDMETHOD=I;0')
       db.prepare('UPDATE agegroup SET fastheatcount=2 WHERE agegroupid=1').run()
       // 20 entries, 4 lanes → 5 heats. Last 2 should be circle-seeded.
       addEntries(1, 1, 20)
@@ -316,7 +317,7 @@ describe.each(BACKENDS)('Heat generation [%s]', (kind) => {
 
     it('uses meet-level FASTHEATCOUNT from MEETVALUES', async () => {
       setLanes(1, 4)
-      setMeetValues('FASTHEATCOUNT=I;2')
+      setMeetValues('SEEDMETHOD=I;0\r\nFASTHEATCOUNT=I;2')
       addEntries(1, 1, 20) // 5 heats
 
       await generateHeats(1, undefined, db)

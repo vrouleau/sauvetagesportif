@@ -2498,7 +2498,7 @@ export async function generateHeats(eventId?: number, sessionId?: number, inject
 
   // ── Load meet-level seeding config from MEETVALUES ──
   const meetCfg = readMeetValues(db)
-  const globalSeedMethod = parseInt(meetCfg.SEEDMETHOD ?? '0', 10) // 0=circle, 1=pyramid, 2=straight
+  const globalSeedMethod = parseInt(meetCfg.SEEDMETHOD ?? '1', 10) // 0=circle, 1=pyramid (default, Québec §4.3.2), 2=straight
   const globalFastHeatCount = parseInt(meetCfg.FASTHEATCOUNT ?? '0', 10) // FINA last-N-heats rule
   const globalSeedBonusLast = meetCfg.SEEDBONUSLAST === 'T'
   const globalSeedExhLast = meetCfg.SEEDEXHLAST === 'T'

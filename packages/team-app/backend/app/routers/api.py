@@ -784,9 +784,11 @@ def _init_meet_from_template(db: Session, meetsid: int, meet, filename: str) -> 
         _update_meetvalue(db, "NAME", f"S;{meet.meet_name}", meetsid=meetsid)
     _set_meet_course(db, meetsid, meet.course)
 
-    # Default new meets to combining age groups within a heat (small-meet-friendly;
-    # still overridable per meet in meet config → Répartition des séries) —
-    # matches meet-app's own default (packages/meet-app/src/main/index.ts)
+    # Default new meets to pyramid seeding (Québec §4.3.2: fastest in last heat),
+    # combining age groups within a heat (small-meet-friendly; still overridable
+    # per meet in meet config → Répartition des séries) — matches meet-app's
+    # own default (packages/meet-app/src/main/index.ts)
+    _update_meetvalue(db, "SEEDMETHOD", "I;1", meetsid=meetsid)
     _update_meetvalue(db, "COMBINEAGEGROUPS", "B;T", meetsid=meetsid)
     # …and to at least 3 swimmers per heat, what Splash enforces (meet-app does the same)
     _update_meetvalue(db, "MINPERHEAT", "I;3", meetsid=meetsid)
