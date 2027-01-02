@@ -1830,10 +1830,12 @@ ipcMain.handle('file:new-meet', async (event, meetType: string, lang?: string) =
        ON CONFLICT(name) DO UPDATE SET data = excluded.data`
     ).run(type.toUpperCase())
 
-    // Default new meets to combining age groups within a heat (small-meet-friendly;
-    // still overridable per meet in Réglages du meet → Répartition des séries),
+    // Default new meets to pyramid seeding (Québec §4.3.2: fastest in last heat),
+    // combining age groups within a heat (small-meet-friendly; still overridable
+    // per meet in Réglages du meet → Répartition des séries),
     // at least 3 swimmers per heat (what Splash enforces), and REGIONAL level.
     setMeetValues({
+      SEEDMETHOD: { type: 'I', value: '1' },
       COMBINEAGEGROUPS: { type: 'B', value: 'T' },
       MINPERHEAT: { type: 'I', value: '3' },
       MEETLEVEL: { type: 'S', value: 'REGIONAL' },
