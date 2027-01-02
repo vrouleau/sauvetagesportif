@@ -310,11 +310,13 @@ const savedNav: {
 export default function HeatsPage({
   refreshKey = 0,
   meetType = 'POOL',
+  showTimingConsole = true,
   onExportResults,
   onTimingStatusChange,
 }: {
   refreshKey?: number
   meetType?: string
+  showTimingConsole?: boolean
   onExportResults?: () => void
   onTimingStatusChange?: (connected: boolean, label: string, active: boolean) => void
 }) {
@@ -1776,6 +1778,7 @@ export default function HeatsPage({
       </div>
 
       {/* ── Timing console toolbar (Quantum / Daktronics OmniSport 2000) ── */}
+      {showTimingConsole && (
       <div className="flex items-center h-7 bg-blue-950 border-b border-blue-900 px-2 gap-2 shrink-0 text-blue-100">
         <select
           value={timingConsole}
@@ -2028,6 +2031,7 @@ export default function HeatsPage({
           </span>
         )}
       </div>
+      )}
 
       {/* ── Session + Event + heat list (top ~40%) ── */}
       <div data-panel="top" className="overflow-y-auto bg-white" style={{ height: topPanelHeight ?? '38%', flexShrink: 0 }}>

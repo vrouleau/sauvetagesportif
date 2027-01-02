@@ -1317,7 +1317,7 @@ export default function EventsPage({ refreshKey = 0 }: { refreshKey?: number }) 
 
         {/* ── Right: properties panel ── */}
         <div data-tour="events-properties" className="flex-1 overflow-y-auto bg-white">
-          <PropertiesPanel selected={selected} sessions={localSessions} onUpdateSession={handleUpdateSession} onUpdateEvent={handleUpdateEvent} onMoveAgeGroup={handleMoveAgeGroup} onUpdateAgeGroup={handleUpdateAgeGroup} onMeetNameChange={setMeetName} configVersion={configVersion} />
+          <PropertiesPanel selected={selected} sessions={localSessions} onUpdateSession={handleUpdateSession} onUpdateEvent={handleUpdateEvent} onMoveAgeGroup={handleMoveAgeGroup} onUpdateAgeGroup={handleUpdateAgeGroup} onMeetNameChange={setMeetName} configVersion={configVersion} isBeachMeet={isBeachMeet} />
         </div>
       </div>
 
@@ -1651,14 +1651,14 @@ function ContextMenu({
 
 // ─── Properties Panel ─────────────────────────────────────────────────────────
 
-function PropertiesPanel({ selected, sessions, onUpdateSession, onUpdateEvent, onMoveAgeGroup, onUpdateAgeGroup, onMeetNameChange, configVersion }: { selected: SelectedItem; sessions: Session[]; onUpdateSession: (sessionId: number, data: Record<string, unknown>) => void; onUpdateEvent: (eventId: number, sessionId: number, data: Record<string, unknown>) => Promise<boolean> | void; onMoveAgeGroup: (group: AgeGroup, sourceEvent: CompetitionEvent, targetRootEventId: number) => void; onUpdateAgeGroup: (groupId: number, eventId: number, data: Record<string, unknown>, local: Partial<AgeGroup>) => void; onMeetNameChange: (name: string) => void; configVersion: number }) {
+function PropertiesPanel({ selected, sessions, onUpdateSession, onUpdateEvent, onMoveAgeGroup, onUpdateAgeGroup, onMeetNameChange, configVersion, isBeachMeet }: { selected: SelectedItem; sessions: Session[]; onUpdateSession: (sessionId: number, data: Record<string, unknown>) => void; onUpdateEvent: (eventId: number, sessionId: number, data: Record<string, unknown>) => Promise<boolean> | void; onMoveAgeGroup: (group: AgeGroup, sourceEvent: CompetitionEvent, targetRootEventId: number) => void; onUpdateAgeGroup: (groupId: number, eventId: number, data: Record<string, unknown>, local: Partial<AgeGroup>) => void; onMeetNameChange: (name: string) => void; configVersion: number; isBeachMeet: boolean }) {
   if (selected.type === 'competition') {
-    return <CompetitionPropertiesPanel key={configVersion} sessions={sessions} onMeetNameChange={onMeetNameChange} />
+    return <CompetitionPropertiesPanel key={configVersion} sessions={sessions} onMeetNameChange={onMeetNameChange} isBeachMeet={isBeachMeet} />
   }
 
   if (selected.type === 'session') {
     const s = selected.session
-    return <SessionPropertiesPanel key={s.id} session={s} onUpdate={(data) => onUpdateSession(s.id, data)} />
+    return <SessionPropertiesPanel key={s.id} session={s} onUpdate={(data) => onUpdateSession(s.id, data)} isBeachMeet={isBeachMeet} />
   }
 
   if (selected.type === 'event') {
@@ -2426,7 +2426,7 @@ function SelectFieldRow({ label, fieldKey, options, type }: { label: string; fie
   )
 }
 
-function CompetitionPropertiesPanel({ sessions, onMeetNameChange }: { sessions: Session[]; onMeetNameChange: (name: string) => void }) {
+function CompetitionPropertiesPanel({ sessions, onMeetNameChange, isBeachMeet }: { sessions: Session[]; onMeetNameChange: (name: string) => void; isBeachMeet: boolean }) {
   const { t, lang } = useLang()
   const api = useApi()
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
@@ -2587,8 +2587,8 @@ function CompetitionPropertiesPanel({ sessions, onMeetNameChange }: { sessions: 
               <SelectFieldRow label={t.events.meetPanel.poolLength} fieldKey="COURSE" options={courseOptions} />
               <NumberFieldRow label={t.events.meetPanel.laneMin} fieldKey="LANEMIN" />
               <NumberFieldRow label={t.events.meetPanel.laneMax} fieldKey="LANEMAX" />
-              <SelectFieldRow label={t.events.meetPanel.timingSystem} fieldKey="TIMING" options={timingOptions} />
-              <SelectFieldRow label={t.events.meetPanel.touchpads} fieldKey="TOUCHPADMODE" options={touchpadOptions} />
+              {!isBeachMeet && <SelectFieldRow label={t.events.meetPanel.timingSystem} fieldKey="TIMING" options={timingOptions} />}
+              {!isBeachMeet && <SelectFieldRow label={t.events.meetPanel.touchpads} fieldKey="TOUCHPADMODE" options={touchpadOptions} />}
               <CheckFieldRow label={t.events.meetPanel.roundToTenths} fieldKey="ROUNDTOTENTHS" />
             </>
           )}
@@ -2796,9 +2796,11 @@ function SelectRow({ label, value, field, options }: { label: string; value: str
 function SessionPropertiesPanel({
   session,
   onUpdate,
+  isBeachMeet,
 }: {
   session: Session
   onUpdate: (data: Record<string, unknown>) => void
+  isBeachMeet: boolean
 }) {
   const { t } = useLang()
   const mp = t.events.meetPanel
@@ -2882,8 +2884,8 @@ function SessionPropertiesPanel({
               <SelectRow label={mp.poolLength} value={courseValue} field="course" options={poolOptions} />
               <NumberRow label={mp.laneMin} value={session.laneMin} field="lanemin" />
               <NumberRow label={mp.laneMax} value={session.laneMax} field="lanemax" />
-              <SelectRow label={mp.timingSystem} value={session.timing} field="timing" options={timingOptions} />
-              <SelectRow label={mp.touchpads} value={session.touchpadMode} field="touchpadmode" options={touchpadOptions} />
+              {!isBeachMeet && <SelectRow label={mp.timingSystem} value={session.timing} field="timing" options={timingOptions} />}
+              {!isBeachMeet && <SelectRow label={mp.touchpads} value={session.touchpadMode} field="touchpadmode" options={touchpadOptions} />}
               <CheckRow label={mp.roundToTenths} value={session.roundToTenths ?? false} field="roundtotenths" />
             </>
           )}

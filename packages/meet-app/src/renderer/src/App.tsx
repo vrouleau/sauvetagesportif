@@ -81,6 +81,7 @@ function dbApi() {
         flushMeet: () => Promise<{ ok: boolean; error?: string }>
         getMeetType: () => Promise<string>
         getMeetInfo: () => Promise<{ name: string }>
+        getMeetConfig: () => Promise<Record<string, string>>
       }
     }
   }).api?.db ?? null
@@ -278,6 +279,7 @@ function AppInner() {
   const [smbState, setSmbState] = useState<SmbState | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
   const [meetType, setMeetType] = useState<string>('POOL')
+  const [timingMode, setTimingMode] = useState<number>(2)
   const [meetName, setMeetName] = useState<string>('')
   const pgStatus = usePgStatus()
   const [livePushStatus, setLivePushStatus] = useState<{ status: string; queueSize: number }>({ status: 'disconnected', queueSize: 0 })
@@ -340,18 +342,63 @@ function AppInner() {
     document.documentElement.lang = lang
   }, [lang])
 
-  // Load meet type and name on mount and after refresh
+  const parseTimingMode = (raw: string | undefined, type: string): number => {
+    if (type === 'BEACH') return 0
+    if (raw === '0') return 0
+    if (raw === '1') return 1
+    if (raw === '2') return 2
+    return 2
+  }
+
+  // Load meet type, timing mode, and name on mount and after refresh
   useEffect(() => {
-    dbApi()?.getMeetType().then((t) => setMeetType(t || 'POOL'))
-    dbApi()?.getMeetInfo().then((info: { name: string }) => setMeetName(info?.name || ''))
+    const db = dbApi()
+    if (!db) return
+    Promise.all([
+      db.getMeetType().catch(() => 'POOL'),
+      db.getMeetConfig().catch(() => ({} as Record<string, string>)),
+    ]).then(([t, cfg]) => {
+      const resolvedType = t || 'POOL'
+      setMeetType(resolvedType)
+      setTimingMode(parseTimingMode(cfg?.TIMING, resolvedType))
+    })
+    db.getMeetInfo().then((info: { name: string }) => setMeetName(info?.name || ''))
   }, [refreshKey])
 
   // Sync meetType immediately when createMeet completes (no full refresh needed)
   useEffect(() => {
-    const handler = (e: Event) => setMeetType((e as CustomEvent<string>).detail || 'POOL')
+    const handler = (e: Event) => {
+      const nextType = (e as CustomEvent<string>).detail || 'POOL'
+      setMeetType(nextType)
+      dbApi()?.getMeetConfig().then((cfg) => {
+        setTimingMode(parseTimingMode(cfg?.TIMING, nextType))
+      }).catch(() => {
+        if (nextType === 'BEACH') setTimingMode(0)
+      })
+    }
     window.addEventListener('sauvetage:meettype-changed', handler)
     return () => window.removeEventListener('sauvetage:meettype-changed', handler)
   }, [])
+
+  // Sync timingMode immediately when TIMING is edited in EventsPage
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const raw = (e as CustomEvent<string>).detail
+      setTimingMode(parseTimingMode(raw, meetType))
+    }
+    window.addEventListener('sauvetage:timing-changed', handler)
+    return () => window.removeEventListener('sauvetage:timing-changed', handler)
+  }, [meetType])
+
+  const showTimingConsole = meetType !== 'BEACH' && timingMode !== 0
+  const showScanTabs = meetType !== 'BEACH' && timingMode === 0
+
+  // Leave Scanner/Traitement if they become hidden (e.g. switched to semi-auto/auto or beach)
+  useEffect(() => {
+    if (!showScanTabs && (page === 'scan' || page === 'process')) {
+      setPage('heats')
+    }
+  }, [showScanTabs, page])
 
   // Poll live push status every 5s
   useEffect(() => {
@@ -556,7 +603,7 @@ function AppInner() {
 
       {/* Tab bar */}
       <div className="flex h-8 bg-gray-700 shrink-0 border-b border-gray-900">
-        {(['events', 'individualEntries', 'relayEntries', 'finals', 'heats', 'report', ...(meetType !== 'BEACH' ? ['scan', 'process'] : [])] as Page[]).map((p) => {
+        {(['events', 'individualEntries', 'relayEntries', 'finals', 'heats', 'report', ...(showScanTabs ? ['scan', 'process'] : [])] as Page[]).map((p) => {
           const labels: Record<Page, string> = {
             events: t.nav.events,
             individualEntries: t.nav.individualEntries,
@@ -582,6 +629,7 @@ function AppInner() {
           )
         })}
         <div className="ml-auto flex items-center gap-2 px-3">
+          {showTimingConsole && (
           <span
             className={`w-2 h-2 rounded-full shrink-0 transition-colors duration-150 ${
               timingActivity
@@ -600,6 +648,7 @@ function AppInner() {
                   : `${t.heats.timingSystems} — Off`
             }
           />
+          )}
           {meetType === 'BEACH' && (
             <span className="text-xs text-orange-300 font-semibold">
               🏖 PLAGE
@@ -623,6 +672,7 @@ function AppInner() {
           <HeatsPage
             refreshKey={refreshKey}
             meetType={meetType}
+            showTimingConsole={showTimingConsole}
             onExportResults={handleExportLenexResults}
             onTimingStatusChange={(connected, label, active) => setTimingStatus({ connected, label, active })}
           />

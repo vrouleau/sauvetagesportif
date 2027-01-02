@@ -88,6 +88,9 @@ export const meetApiElectron: MeetAPI = {
   },
   async setMeetConfig(entries) {
     await ipc()?.setMeetConfig(entries)
+    if ('TIMING' in entries) {
+      window.dispatchEvent(new CustomEvent('sauvetage:timing-changed', { detail: entries.TIMING.value }))
+    }
   },
   async listOffCategoryEntries() {
     return (await ipc()?.listOffCategoryEntries()) as OffCategoryEntry[] ?? []
